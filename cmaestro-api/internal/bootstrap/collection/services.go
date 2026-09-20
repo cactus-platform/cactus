@@ -13,8 +13,10 @@ type Services struct {
 }
 
 func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns *Connections, repos *Repositories) (*Services, error) {
+	ingest := coreServices.NewIngestService(conns.KeyVal)
+
 	return &Services{
-		Repository: coreServices.NewRepositoryService(repos.Repository),
-		Ingest:     coreServices.NewIngestService(conns.KeyVal),
+		Repository: coreServices.NewRepositoryService(repos.Repository, ingest),
+		Ingest:     ingest,
 	}, nil
 }
