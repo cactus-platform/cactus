@@ -4,7 +4,6 @@ import (
 	"cmaestro-api/internal/api/transport/http/request"
 	"cmaestro-api/internal/api/transport/http/response"
 	"cmaestro-api/internal/bootstrap"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -40,18 +39,14 @@ func NewHandler(app *bootstrap.App) *Handler {
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	data := []string{
-		"cactus-plane",
-	}
+	repos, err := h.App.Services.Repository.List(r.Context())
 
-	if err := json.NewEncoder(w).Encode(data); err != nil {
-		http.Error(
-			w,
-			"internal error",
-			http.StatusInternalServerError,
-		)
+	if err != nil {
+		response.Fail(w, response.ErrInternalServer)
 		return
 	}
+
+	response.OK(w, repos)
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
