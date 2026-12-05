@@ -24,6 +24,9 @@ type LaunchSpec struct {
 	Dir  string
 	Env  []string
 	Logs io.Writer // receives stderr line by line, as it is produced
+	// Cleanup runs once after the instance is closed or killed, for resources
+	// the process cannot release itself (e.g. a container left by a killed client).
+	Cleanup func()
 }
 
 // Instance is one running function process, microVM or pod.

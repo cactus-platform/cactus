@@ -77,6 +77,7 @@ type Store interface {
 	SaveFunction(ctx context.Context, f Function) error
 
 	VersionByHash(ctx context.Context, function crn.CRN, hash string) (FunctionVersion, error)
+	Version(ctx context.Context, id crn.CRN) (FunctionVersion, error)
 	SaveVersion(ctx context.Context, v FunctionVersion) error
 
 	SaveRelease(ctx context.Context, r Release) error

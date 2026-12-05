@@ -65,11 +65,7 @@ func (s CatalogStore) SaveFunction(ctx context.Context, f catalog.Function) erro
 	})
 }
 
-func (s CatalogStore) VersionByHash(ctx context.Context, function crn.CRN, hash string) (catalog.FunctionVersion, error) {
-	m, err := s.Repo.VersionByHash(ctx, u(function.ID), hash)
-	if err != nil {
-		return catalog.FunctionVersion{}, nf(err)
-	}
+func (s CatalogStore) toVersion(m *models.CatalogFunctionVersion) (catalog.FunctionVersion, error) {
 	var spec lookup.Spec
 	if m.Spec != "" {
 		if err := json.Unmarshal([]byte(m.Spec), &spec); err != nil {
@@ -78,10 +74,28 @@ func (s CatalogStore) VersionByHash(ctx context.Context, function crn.CRN, hash 
 	}
 	return catalog.FunctionVersion{
 		ID:          mk(crn.ServiceFunction, m.Region, m.TenantID, m.ID, crn.TypeFunctionVersion),
-		Function:    function,
+		Function:    mk(crn.ServiceFunction, m.Region, m.TenantID, m.FunctionID, crn.TypeFunction),
 		Change:      mk(crn.ServiceChange, "", m.TenantID, m.ChangeID, crn.TypeChange),
 		ContentHash: m.ContentHash, Image: m.Image, Digest: m.Digest, Spec: spec, CreatedAt: m.CreatedAt,
 	}, nil
+}
+
+func (s CatalogStore) Version(ctx context.Context, id crn.CRN) (catalog.FunctionVersion, error) {
+	m, err := s.Repo.VersionByID(ctx, u(id.ID))
+	if err != nil {
+		return catalog.FunctionVersion{}, nf(err)
+	}
+	return s.toVersion(m)
+}
+
+func (s CatalogStore) VersionByHash(ctx context.Context, function crn.CRN, hash string) (catalog.FunctionVersion, error) {
+	m, err := s.Repo.VersionByHash(ctx, u(function.ID), hash)
+	if err != nil {
+		return catalog.FunctionVersion{}, nf(err)
+	}
+	v, err := s.toVersion(m)
+	v.Function = function
+	return v, err
 }
 
 func (s CatalogStore) SaveVersion(ctx context.Context, v catalog.FunctionVersion) error {

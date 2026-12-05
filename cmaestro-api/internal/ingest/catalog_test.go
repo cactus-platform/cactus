@@ -54,6 +54,14 @@ func (m *memCatalogRepo) VersionByHash(_ context.Context, fn uuid.UUID, h string
 	}
 	return nil, coreRepositories.ErrCatalogNotFound
 }
+func (m *memCatalogRepo) VersionByID(_ context.Context, id uuid.UUID) (*models.CatalogFunctionVersion, error) {
+	for _, v := range m.versions {
+		if v.ID == id {
+			return v, nil
+		}
+	}
+	return nil, coreRepositories.ErrCatalogNotFound
+}
 func (m *memCatalogRepo) SaveVersion(_ context.Context, v *models.CatalogFunctionVersion) error {
 	m.versions = append(m.versions, v)
 	return nil
@@ -129,6 +137,13 @@ func TestCatalogThroughStore(t *testing.T) {
 	v, err := (CatalogStore{Repo: repo}).VersionByHash(ctx, fn.ID, "1")
 	if err != nil || v.Spec.Entries[0].Params["method"] != "POST" || v.Spec.CRN != (crn.CRN{}) {
 		t.Fatalf("version: %+v %v", v, err)
+	}
+	byID, err := (CatalogStore{Repo: repo}).Version(ctx, v.ID)
+	if err != nil || byID.Image != "reg/o:h-1" || byID.Function.ID != fn.ID.ID {
+		t.Fatalf("by id: %+v %v", byID, err)
+	}
+	if _, err := (CatalogStore{Repo: repo}).Version(ctx, crn.New(crn.ServiceFunction, "", crn.Nil, crn.TypeFunctionVersion)); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("unknown version: %v", err)
 	}
 }
 

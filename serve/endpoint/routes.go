@@ -13,6 +13,7 @@ import (
 type Target struct {
 	Version crn.CRN
 	Spec    lookup.Spec
+	Image   string // image to run; empty for providers that do not use images
 }
 
 // Route is one compiled HTTP route.

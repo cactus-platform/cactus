@@ -66,6 +66,15 @@ func (m *Memory) VersionByHash(_ context.Context, function crn.CRN, hash string)
 	return FunctionVersion{}, ErrNotFound
 }
 
+func (m *Memory) Version(_ context.Context, id crn.CRN) (FunctionVersion, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v, ok := m.versions[id]; ok {
+		return v, nil
+	}
+	return FunctionVersion{}, ErrNotFound
+}
+
 func (m *Memory) SaveVersion(_ context.Context, v FunctionVersion) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
