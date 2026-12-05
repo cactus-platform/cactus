@@ -6,5 +6,6 @@ use (
 	./cmaestro-ingest
 	./cmaestro-registry
 	./id
+	./pipeline
 	./source
 )
