@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -219,7 +220,7 @@ func TestLogSinkAttributesLinesToInvocations(t *testing.T) {
 	defer inst.Close()
 	inst.Invoke(context.Background(), event("first", `{"x":1}`, false))
 	inst.Invoke(context.Background(), event("second", `{"x":2}`, false))
-	time.Sleep(150 * time.Millisecond)
+	// no sleep: every line must be attributed by the time Invoke returns
 	mu.Lock()
 	defer mu.Unlock()
 	if len(got["first"]) != 1 || got["first"][0] != "handling 1" || len(got["second"]) != 1 || got["second"][0] != "handling 2" {
@@ -254,5 +255,32 @@ func TestEnvFuncReachesProcessEnvironment(t *testing.T) {
 	s.EnvFunc = func(context.Context) ([]string, error) { return nil, errors.New("vault down") }
 	if _, err := (ProcessProvider{}).Launch(context.Background(), s); err == nil || !strings.Contains(err.Error(), "vault down") {
 		t.Fatalf("env failure must stop the launch: %v", err)
+	}
+}
+
+func TestNoLogLineIsLostOrMisattributedUnderLoad(t *testing.T) {
+	var mu sync.Mutex
+	orphans, total := 0, 0
+	s := spec(t, "C.echo", nil)
+	s.LogSink = func(inv, _ string) {
+		mu.Lock()
+		defer mu.Unlock()
+		total++
+		if inv == "" {
+			orphans++
+		}
+	}
+	inst, err := ProcessProvider{}.Launch(context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Close()
+	for i := 0; i < 200; i++ {
+		inst.Invoke(context.Background(), event(fmt.Sprint("e", i), `{"x":1}`, false))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if total != 200 || orphans != 0 {
+		t.Fatalf("lines=%d orphans=%d", total, orphans)
 	}
 }
