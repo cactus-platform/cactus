@@ -1,2 +1,5 @@
 version: 1
 project: smoke
+env:
+  prod:
+    GREETING: bonjour

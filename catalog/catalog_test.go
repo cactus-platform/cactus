@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -168,5 +169,22 @@ func TestVersionByID(t *testing.T) {
 	}
 	if _, err := c.Store.Version(ctx, crn.New(crn.ServiceFunction, "", p.Tenant, crn.TypeFunctionVersion)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPublishKeepsEnvManifest(t *testing.T) {
+	c, p, _ := setup()
+	raw := json.RawMessage(`{"prod":{"Entries":[]}}`)
+	r, err := c.Publish(ctx, p, newChange(p), []Build{build("f", "1")}, WithEnv(raw))
+	if err != nil || string(r.Env) != string(raw) {
+		t.Fatalf("publish: %+v %v", r, err)
+	}
+	got, _ := c.Store.Release(ctx, r.ID)
+	if string(got.Env) != string(raw) {
+		t.Fatalf("stored env: %s", got.Env)
+	}
+	plain, _ := c.Publish(ctx, p, newChange(p), []Build{build("f", "1")})
+	if len(plain.Env) != 0 {
+		t.Fatal("env is optional")
 	}
 }

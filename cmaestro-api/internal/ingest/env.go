@@ -1,0 +1,116 @@
+package ingest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+
+	"github.com/cactus-platform/cactus/catalog"
+	"github.com/cactus-platform/cactus/id/crn"
+	"github.com/cactus-platform/cactus/secrets/envconn"
+	"github.com/cactus-platform/cactus/serve/invoke"
+	"github.com/cactus-platform/cactus/source/projectconfig"
+)
+
+// Manifests builds the environment manifest of every environment that cactus.yaml
+// declares variables for. Only references are kept, never secret values.
+func Manifests(project string, cfg *projectconfig.Config) map[string]envconn.Manifest {
+	out := map[string]envconn.Manifest{}
+	if cfg == nil {
+		return out
+	}
+	if cfg.Project != "" {
+		project = cfg.Project
+	}
+	for env, vars := range cfg.Env {
+		out[env] = envconn.FromConfig(project, env, vars)
+	}
+	return out
+}
+
+// EncodeManifests serializes manifests for storage on a release.
+func EncodeManifests(m map[string]envconn.Manifest) (json.RawMessage, error) {
+	if len(m) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(m)
+}
+
+// CheckEnvironment dry-runs the manifest of env: every reference must resolve.
+// The returned error names the failing variables, never their values.
+func CheckEnvironment(ctx context.Context, reg envconn.Registry, m map[string]envconn.Manifest, env string) error {
+	manifest, ok := m[env]
+	if !ok {
+		return nil
+	}
+	problems := envconn.Check(ctx, reg, manifest)
+	if len(problems) == 0 {
+		return nil
+	}
+	names := make([]string, len(problems))
+	for i, p := range problems {
+		names[i] = p.Name
+	}
+	sort.Strings(names)
+	return fmt.Errorf("environment %q: cannot resolve %v", env, names)
+}
+
+// ReleaseResolver is implemented by catalog.Catalog.
+type ReleaseResolver interface {
+	Resolve(ctx context.Context, project crn.CRN, alias string) (catalog.Release, error)
+}
+
+// EnvSource implements invoke.EnvSource: the variables of an alias come from the
+// manifest stored on the release it currently serves.
+type EnvSource struct {
+	Catalog  ReleaseResolver
+	Registry envconn.Registry
+}
+
+var _ invoke.EnvSource = EnvSource{}
+
+func (e EnvSource) manifest(ctx context.Context, project crn.CRN, alias string) (envconn.Manifest, error) {
+	rel, err := e.Catalog.Resolve(ctx, project, alias)
+	if err != nil {
+		return envconn.Manifest{}, err
+	}
+	if len(rel.Env) == 0 {
+		return envconn.Manifest{}, nil
+	}
+	var all map[string]envconn.Manifest
+	if err := json.Unmarshal(rel.Env, &all); err != nil {
+		return envconn.Manifest{}, fmt.Errorf("release %s: bad env manifest: %w", rel.ID, err)
+	}
+	return all[alias], nil
+}
+
+// Names implements invoke.EnvSource.
+func (e EnvSource) Names(ctx context.Context, project crn.CRN, alias string) ([]string, error) {
+	m, err := e.manifest(ctx, project, alias)
+	if err != nil {
+		if errors.Is(err, catalog.ErrNotFound) {
+			return nil, nil // the invoker reports the missing alias itself
+		}
+		return nil, err
+	}
+	names := make([]string, len(m.Entries))
+	for i, en := range m.Entries {
+		names[i] = en.Name
+	}
+	return names, nil
+}
+
+// Resolve implements invoke.EnvSource.
+func (e EnvSource) Resolve(ctx context.Context, project crn.CRN, alias string) (invoke.Vars, error) {
+	m, err := e.manifest(ctx, project, alias)
+	if err != nil {
+		return invoke.Vars{}, err
+	}
+	r, err := envconn.Resolve(ctx, e.Registry, m)
+	if err != nil {
+		return invoke.Vars{}, err
+	}
+	return invoke.Vars{Env: r.Env, Secrets: r.Secrets}, nil
+}

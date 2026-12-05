@@ -18,6 +18,7 @@ import (
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/pipeline"
+	"github.com/cactus-platform/cactus/secrets/envconn"
 	"github.com/cactus-platform/cactus/serve/invoke"
 	"github.com/cactus-platform/cactus/serve/sandbox"
 	"github.com/cactus-platform/cactus/source/change"
@@ -62,6 +63,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	}
 
 	store := ingest.CatalogStore{Repo: repos.Catalog}
+	secrets := secretRegistry()
 	logs := &telemetry.Memory{}
 	invoker := &invoke.Invoker{
 		Aliases:  catalog.Catalog{Store: store},
@@ -69,6 +71,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Runner:   &sandbox.Pool{Provider: sandbox.ProcessProvider{}},
 		Launch:   gateway.DockerLauncher(os.Getenv("CMAESTRO_DOCKER_BIN")),
 		Logs:     logs,
+		Env:      ingest.EnvSource{Catalog: catalog.Catalog{Store: store}, Registry: secrets},
 		// Debug output is allowed everywhere except prod (prod needs an audited session).
 		AllowDebug: func(alias string) bool { return alias != "prod" },
 		Record: func(r invoke.Record) {
@@ -86,6 +89,27 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 			Processor: pipe,
 			Status:    ingestSvc,
 			Catalog:   catalog.Catalog{Store: ingest.CatalogStore{Repo: repos.Catalog}},
+			Secrets:   secrets,
 		},
 	}, nil
+}
+
+// secretRegistry builds the env connectors. The default connector is the
+// platform OpenBao (CMAESTRO_OPENBAO_ADDR, CMAESTRO_OPENBAO_TOKEN); without it
+// only literal variables work and a secret reference blocks the deploy.
+func secretRegistry() envconn.Registry {
+	reg := envconn.Registry{}
+	addr := os.Getenv("CMAESTRO_OPENBAO_ADDR")
+	if addr == "" {
+		log.Printf("Secrets: no OpenBao configured, secret references will fail")
+		return reg
+	}
+	token := os.Getenv("CMAESTRO_OPENBAO_TOKEN")
+	reg[envconn.DefaultConnector] = &envconn.KV2{
+		Address: addr,
+		Mount:   os.Getenv("CMAESTRO_OPENBAO_MOUNT"),
+		Token:   func(context.Context) (string, error) { return token, nil },
+	}
+	log.Printf("Secrets: default connector is OpenBao at %s", addr)
+	return reg
 }

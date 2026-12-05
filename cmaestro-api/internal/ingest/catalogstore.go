@@ -121,7 +121,7 @@ func (s CatalogStore) SaveRelease(ctx context.Context, r catalog.Release) error 
 	}
 	return s.Repo.SaveRelease(ctx, &models.CatalogRelease{
 		ID: u(r.ID.ID), TenantID: u(r.ID.Tenant), ProjectID: u(r.Project.ID), Region: r.ID.Region,
-		ChangeID: u(r.Change.ID), VersionIDs: string(raw), CreatedAt: r.CreatedAt,
+		ChangeID: u(r.Change.ID), VersionIDs: string(raw), Env: string(r.Env), CreatedAt: r.CreatedAt,
 	})
 }
 
@@ -146,7 +146,7 @@ func (s CatalogStore) Release(ctx context.Context, id crn.CRN) (catalog.Release,
 		ID:       mk(crn.ServiceRelease, m.Region, m.TenantID, m.ID, crn.TypeRelease),
 		Project:  mk(crn.ServiceProject, "", m.TenantID, m.ProjectID, crn.TypeProject),
 		Change:   mk(crn.ServiceChange, "", m.TenantID, m.ChangeID, crn.TypeChange),
-		Versions: versions, CreatedAt: m.CreatedAt,
+		Versions: versions, Env: json.RawMessage(m.Env), CreatedAt: m.CreatedAt,
 	}, nil
 }
 

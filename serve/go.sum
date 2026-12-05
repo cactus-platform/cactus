@@ -6,3 +6,11 @@ github.com/cactus-platform/cactus/id v0.0.0-20261205080324-6ef0b56f948c h1:qnceW
 github.com/cactus-platform/cactus/id v0.0.0-20261205080324-6ef0b56f948c/go.mod h1:H50/w3Djf1YXCrpkQFtZTj/355pJFkeu+FvO0CkrPas=
 github.com/cactus-platform/cactus/insight v0.0.0-20261205081317-7a686565c911 h1:6fY6ZVlgM8hiBLIw5A619hh3GOKRnlkDUXQZP5YbmnY=
 github.com/cactus-platform/cactus/insight v0.0.0-20261205081317-7a686565c911/go.mod h1:cIyU7wW1mroaD17qA3jmH/4THgdSkNuPJxHsxbf6DkA=
+github.com/cactus-platform/cactus/secrets v0.0.0-20261205082151-9a45c4faca24 h1:NQp91NEAav7eds9wMIL6wCqfEP81MW0s1+T3oRHEUU4=
+github.com/cactus-platform/cactus/secrets v0.0.0-20261205082151-9a45c4faca24/go.mod h1:fbeIMl6jnCu8NA1l+Me8fAkc4MG9gXIkIFpi3A8p9/s=
+github.com/cactus-platform/cactus/source v0.0.0-20261205081317-7a686565c911 h1:IPNXoKsiDjFrYGK+5KrNHvd7F5yEOnelMDaoAFAHJ+k=
+github.com/cactus-platform/cactus/source v0.0.0-20261205081317-7a686565c911/go.mod h1:G6eUbODrYlgP2AMU6r/BqCc+UKqUkoJwMP54gfticKI=
+gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=
+gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
+gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
+gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=

@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -148,14 +149,20 @@ func TestCatalogThroughStore(t *testing.T) {
 }
 
 type recPublisher struct {
-	builds []catalog.Build
-	alias  string
-	err    error
+	release catalog.Release
+	builds  []catalog.Build
+	alias   string
+	err     error
 }
 
-func (r *recPublisher) Publish(_ context.Context, p, ch crn.CRN, b []catalog.Build) (catalog.Release, error) {
+func (r *recPublisher) Publish(_ context.Context, p, ch crn.CRN, b []catalog.Build, opts ...catalog.PublishOption) (catalog.Release, error) {
 	r.builds = b
-	return catalog.Release{ID: crn.New(crn.ServiceRelease, "", p.Tenant, crn.TypeRelease), Project: p}, r.err
+	rel := catalog.Release{ID: crn.New(crn.ServiceRelease, "", p.Tenant, crn.TypeRelease), Project: p}
+	for _, o := range opts {
+		o(&rel)
+	}
+	r.release = rel
+	return rel, r.err
 }
 func (r *recPublisher) MoveAlias(_ context.Context, _ crn.CRN, name string, _ catalog.AliasKind, _ crn.CRN, _ time.Duration) (catalog.Alias, error) {
 	r.alias = name
@@ -207,5 +214,21 @@ func TestTargetEnvironment(t *testing.T) {
 		if got := TargetEnvironment(c.cfg); got != c.want {
 			t.Errorf("case %d: %q, want %q", i, got, c.want)
 		}
+	}
+}
+
+func TestReleaseEnvManifestRoundTripsThroughStore(t *testing.T) {
+	ctx := context.Background()
+	c := catalog.Catalog{Store: CatalogStore{Repo: newMemRepo()}}
+	project := ProjectCRN(uuid.New())
+	raw := json.RawMessage(`{"prod":{"Project":"shop","Env":"prod","Entries":[]}}`)
+	rel, err := c.Publish(ctx, project, crn.New(crn.ServiceChange, "", crn.Nil, crn.TypeChange),
+		[]catalog.Build{{Spec: lookup.Spec{Name: "f"}, Image: "r/f:1", Digest: "sha256:1", ContentHash: "1"}}, catalog.WithEnv(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Store.Release(ctx, rel.ID)
+	if err != nil || string(got.Env) != string(raw) {
+		t.Fatalf("env must survive storage: %s %v", got.Env, err)
 	}
 }
