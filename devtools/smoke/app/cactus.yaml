@@ -3,3 +3,4 @@ project: smoke
 env:
   prod:
     GREETING: bonjour
+    API_KEY: { secret: true }   # default connector (OpenBao): smoke/prod/API_KEY
