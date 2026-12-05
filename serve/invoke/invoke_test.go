@@ -222,3 +222,24 @@ func TestConcurrencyLimit(t *testing.T) {
 		t.Fatalf("slot must be free again: %+v", r)
 	}
 }
+
+func TestCatalogTargets(t *testing.T) {
+	ctx := context.Background()
+	store := catalog.NewMemory()
+	cat := catalog.Catalog{Store: store}
+	project := crn.New(crn.ServiceProject, "", crn.Nil, crn.TypeProject)
+	rel, err := cat.Publish(ctx, project, crn.New(crn.ServiceChange, "", crn.Nil, crn.TypeChange), []catalog.Build{
+		{Spec: lookup.Spec{Name: "ping"}, Image: "reg/ping:h-1", Digest: "sha256:1", ContentHash: "1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts, err := CatalogTargets{Store: store}.Targets(ctx, rel)
+	if err != nil || len(ts) != 1 || ts[0].Spec.Name != "ping" || ts[0].Image != "reg/ping:h-1" || ts[0].Version != rel.Versions[0] {
+		t.Fatalf("targets: %+v %v", ts, err)
+	}
+	rel.Versions = append(rel.Versions, crn.New(crn.ServiceFunction, "", crn.Nil, crn.TypeFunctionVersion))
+	if _, err := (CatalogTargets{Store: store}).Targets(ctx, rel); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("missing version must fail: %v", err)
+	}
+}

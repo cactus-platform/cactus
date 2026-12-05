@@ -158,3 +158,15 @@ func TestPreviewExpiryExtendsOnMove(t *testing.T) {
 		t.Fatalf("after expiry: %v", err)
 	}
 }
+
+func TestVersionByID(t *testing.T) {
+	c, p, _ := setup()
+	r, _ := c.Publish(ctx, p, newChange(p), []Build{build("f", "1")})
+	v, err := c.Store.Version(ctx, r.Versions[0])
+	if err != nil || v.ContentHash != "1" || v.Spec.Name != "f" {
+		t.Fatalf("got %+v, %v", v, err)
+	}
+	if _, err := c.Store.Version(ctx, crn.New(crn.ServiceFunction, "", p.Tenant, crn.TypeFunctionVersion)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+}
