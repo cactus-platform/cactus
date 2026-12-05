@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# End-to-end smoke test: upload a ZIP -> build images -> call the functions.
+# Needs docker (with compose), go, curl, zip and python3. Everything it starts is
+# removed on exit. Usage: devtools/smoke/smoke.sh [--keep]
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+WORK="$(mktemp -d)"
+# The API honors $PORT (the portless convention); pick a free one so the smoke
+# test never collides with a dev server.
+API_PORT="${API_PORT:-$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')}"
+API="http://127.0.0.1:${API_PORT}"
+KEEP=0; [ "${1:-}" = "--keep" ] && KEEP=1
+API_PID=""
+
+log() { printf '\n==> %s\n' "$*"; }
+fail() { printf '\nSMOKE FAILED: %s\n' "$*" >&2; [ -f "$WORK/api.log" ] && { echo '--- api log (tail) ---' >&2; tail -40 "$WORK/api.log" >&2; }; exit 1; }
+
+cleanup() {
+  if [ -n "$API_PID" ]; then kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; fi
+  if [ "$KEEP" = 0 ]; then
+    docker compose -f "$HERE/docker-compose.yaml" down -v >/dev/null 2>&1 || true
+    docker ps -aq --filter name=cactus- | xargs -r docker rm -f >/dev/null 2>&1 || true
+    rm -rf "$WORK"
+  else
+    echo "kept: infrastructure up, workdir $WORK"
+  fi
+}
+trap cleanup EXIT
+
+wait_for() { # name, command...
+  local name=$1; shift
+  for _ in $(seq 1 60); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done
+  fail "$name did not become ready"
+}
+
+log "starting infrastructure"
+docker compose -f "$HERE/docker-compose.yaml" up -d >/dev/null
+wait_for postgres docker compose -f "$HERE/docker-compose.yaml" exec -T postgres pg_isready -U smoke
+wait_for redis docker compose -f "$HERE/docker-compose.yaml" exec -T redis redis-cli ping
+wait_for seaweedfs curl -s -o /dev/null "http://127.0.0.1:18333/"
+wait_for registry curl -sf "http://127.0.0.1:15000/v2/"
+
+log "building the python base image"
+docker build -q -t localhost:5001/cmaestro-python:3.12 "$ROOT/cmaestro-registry/dockerfiles/python3.12/base" >/dev/null
+
+log "building and starting the API"
+(cd "$ROOT/cmaestro-api" && go build -o "$WORK/api" ./cmd/api)
+(
+  cd "$WORK"
+  export CMAESTRO_ARTIFACT_ENDPOINT="http://127.0.0.1:18333" CMAESTRO_ARTIFACT_ACCESS_KEY=smoke CMAESTRO_ARTIFACT_SECRET_KEY=smoke
+  export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=15432 CMAESTRO_SQL_USER=smoke CMAESTRO_SQL_PASSWD=smoke
+  export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:16379 CMAESTRO_KEYVAL_USERNAME=smoke CMAESTRO_KEYVAL_PASSWORD=smoke
+  export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000 PORT="$API_PORT"
+  exec ./api >api.log 2>&1
+) &
+API_PID=$!
+wait_for api curl -sf "$API/healthz"
+
+log "uploading the sample app"
+(cd "$HERE/app" && zip -qr "$WORK/app.zip" .)
+RESP="$(curl -sf -F "platform.cactus.repository.name=smoke-$$" -F "platform.cactus.repository.source=@$WORK/app.zip" "$API/api/v1/repositories/")" || fail "upload rejected"
+REPO="$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["repository"]["id"])')"
+echo "repository $REPO"
+
+log "waiting for the build"
+STATUS=""
+for _ in $(seq 1 180); do
+  STATUS="$(curl -sf "$API/api/v1/repositories/$REPO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["status"])' || true)"
+  case "$STATUS" in ready) break ;; failed) fail "ingest failed" ;; esac
+  sleep 2
+done
+[ "$STATUS" = ready ] || fail "build did not finish (status: $STATUS)"
+echo "status: $STATUS"
+
+log "calling the functions"
+OUT="$(curl -sf "$API/run/$REPO/prod/hello?name=cactus")" || fail "GET hello failed"
+echo "hello -> $OUT"
+printf '%s' "$OUT" | grep -q '"hello": *"cactus"' || fail "unexpected hello response"
+OUT="$(curl -sf -X POST -H 'Content-Type: application/json' -d '{"a":1}' "$API/run/$REPO/prod/echo")" || fail "POST echo failed"
+echo "echo -> $OUT"
+printf '%s' "$OUT" | grep -q '"a": *1' || fail "unexpected echo response"
+CODE="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$API/run/$REPO/prod/hello")"
+[ "$CODE" = 405 ] || fail "expected 405 for DELETE, got $CODE"
+CODE="$(curl -s -o /dev/null -w '%{http_code}' "$API/run/$REPO/prod/nope")"
+[ "$CODE" = 404 ] || fail "expected 404 for unknown route, got $CODE"
+
+log "invocation log"
+grep '^.*invoke ' "$WORK/api.log" | tail -5 || true
+echo
+echo "SMOKE OK"
