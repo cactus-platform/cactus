@@ -8,5 +8,6 @@ use (
 	./cmaestro-registry
 	./id
 	./pipeline
+	./serve
 	./source
 )
