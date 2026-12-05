@@ -1,11 +1,13 @@
 package repositories
 
 import (
+	"bytes"
 	"cmaestro-api/internal/api/transport/http/request"
 	"cmaestro-api/internal/api/transport/http/response"
 	"cmaestro-api/internal/bootstrap"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"mime/multipart"
 	"net/http"
@@ -165,6 +167,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	artifact.CreatedAt = now
 	artifact.UpdatedAt = now
 
+	var archive bytes.Buffer
+
 	_, err = request.WithMultipartFile(
 		r,
 		cfg.FileFieldName,
@@ -176,7 +180,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 			defer file.Close()
 
-			hasher := dbutil.NewHasherReader(file)
+			hasher := dbutil.NewHasherReader(io.TeeReader(file, &archive))
 			revision := uuid.NewString()
 
 			key := fmt.Sprintf(
@@ -279,6 +283,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+
+	// The build runs in the background; clients follow it through the ingest status.
+	h.App.Services.Ingestor.Start(repository, archive.Bytes())
 
 	response.Created(
 		w,
