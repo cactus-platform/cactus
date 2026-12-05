@@ -98,6 +98,7 @@ LOGS="$(curl -sN --max-time 3 "$API/api/v1/logs?project=$REPO&function=hello&bac
 printf '%s\n' "$LOGS" | grep -q 'saying hello to cactus' || { printf '%s\n' "$LOGS"; fail "function output did not reach the live-tail stream"; }
 printf '%s\n' "$LOGS" | grep -q 'authenticating with \*\*\*' || { printf '%s\n' "$LOGS"; fail "the secret was not redacted in the log stream"; }
 if printf '%s' "$LOGS" | grep -q "$SECRET_VALUE"; then fail "SECRET LEAKED into the log stream"; fi
+if printf '%s\n' "$LOGS" | grep '^data:' | grep -qv '"invocation":"[^"]'; then fail "a log line is not attributed to an invocation"; fi
 printf '%s\n' "$LOGS" | grep '^data:' | head -3
 
 log "invocation log"
