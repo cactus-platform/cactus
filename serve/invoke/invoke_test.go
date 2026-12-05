@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -47,10 +48,29 @@ type fakeRunner struct {
 	ctxErr error
 	// emit, when set, simulates the function writing log lines through the sink.
 	emit []string
+	// startEnv, when set, simulates a cold start: the spec's EnvFunc runs once.
+	startEnv bool
+	started  map[string]bool
+	env      []string
+	keys     []string
+	failure  string // error message to put in the result
 }
 
-func (f *fakeRunner) Invoke(ctx context.Context, _ string, s sandbox.LaunchSpec, ev endpoint.Event) (endpoint.Result, sandbox.StartKind, error) {
+func (f *fakeRunner) Invoke(ctx context.Context, key string, s sandbox.LaunchSpec, ev endpoint.Event) (endpoint.Result, sandbox.StartKind, error) {
 	f.mu.Lock()
+	f.keys = append(f.keys, key)
+	if f.startEnv && s.EnvFunc != nil && !f.started[key] {
+		if f.started == nil {
+			f.started = map[string]bool{}
+		}
+		f.started[key] = true
+		env, err := s.EnvFunc(ctx)
+		if err != nil {
+			f.mu.Unlock()
+			return endpoint.Result{}, "", err
+		}
+		f.env = env
+	}
 	f.events = append(f.events, ev)
 	f.specs = append(f.specs, s)
 	f.mu.Unlock()
@@ -94,7 +114,7 @@ func newFixture(targets ...endpoint.Target) *fixture {
 	rel := catalog.Release{ID: crn.New(crn.ServiceRelease, "", crn.Nil, crn.TypeRelease), Project: f.project}
 	f.inv = &Invoker{
 		Aliases: fakeAliases{"prod": rel}, Versions: f.versions, Runner: f.runner,
-		Launch: func(t endpoint.Target) (string, sandbox.LaunchSpec) {
+		Launch: func(t endpoint.Target, _ []string) (string, sandbox.LaunchSpec) {
 			return t.Version.String(), sandbox.LaunchSpec{Name: t.Spec.Name}
 		},
 		Record: func(r Record) { f.records = append(f.records, r) },
@@ -275,5 +295,72 @@ func TestFunctionLogsReachTheBus(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatalf("no log line %q", want)
 		}
+	}
+}
+
+type fakeEnv struct {
+	names   []string
+	vars    Vars
+	err     error
+	resolve int
+}
+
+func (f *fakeEnv) Names(context.Context, crn.CRN, string) ([]string, error) { return f.names, nil }
+func (f *fakeEnv) Resolve(context.Context, crn.CRN, string) (Vars, error) {
+	f.resolve++
+	return f.vars, f.err
+}
+
+func TestEnvIsResolvedOncePerInstanceAndSecretsAreRedacted(t *testing.T) {
+	f := newFixture(target("A.x", "a", "GET", "/", lookup.Resources{}))
+	env := &fakeEnv{names: []string{"DB_URL"}, vars: Vars{Env: map[string]string{"DB_URL": "postgres://u:hunter2@h"}, Secrets: []string{"postgres://u:hunter2@h"}}}
+	f.inv.Env = env
+	f.inv.AllowDebug = func(string) bool { return true }
+	bus := &telemetry.Memory{}
+	f.inv.Logs = bus
+	f.runner.startEnv = true
+	f.runner.emit = []string{"connecting to postgres://u:hunter2@h now"}
+	f.runner.result = endpoint.Result{Status: 500, Error: &endpoint.Error{Code: "handler_error", Message: "cannot reach postgres://u:hunter2@h", Stack: "trace postgres://u:hunter2@h"}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch := bus.Subscribe(ctx, telemetry.Subscription{})
+
+	r := f.do("GET", "/a", endpoint.Event{Debug: true})
+	f.do("GET", "/a", endpoint.Event{})
+	if env.resolve != 1 {
+		t.Fatalf("values must be fetched once per instance start, got %d", env.resolve)
+	}
+	if len(f.runner.env) != 1 || f.runner.env[0] != "DB_URL=postgres://u:hunter2@h" {
+		t.Fatalf("injected env: %v", f.runner.env)
+	}
+	if strings.Contains(r.Result.Error.Message, "hunter2") || strings.Contains(r.Result.Error.Stack, "hunter2") || !strings.Contains(r.Result.Error.Stack, "***") {
+		t.Fatalf("errors must be redacted even in debug: %+v", r.Result.Error)
+	}
+	l := <-ch
+	if strings.Contains(l.Message, "hunter2") || l.Message != "connecting to *** now" {
+		t.Fatalf("log line must be redacted: %q", l.Message)
+	}
+}
+
+func TestInstancesAreNotSharedAcrossAliases(t *testing.T) {
+	f := newFixture(target("A.x", "a", "GET", "/", lookup.Resources{}))
+	rel := catalog.Release{ID: crn.New(crn.ServiceRelease, "", crn.Nil, crn.TypeRelease), Project: f.project}
+	f.inv.Aliases = fakeAliases{"prod": rel, "staging": rel}
+	f.do("GET", "/a", endpoint.Event{})
+	f.inv.Invoke(context.Background(), Request{Project: f.project, Alias: "staging", Method: "GET", Path: "/a"})
+	if len(f.runner.keys) != 2 || f.runner.keys[0] == f.runner.keys[1] || !strings.HasSuffix(f.runner.keys[0], "@prod") || !strings.HasSuffix(f.runner.keys[1], "@staging") {
+		t.Fatalf("pool keys: %v", f.runner.keys)
+	}
+}
+
+func TestEnvFailuresAreSanitized(t *testing.T) {
+	f := newFixture(target("A.x", "a", "GET", "/", lookup.Resources{}))
+	f.inv.Env = &fakeEnv{err: errors.New("vault at https://internal:8200 refused")}
+	f.runner.startEnv = true
+	f.runner.err = nil
+	r := f.do("GET", "/a", endpoint.Event{})
+	if r.Result.Status != 502 || strings.Contains(r.Result.Error.Message, "internal") {
+		t.Fatalf("resp: %+v", r)
 	}
 }

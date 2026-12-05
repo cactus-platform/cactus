@@ -24,6 +24,10 @@ type LaunchSpec struct {
 	Dir  string
 	Env  []string
 	Logs io.Writer // receives stderr line by line, as it is produced
+	// EnvFunc, when set, returns extra KEY=VALUE variables for the process. It is
+	// called only when an instance is actually started (never for a warm reuse),
+	// and its values go into the process environment, not the command line.
+	EnvFunc func(ctx context.Context) ([]string, error)
 	// LogSink, when set, receives each stderr line with the id of the invocation
 	// that was running when it was written (empty between invocations or during
 	// startup). Instances serve one call at a time, so the attribution is exact.

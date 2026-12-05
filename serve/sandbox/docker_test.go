@@ -31,6 +31,14 @@ func TestDockerRunSpec(t *testing.T) {
 	}
 }
 
+func TestDockerRunEnvPassesNamesOnly(t *testing.T) {
+	s := DockerRun("img", DockerOptions{EnvNames: []string{"DB_URL", "LOG_LEVEL"}})
+	cmd := strings.Join(s.Cmd, " ")
+	if !strings.Contains(cmd, "-e DB_URL -e LOG_LEVEL img") || strings.Contains(cmd, "=") {
+		t.Fatalf("only names may appear on the command line: %s", cmd)
+	}
+}
+
 func TestQuantityConversion(t *testing.T) {
 	for in, want := range map[string]string{"256Mi": "256m", "1Gi": "1g", "64Ki": "64k", "128m": "128m", "": ""} {
 		if got := dockerMemory(in); got != want {

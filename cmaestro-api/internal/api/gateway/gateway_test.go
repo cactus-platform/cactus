@@ -123,15 +123,15 @@ func TestDockerLauncher(t *testing.T) {
 			Spec:    lookup.Spec{Name: "f", Network: network, Resources: lookup.Resources{Memory: "256Mi", CPU: "250m"}},
 		}
 	}
-	key, spec := launch(target(""))
+	key, spec := launch(target(""), nil)
 	cmd := strings.Join(spec.Cmd, " ")
 	if key == "" || !strings.Contains(cmd, "--network none") || !strings.Contains(cmd, "--memory 256m") || !strings.Contains(cmd, "--cpus 0.25") || spec.Name != "f" {
 		t.Fatalf("default: %s %+v", cmd, spec)
 	}
-	if _, s := launch(target("scoped")); !strings.Contains(strings.Join(s.Cmd, " "), "--network none") {
+	if _, s := launch(target("scoped"), nil); !strings.Contains(strings.Join(s.Cmd, " "), "--network none") {
 		t.Fatal("scoped stays isolated for now")
 	}
-	if _, s := launch(target("full")); !strings.Contains(strings.Join(s.Cmd, " "), "--network bridge") {
+	if _, s := launch(target("full"), nil); !strings.Contains(strings.Join(s.Cmd, " "), "--network bridge") {
 		t.Fatal("full opens a network")
 	}
 }

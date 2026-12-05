@@ -11,6 +11,7 @@ import (
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/insight/telemetry"
+	"github.com/cactus-platform/cactus/secrets/envconn"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/sandbox"
 )
@@ -33,6 +34,20 @@ type Runner interface {
 	Invoke(ctx context.Context, key string, spec sandbox.LaunchSpec, ev endpoint.Event) (endpoint.Result, sandbox.StartKind, error)
 }
 
+// Vars are the resolved environment of an alias.
+type Vars struct {
+	Env     map[string]string // every variable to inject
+	Secrets []string          // values that must never appear in logs or errors
+}
+
+// EnvSource provides the environment of an alias (backed by env connectors).
+type EnvSource interface {
+	// Names lists the variable names of an alias. It must be cheap: no secret is read.
+	Names(ctx context.Context, project crn.CRN, alias string) ([]string, error)
+	// Resolve fetches the values. It runs once per instance start, never per call.
+	Resolve(ctx context.Context, project crn.CRN, alias string) (Vars, error)
+}
+
 // Record describes one finished invocation, for telemetry and the optimizer.
 type Record struct {
 	InvocationID string
@@ -53,7 +68,10 @@ type Invoker struct {
 	Versions Versions
 	Runner   Runner
 	// Launch tells the runner how to start a version: a pool key and a spec.
-	Launch func(endpoint.Target) (key string, spec sandbox.LaunchSpec)
+	// envNames are the variables the instance will receive (names only).
+	Launch func(t endpoint.Target, envNames []string) (key string, spec sandbox.LaunchSpec)
+	// Env supplies environment variables and secrets per alias. Optional.
+	Env EnvSource
 	// AllowDebug decides whether a caller's debug request is honored for an
 	// alias. Nil means never (the safe default).
 	AllowDebug func(alias string) bool
@@ -63,6 +81,7 @@ type Invoker struct {
 	// Record receives one Record per invocation that reached a function. Optional.
 	Record func(Record)
 
+	reds   sync.Map // pool key -> func(string) string, set when an instance starts
 	mu     sync.Mutex
 	tables map[crn.CRN]*endpoint.Table // releases are immutable, so tables are cacheable
 	limits map[string]chan struct{}
@@ -120,11 +139,41 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	ev.Entry, ev.Alias, ev.Params = endpoint.EntryHTTP, req.Alias, m.Params
 	ev.Debug = ev.Debug && i.AllowDebug != nil && i.AllowDebug(req.Alias)
 
-	key, spec := i.Launch(target)
+	var envNames []string
+	if i.Env != nil {
+		var err error
+		if envNames, err = i.Env.Names(ctx, req.Project, req.Alias); err != nil {
+			return fail(502, "unavailable", "environment cannot be resolved"), nil
+		}
+	}
+	key, spec := i.Launch(target, envNames)
+	// Instances are never shared between aliases: each has its own environment.
+	key += "@" + req.Alias
+	if i.Env != nil {
+		project, alias := req.Project, req.Alias
+		spec.EnvFunc = func(ctx context.Context) ([]string, error) {
+			vars, err := i.Env.Resolve(ctx, project, alias)
+			if err != nil {
+				return nil, err
+			}
+			i.reds.Store(key, envconn.Redactor(vars.Secrets))
+			out := make([]string, 0, len(vars.Env))
+			for k, v := range vars.Env {
+				out = append(out, k+"="+v)
+			}
+			return out, nil
+		}
+	}
+	redact := func(s string) string {
+		if f, ok := i.reds.Load(key); ok {
+			return f.(func(string) string)(s)
+		}
+		return s
+	}
 	if i.Logs != nil {
 		project, name, version := req.Project, target.Spec.Name, target.Version
 		spec.LogSink = func(invocation, line string) {
-			i.Logs.Publish(telemetry.LogLine{Project: project, Function: name, Version: version, Invocation: invocation, Message: line})
+			i.Logs.Publish(telemetry.LogLine{Project: project, Function: name, Version: version, Invocation: invocation, Message: redact(line)})
 		}
 	}
 	release2, ok := i.acquire(key, target.Spec.Resources.MaxConcurrency)
@@ -150,8 +199,13 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 			res.Error.Message = err.Error()
 		}
 	}
-	if !ev.Debug && res.Error != nil {
-		res.Error.Stack = "" // defense in depth: stacks never leave without debug
+	if res.Error != nil {
+		e := *res.Error // copy: never mutate what the runner returned
+		e.Message, e.Stack = redact(e.Message), redact(e.Stack)
+		if !ev.Debug {
+			e.Stack = "" // defense in depth: stacks never leave without debug
+		}
+		res.Error = &e
 	}
 	if i.Record != nil {
 		rec := Record{
