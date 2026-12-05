@@ -49,6 +49,9 @@ func TestAnalyze(t *testing.T) {
 		byName[f.Name] = i
 	}
 	c := fns[byName["Orders.create"]]
+	if c.Prefix != "orders" {
+		t.Fatalf("prefix = %q", c.Prefix)
+	}
 	if c.Controller != "Orders" || len(c.Entries) != 2 || c.Entries[0].Params["method"] != "POST" {
 		t.Fatalf("entries: %+v", c.Entries)
 	}

@@ -29,8 +29,9 @@ type Resources struct {
 // Spec is the language-neutral description of one function.
 type Spec struct {
 	CRN         crn.CRN   `json:"crn"`
-	Name        string    `json:"name"`       // Controller.method or plain function name
-	Controller  string    `json:"controller"` // empty for module-level functions
+	Name        string    `json:"name"`             // Controller.method or plain function name
+	Controller  string    `json:"controller"`       // empty for module-level functions
+	Prefix      string    `json:"prefix,omitempty"` // controller route prefix
 	File        string    `json:"file"`
 	Line        int       `json:"line"`
 	Args        []Param   `json:"args"`

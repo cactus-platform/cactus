@@ -155,7 +155,7 @@ def build_spec(fn, cdec, path, diags, controller=None):
     ctl = controller["name"] if controller else ""
     spec = {
         "name": f"{ctl}.{fn.name}" if ctl else fn.name,
-        "controller": ctl, "file": path, "line": fn.lineno,
+        "controller": ctl, "prefix": controller["prefix"] if controller else "", "file": path, "line": fn.lineno,
         "args": params_of(fn, bool(controller)),
         "return": type_name(fn.returns) if fn.returns else "",
         "entries": entries,
