@@ -4,6 +4,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -33,10 +34,13 @@ type FunctionVersion struct {
 
 // Release is the immutable set of function versions produced by one Change.
 type Release struct {
-	ID        crn.CRN
-	Project   crn.CRN
-	Change    crn.CRN
-	Versions  []crn.CRN // FunctionVersion CRNs
+	ID       crn.CRN
+	Project  crn.CRN
+	Change   crn.CRN
+	Versions []crn.CRN // FunctionVersion CRNs
+	// Env is opaque JSON describing the release's environment manifests,
+	// keyed by environment name. References only, never secret values.
+	Env       json.RawMessage
 	CreatedAt time.Time
 }
 

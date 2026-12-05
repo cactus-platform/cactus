@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -32,13 +33,21 @@ func (c Catalog) now() time.Time {
 	return time.Now()
 }
 
+// PublishOption customizes a Publish call.
+type PublishOption func(*Release)
+
+// WithEnv attaches the release's environment manifests (opaque JSON).
+func WithEnv(raw json.RawMessage) PublishOption {
+	return func(r *Release) { r.Env = raw }
+}
+
 // Publish records builds of a change as function versions and a release.
 //
 // A function keeps its identity across renames: an explicit id in the spec
 // wins, then the name, then renamed_from. Versions are reused when a function
 // already has one with the same content hash, so republishing is idempotent
 // at the version level (each call still creates a new release).
-func (c Catalog) Publish(ctx context.Context, project, change crn.CRN, builds []Build) (Release, error) {
+func (c Catalog) Publish(ctx context.Context, project, change crn.CRN, builds []Build, opts ...PublishOption) (Release, error) {
 	seen := map[crn.CRN]string{}
 	var versions []crn.CRN
 	for _, b := range builds {
@@ -68,6 +77,9 @@ func (c Catalog) Publish(ctx context.Context, project, change crn.CRN, builds []
 	rel := Release{
 		ID:      crn.New(crn.ServiceRelease, c.Region, project.Tenant, crn.TypeRelease),
 		Project: project, Change: change, Versions: versions, CreatedAt: c.now(),
+	}
+	for _, o := range opts {
+		o(&rel)
 	}
 	if err := c.Store.SaveRelease(ctx, rel); err != nil {
 		return Release{}, err
