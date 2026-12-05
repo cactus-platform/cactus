@@ -9,6 +9,7 @@ use (
 	./id
 	./insight
 	./pipeline
+	./secrets
 	./serve
 	./source
 )
