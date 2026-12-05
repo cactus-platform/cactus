@@ -18,7 +18,10 @@ import (
 var shim []byte
 
 // ShimVersion is part of every content hash, so shim changes rebuild images.
-const ShimVersion = "1"
+const ShimVersion = "2"
+
+// Shim returns the shim source, for providers that run functions without an image.
+func Shim() []byte { return append([]byte(nil), shim...) }
 
 // Adapter renders Python build contexts.
 type Adapter struct {

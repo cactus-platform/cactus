@@ -1,7 +1,7 @@
 """Cactus Python shim: runs one function and speaks the Cactus wire protocol.
 
 Protocol (newline-delimited JSON on stdin/stdout, logs on stderr):
-  in : {"id": "...", "payload": {...}, "headers": {...}}
+  in : {"id": "...", "payload": {...}, "headers": {...}, "debug": false}
   out: {"id": "...", "status": 200, "payload": ..., "error": null, "handler_ms": 1.2}
 A first line {"ready": true, "init_ms": 12.3} is written once the function is loaded.
 """
@@ -54,7 +54,7 @@ def main():
             res = {"id": ev.get("id"), "status": status, "payload": body, "error": None}
         except Exception as e:  # sanitized unless debug is on
             err = {"code": "handler_error", "message": "function raised an exception"}
-            if DEBUG:
+            if DEBUG or ev.get("debug"):
                 err = {"code": "handler_error", "message": str(e), "stack": traceback.format_exc()}
             else:
                 traceback.print_exc(file=sys.stderr)

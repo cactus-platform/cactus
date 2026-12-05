@@ -115,7 +115,7 @@ func TestShimProtocol(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "shim.py"), shim, 0o600)
 	os.WriteFile(filepath.Join(dir, "mod.py"), []byte("class C:\n  def m(self, x): return {'x': x}\n  def boom(self, **kw): raise ValueError('secret detail')\n"), 0o600)
 
-	run := func(target, debug string) (ready map[string]any, res map[string]any) {
+	run := func(target, debug, event string) (ready map[string]any, res map[string]any) {
 		cmd := exec.Command("python3", "shim.py")
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "CACTUS_TARGET="+target, "CACTUS_DEBUG="+debug, "PYTHONPATH="+dir)
@@ -127,7 +127,7 @@ func TestShimProtocol(t *testing.T) {
 		sc := bufio.NewScanner(out)
 		sc.Scan()
 		json.Unmarshal(sc.Bytes(), &ready)
-		in.Write([]byte(`{"id":"1","payload":{"x":5}}` + "\n"))
+		in.Write([]byte(event + "\n"))
 		sc.Scan()
 		json.Unmarshal(sc.Bytes(), &res)
 		in.Close()
@@ -135,15 +135,19 @@ func TestShimProtocol(t *testing.T) {
 		return
 	}
 
-	ready, res := run("mod:C.m", "0")
+	ready, res := run("mod:C.m", "0", `{"id":"1","payload":{"x":5}}`)
 	if ready["ready"] != true || res["status"].(float64) != 200 || res["payload"].(map[string]any)["x"].(float64) != 5 {
 		t.Fatalf("ready=%v res=%v", ready, res)
 	}
-	_, res = run("mod:C.boom", "0")
+	_, res = run("mod:C.boom", "0", `{"id":"1","payload":{}}`)
 	if res["status"].(float64) != 500 || strings.Contains(sprint(res), "secret detail") {
 		t.Fatalf("error must be sanitized without debug: %v", res)
 	}
-	_, res = run("mod:C.boom", "1")
+	_, res = run("mod:C.boom", "0", `{"id":"1","payload":{},"debug":true}`)
+	if !strings.Contains(sprint(res), "secret detail") {
+		t.Fatalf("per-event debug must expose the error: %v", res)
+	}
+	_, res = run("mod:C.boom", "1", `{"id":"1","payload":{}}`)
 	if !strings.Contains(sprint(res), "secret detail") {
 		t.Fatalf("debug must expose the error: %v", res)
 	}
