@@ -1,0 +1,88 @@
+package pyanalyzer
+
+import (
+	"context"
+	"os/exec"
+	"testing"
+	"testing/fstest"
+)
+
+const orders = `
+from cactuskit import cactuize, cactuize_controller, http, graphql, kafka, response, function, Resources, Optimize, scoped
+
+@cactuize_controller(prefix="orders", middlewares=[auth], isolation="pod", resources=Resources(memory="256Mi"))
+class Orders:
+    @cactuize(entries=[http("post", "/"), graphql(mutation="createOrder")],
+              exits=[response(), kafka("orders.created")],
+              pre=[validate], then=["notify"], warm=2,
+              resources=Resources(cpu="500m"), network=scoped(functions=["Billing.*"]),
+              optimize=Optimize("auto"), renamed_from="Orders.make")
+    def create(self, order: dict, dry: bool = False) -> dict:
+        return {}
+
+    def helper(self):
+        pass
+
+@cactuize
+def ping():
+    return "pong"
+
+@cactuize(method=ApiMethod.POST, concurrency=10)
+def legacy(x): ...
+`
+
+func TestAnalyze(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	fsys := fstest.MapFS{"app/orders.py": {Data: []byte(orders)}, "app/notes.txt": {Data: []byte("x")}}
+	res, err := Analyzer{}.Analyze(context.Background(), fsys, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fns := res.Functions()
+	if len(fns) != 3 {
+		t.Fatalf("functions = %d, want 3: %+v", len(fns), res)
+	}
+	byName := map[string]int{}
+	for i, f := range fns {
+		byName[f.Name] = i
+	}
+	c := fns[byName["Orders.create"]]
+	if c.Controller != "Orders" || len(c.Entries) != 2 || c.Entries[0].Params["method"] != "POST" {
+		t.Fatalf("entries: %+v", c.Entries)
+	}
+	if len(c.Exits) != 2 || c.Exits[1].Params["topic"] != "orders.created" {
+		t.Fatalf("exits: %+v", c.Exits)
+	}
+	if len(c.Args) != 2 || !c.Args[0].Required || c.Args[1].Required || c.Args[1].Type != "bool" {
+		t.Fatalf("args: %+v", c.Args)
+	}
+	if c.Isolation != "pod" || c.Network != "scoped" || c.Optimize != "auto" || c.Warm != 2 || c.RenamedFrom != "Orders.make" {
+		t.Fatalf("config: %+v", c)
+	}
+	if c.Resources.CPU != "500m" || c.Resources.Memory != "256Mi" {
+		t.Fatalf("resources must merge controller defaults: %+v", c.Resources)
+	}
+	if len(c.Middlewares) != 1 || c.Middlewares[0] != "auth" || c.Pre[0] != "validate" || c.Then[0] != "notify" {
+		t.Fatalf("composition: %+v", c)
+	}
+	p := fns[byName["ping"]]
+	if p.Entries[0].Params["method"] != "GET" {
+		t.Fatalf("default entry: %+v", p.Entries)
+	}
+	l := fns[byName["legacy"]]
+	if l.Entries[0].Params["method"] != "POST" || l.Resources.MaxConcurrency != 10 {
+		t.Fatalf("legacy: %+v", l)
+	}
+}
+
+func TestSyntaxErrorBecomesDiagnostic(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	res, err := Analyzer{}.Analyze(context.Background(), fstest.MapFS{"a.py": {Data: []byte("def (:\n")}}, ".")
+	if err != nil || len(res.Diagnostics) != 1 || res.Diagnostics[0].Code != "PY001" {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+}
