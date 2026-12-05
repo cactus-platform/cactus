@@ -21,6 +21,7 @@ import sys, time
 
 class C:
     def echo(self, x): print("handling", x, file=sys.stderr); return {"x": x}
+    def chatty(self, x): print("plain print", x); return {"x": x}
     def slow(self, **kw): time.sleep(5)
     def boom(self, **kw): raise ValueError("secret detail")
 `
@@ -179,5 +180,24 @@ func TestPrewarm(t *testing.T) {
 	}
 	if _, kind, _ := pool.Invoke(context.Background(), "k", spec(t, "C.echo", nil), event("1", `{"x":1}`, false)); kind != StartWarm {
 		t.Fatal("prewarmed instance must be warm")
+	}
+}
+
+func TestPrintInFunctionDoesNotBreakProtocol(t *testing.T) {
+	logs := &syncBuf{}
+	inst, err := ProcessProvider{}.Launch(context.Background(), spec(t, "C.chatty", logs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Close()
+	for _, id := range []string{"a", "b"} {
+		res, err := inst.Invoke(context.Background(), event(id, `{"x":1}`, false))
+		if err != nil || res.Status != 200 || res.ID != id {
+			t.Fatalf("print must not corrupt the protocol: %+v %v", res, err)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	if !strings.Contains(logs.String(), "plain print 1") {
+		t.Fatalf("print() output must arrive as a log line: %q", logs.String())
 	}
 }
