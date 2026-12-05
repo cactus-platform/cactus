@@ -5,4 +5,5 @@ use (
 	./cmaestro-ingest
 	./cmaestro-registry
 	./id
+	./source
 )
