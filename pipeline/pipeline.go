@@ -1,0 +1,123 @@
+// Package pipeline wires the stages that turn a Change into built functions:
+// config -> runtime discovery -> function lookup -> render -> image build.
+// This in-process version runs the stages in sequence behind the same
+// interfaces the Kafka-driven version will use.
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/cactus-platform/cactus/build/discovery"
+	"github.com/cactus-platform/cactus/build/factory"
+	"github.com/cactus-platform/cactus/build/imagebuild"
+	"github.com/cactus-platform/cactus/build/lookup"
+	"github.com/cactus-platform/cactus/id/crn"
+	"github.com/cactus-platform/cactus/source/change"
+	"github.com/cactus-platform/cactus/source/projectconfig"
+)
+
+// Pipeline holds the stage implementations.
+type Pipeline struct {
+	Recorder  change.Recorder
+	Discovery discovery.Runtime
+	Lookup    *lookup.Function
+	Factory   *factory.Runtime
+	Builder   imagebuild.Builder
+	// Repository names the image repository of a function, e.g.
+	// "localhost:5001/<tenant>/<project>/<function>".
+	Repository func(project crn.CRN, projectName, function string) string
+	Logs       io.Writer // build logs, may be nil
+}
+
+// Built is one function's outcome.
+type Built struct {
+	Spec        lookup.Spec
+	Image       string
+	Digest      string
+	Reused      bool
+	ContentHash string
+}
+
+// Outcome is the result of processing one Change.
+type Outcome struct {
+	Change      change.Change
+	Config      *projectconfig.Config
+	Runtime     discovery.RuntimeSpec
+	Functions   []Built
+	Diagnostics []string
+}
+
+// ErrInvalid is returned when the Change has blocking diagnostics.
+var ErrInvalid = errors.New("pipeline: change has errors")
+
+// Process records src as a Change of project and builds every function in it.
+func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName string, src change.Source) (Outcome, error) {
+	var out Outcome
+	ch, err := p.Recorder.Record(ctx, project, src)
+	if err != nil {
+		return out, err
+	}
+	out.Change = ch
+	fsys, _, err := src.Snapshot(ctx)
+	if err != nil {
+		return out, err
+	}
+
+	cfg, cds, err := projectconfig.Load(fsys, ".")
+	if err != nil {
+		return out, err
+	}
+	out.Config = cfg
+	blocking := false
+	for _, d := range cds {
+		out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("%s: %s [%s] %s", d.File, d.Severity, d.Code, d.Message))
+		blocking = blocking || d.Severity == "error"
+	}
+	if blocking {
+		return out, ErrInvalid
+	}
+
+	root := cfg.Source.Root
+	rt, err := p.Discovery.Discover(fsys, root, cfg.Runtime)
+	if err != nil {
+		return out, err
+	}
+	out.Runtime = rt
+
+	res, err := p.Lookup.Find(ctx, rt.Language, fsys, root)
+	if err != nil {
+		return out, err
+	}
+	for _, d := range res.Diagnostics {
+		out.Diagnostics = append(out.Diagnostics, d.String())
+	}
+	if lookup.HasErrors(res.Diagnostics) {
+		return out, ErrInvalid
+	}
+
+	for _, spec := range res.Functions() {
+		bc, err := p.Factory.Render(factory.Input{Source: fsys, Runtime: rt, Spec: spec})
+		if err != nil {
+			return out, fmt.Errorf("render %s: %w", spec.Name, err)
+		}
+		built, err := p.Builder.Build(ctx, imagebuild.Request{
+			Repository: p.Repository(project, projectName, repoName(spec.Name)),
+			Context:    bc,
+			Logs:       p.Logs,
+		})
+		if err != nil {
+			return out, fmt.Errorf("build %s: %w", spec.Name, err)
+		}
+		out.Functions = append(out.Functions, Built{Spec: spec, Image: built.Image, Digest: built.Digest, Reused: built.Reused, ContentHash: bc.Hash})
+	}
+	return out, nil
+}
+
+// repoName makes a function name usable in an image repository path.
+func repoName(fn string) string {
+	return strings.ToLower(strings.ReplaceAll(fn, ".", "-"))
+}
