@@ -1,0 +1,183 @@
+package sandbox
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"sync"
+	"time"
+
+	"github.com/cactus-platform/cactus/serve/endpoint"
+)
+
+// ProcessProvider runs the shim as a local child process. It speaks the same
+// wire protocol as the container image, so it is used for local runs and tests.
+type ProcessProvider struct {
+	// ReadyTimeout bounds how long a function may take to load (default 30s).
+	ReadyTimeout time.Duration
+}
+
+type request struct {
+	ID      string            `json:"id"`
+	Payload json.RawMessage   `json:"payload,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Debug   bool              `json:"debug,omitempty"`
+}
+
+type response struct {
+	ID        string          `json:"id"`
+	Ready     bool            `json:"ready"`
+	InitMS    float64         `json:"init_ms"`
+	Status    int             `json:"status"`
+	Payload   json.RawMessage `json:"payload"`
+	Error     *endpoint.Error `json:"error"`
+	HandlerMS float64         `json:"handler_ms"`
+}
+
+type procInstance struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+	lines chan string
+	init  time.Duration
+
+	mu   sync.Mutex // serializes Invoke
+	dead bool
+}
+
+// Launch implements Provider.
+func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance, error) {
+	if len(spec.Cmd) == 0 {
+		return nil, errors.New("sandbox: empty command")
+	}
+	cmd := exec.Command(spec.Cmd[0], spec.Cmd[1:]...)
+	cmd.Dir, cmd.Env = spec.Dir, spec.Env
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("sandbox: start %s: %w", spec.Name, err)
+	}
+
+	go func() { // real-time logs: forward stderr line by line
+		sc := bufio.NewScanner(stderr)
+		for sc.Scan() {
+			if spec.Logs != nil {
+				fmt.Fprintln(spec.Logs, sc.Text())
+			}
+		}
+	}()
+	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan string, 16)}
+	go func() {
+		defer close(inst.lines)
+		sc := bufio.NewScanner(stdout)
+		sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+		for sc.Scan() {
+			inst.lines <- sc.Text()
+		}
+	}()
+
+	wait := p.ReadyTimeout
+	if wait == 0 {
+		wait = 30 * time.Second
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	start := time.Now()
+	select {
+	case line, ok := <-inst.lines:
+		var r response
+		if !ok || json.Unmarshal([]byte(line), &r) != nil || !r.Ready {
+			inst.kill()
+			return nil, fmt.Errorf("sandbox: %s did not become ready", spec.Name)
+		}
+		inst.init = time.Since(start)
+		if r.InitMS > 0 {
+			inst.init = time.Duration(r.InitMS * float64(time.Millisecond))
+		}
+	case <-timer.C:
+		inst.kill()
+		return nil, fmt.Errorf("sandbox: %s did not become ready within %s", spec.Name, wait)
+	case <-ctx.Done():
+		inst.kill()
+		return nil, ctx.Err()
+	}
+	return inst, nil
+}
+
+func (i *procInstance) InitTime() time.Duration { return i.init }
+
+func (i *procInstance) Dead() bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.dead
+}
+
+func (i *procInstance) kill() {
+	i.dead = true
+	_ = i.cmd.Process.Kill()
+	_ = i.cmd.Wait()
+}
+
+func (i *procInstance) Close() error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.dead {
+		return nil
+	}
+	i.dead = true
+	_ = i.stdin.Close() // the shim exits when stdin closes
+	done := make(chan struct{})
+	go func() { _ = i.cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		_ = i.cmd.Process.Kill()
+		<-done
+	}
+	return nil
+}
+
+func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.Result, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.dead {
+		return endpoint.Result{}, errors.New("sandbox: instance is dead")
+	}
+	b, err := json.Marshal(request{ID: ev.ID, Payload: ev.Payload, Headers: ev.Headers, Debug: ev.Debug})
+	if err != nil {
+		return endpoint.Result{}, err
+	}
+	if _, err := i.stdin.Write(append(b, '\n')); err != nil {
+		i.kill()
+		return endpoint.Result{}, fmt.Errorf("sandbox: write: %w", err)
+	}
+	select {
+	case line, ok := <-i.lines:
+		if !ok {
+			i.kill()
+			return endpoint.Result{}, errors.New("sandbox: instance exited")
+		}
+		var r response
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			i.kill()
+			return endpoint.Result{}, fmt.Errorf("sandbox: bad response: %w", err)
+		}
+		return endpoint.Result{ID: r.ID, Status: r.Status, Payload: r.Payload, Error: r.Error}, nil
+	case <-ctx.Done():
+		i.kill() // a late answer could be mistaken for the next call's
+		return endpoint.Result{ID: ev.ID, Status: 504, Error: &endpoint.Error{Code: "timeout", Message: "function timed out"}}, nil
+	}
+}
