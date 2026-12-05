@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 
 	cmaestro_db "github.com/cactus-platform/cmaestro-core/storage/keyval"
 )
@@ -21,6 +22,15 @@ Infrastructure Requirements
 |-----------------------------------------------------|
 
 */
+
+// listenAddr returns the address to listen on. PORT is honored so the API works
+// behind portless (named .localhost URLs) and similar dev proxies; 8080 otherwise.
+func listenAddr() string {
+	if port := os.Getenv("PORT"); port != "" {
+		return ":" + port
+	}
+	return ":8080"
+}
 
 func main() {
 	//app := config.Load()
@@ -50,7 +60,7 @@ func main() {
 	// All these previous methods could be authenticated and authorised (feature available later)
 	// ******************************************************************************************
 
-	if err := http.ListenAndServe(":8080", r); err != nil {
+	if err := http.ListenAndServe(listenAddr(), r); err != nil {
 		log.Fatal(err)
 	}
 
