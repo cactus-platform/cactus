@@ -1,6 +1,7 @@
 """Cactus Python shim: runs one function and speaks the Cactus wire protocol.
 
-Protocol (newline-delimited JSON on stdin/stdout, logs on stderr):
+Protocol (newline-delimited JSON on stdin/stdout, logs on stderr; user stdout is
+redirected to stderr so print() shows up as logs):
   in : {"id": "...", "payload": {...}, "headers": {...}, "debug": false}
   out: {"id": "...", "status": 200, "payload": ..., "error": null, "handler_ms": 1.2}
 A first line {"ready": true, "init_ms": 12.3} is written once the function is loaded.
@@ -36,9 +37,14 @@ def unwrap(result):
 
 
 def main():
+    # The protocol owns the real stdout. Duplicate it, then point fd 1 (and so
+    # print() and C-level writes) at stderr: user output becomes log lines and can
+    # never corrupt the protocol stream.
+    out = os.fdopen(os.dup(1), "w", buffering=1)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
     t0 = time.perf_counter()
     fn = load(os.environ["CACTUS_TARGET"])
-    out = sys.stdout
     out.write(json.dumps({"ready": True, "init_ms": round((time.perf_counter() - t0) * 1000, 3)}) + "\n")
     out.flush()
     for line in sys.stdin:

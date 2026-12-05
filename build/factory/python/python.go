@@ -18,7 +18,7 @@ import (
 var shim []byte
 
 // ShimVersion is part of every content hash, so shim changes rebuild images.
-const ShimVersion = "2"
+const ShimVersion = "3"
 
 // Shim returns the shim source, for providers that run functions without an image.
 func Shim() []byte { return append([]byte(nil), shim...) }
