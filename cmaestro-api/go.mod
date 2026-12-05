@@ -4,6 +4,7 @@ go 1.26.3
 
 require (
 	github.com/cactus-platform/cactus/build v0.0.0-20261205072512-ec33ff78b3f7
+	github.com/cactus-platform/cactus/catalog v0.0.0-20261205073815-544921d416e2
 	github.com/cactus-platform/cactus/id v0.0.0-20261205072008-9601d2769bd9
 	github.com/cactus-platform/cactus/pipeline v0.0.0-20261205072652-8f05ecb78429
 	github.com/cactus-platform/cactus/source v0.0.0-20261205072512-ec33ff78b3f7
@@ -31,7 +32,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.40.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sts v1.47.1 // indirect
 	github.com/aws/smithy-go v1.28.1 // indirect
-	github.com/cactus-platform/cmaestro-core v1.9.0
+	github.com/cactus-platform/cmaestro-core v1.10.0
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
