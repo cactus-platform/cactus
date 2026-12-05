@@ -41,6 +41,9 @@ wait_for postgres docker compose -f "$HERE/docker-compose.yaml" exec -T postgres
 wait_for redis docker compose -f "$HERE/docker-compose.yaml" exec -T redis redis-cli ping
 wait_for seaweedfs curl -s -o /dev/null "http://127.0.0.1:18333/"
 wait_for registry curl -sf "http://127.0.0.1:15000/v2/"
+wait_for openbao curl -sf "http://127.0.0.1:18200/v1/sys/health"
+SECRET_VALUE="sk_smoke_$$_topsecret"
+curl -sf -H "X-Vault-Token: smoke" -X POST -d "{\"data\":{\"value\":\"$SECRET_VALUE\"}}" "http://127.0.0.1:18200/v1/secret/data/smoke/prod/API_KEY" >/dev/null || fail "could not seed the secret"
 
 log "building the python base image"
 docker build -q -t localhost:5001/cmaestro-python:3.12 "$ROOT/cmaestro-registry/dockerfiles/python3.12/base" >/dev/null
@@ -53,6 +56,7 @@ log "building and starting the API"
   export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=15432 CMAESTRO_SQL_USER=smoke CMAESTRO_SQL_PASSWD=smoke
   export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:16379 CMAESTRO_KEYVAL_USERNAME=smoke CMAESTRO_KEYVAL_PASSWORD=smoke
   export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000 PORT="$API_PORT"
+  export CMAESTRO_OPENBAO_ADDR=http://127.0.0.1:18200 CMAESTRO_OPENBAO_TOKEN=smoke
   exec ./api >api.log 2>&1
 ) &
 API_PID=$!
@@ -79,6 +83,7 @@ OUT="$(curl -sf "$API/run/$REPO/prod/hello?name=cactus")" || fail "GET hello fai
 echo "hello -> $OUT"
 printf '%s' "$OUT" | grep -q '"hello": *"cactus"' || fail "unexpected hello response"
 printf '%s' "$OUT" | grep -q '"greeting": *"bonjour"' || fail "env var from cactus.yaml did not reach the function: $OUT"
+printf '%s' "$OUT" | grep -q "\"key_length\": ${#SECRET_VALUE}" || fail "secret from OpenBao did not reach the function: $OUT"
 OUT="$(curl -sf -X POST -H 'Content-Type: application/json' -d '{"a":1}' "$API/run/$REPO/prod/echo")" || fail "POST echo failed"
 echo "echo -> $OUT"
 
@@ -91,6 +96,8 @@ CODE="$(curl -s -o /dev/null -w '%{http_code}' "$API/run/$REPO/prod/nope")"
 log "live-tail logs"
 LOGS="$(curl -sN --max-time 3 "$API/api/v1/logs?project=$REPO&function=hello&backlog=20" || true)"
 printf '%s\n' "$LOGS" | grep -q 'saying hello to cactus' || { printf '%s\n' "$LOGS"; fail "function output did not reach the live-tail stream"; }
+printf '%s\n' "$LOGS" | grep -q 'authenticating with \*\*\*' || { printf '%s\n' "$LOGS"; fail "the secret was not redacted in the log stream"; }
+if printf '%s' "$LOGS" | grep -q "$SECRET_VALUE"; then fail "SECRET LEAKED into the log stream"; fi
 printf '%s\n' "$LOGS" | grep '^data:' | head -3
 
 log "invocation log"
