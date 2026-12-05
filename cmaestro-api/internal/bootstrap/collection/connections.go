@@ -104,6 +104,8 @@ func initSQL(cfg config.SQLRuntimeConfig) (*sql.Client, error) {
 	err = client.AutoMigrate(
 		&models.Repository{},
 		&models.Artifact{},
+		&models.Change{},
+		&models.FunctionBuild{},
 	)
 	if err != nil {
 		return nil, err
