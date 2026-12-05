@@ -1,0 +1,68 @@
+"""Cactus Python shim: runs one function and speaks the Cactus wire protocol.
+
+Protocol (newline-delimited JSON on stdin/stdout, logs on stderr):
+  in : {"id": "...", "payload": {...}, "headers": {...}}
+  out: {"id": "...", "status": 200, "payload": ..., "error": null, "handler_ms": 1.2}
+A first line {"ready": true, "init_ms": 12.3} is written once the function is loaded.
+"""
+import importlib
+import json
+import os
+import sys
+import time
+import traceback
+
+DEBUG = os.environ.get("CACTUS_DEBUG") == "1"
+
+
+def load(target):
+    module_name, _, attr = target.partition(":")
+    mod = importlib.import_module(module_name)
+    obj = mod
+    parts = attr.split(".")
+    if len(parts) == 2:  # Controller.method
+        obj = getattr(mod, parts[0])()
+        obj = getattr(obj, parts[1])
+    else:
+        obj = getattr(mod, parts[0])
+    return obj
+
+
+def unwrap(result):
+    """Turn a CactusResponse (or any value) into (status, payload)."""
+    if hasattr(result, "get_payload") and hasattr(result, "get_status_code"):
+        return int(result.get_status_code()), result.get_payload()
+    return 200, result
+
+
+def main():
+    t0 = time.perf_counter()
+    fn = load(os.environ["CACTUS_TARGET"])
+    out = sys.stdout
+    out.write(json.dumps({"ready": True, "init_ms": round((time.perf_counter() - t0) * 1000, 3)}) + "\n")
+    out.flush()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        ev = json.loads(line)
+        start = time.perf_counter()
+        try:
+            payload = ev.get("payload")
+            kwargs = payload if isinstance(payload, dict) else {}
+            status, body = unwrap(fn(**kwargs))
+            res = {"id": ev.get("id"), "status": status, "payload": body, "error": None}
+        except Exception as e:  # sanitized unless debug is on
+            err = {"code": "handler_error", "message": "function raised an exception"}
+            if DEBUG:
+                err = {"code": "handler_error", "message": str(e), "stack": traceback.format_exc()}
+            else:
+                traceback.print_exc(file=sys.stderr)
+            res = {"id": ev.get("id"), "status": 500, "payload": None, "error": err}
+        res["handler_ms"] = round((time.perf_counter() - start) * 1000, 3)
+        out.write(json.dumps(res, default=str) + "\n")
+        out.flush()
+
+
+if __name__ == "__main__":
+    main()
