@@ -148,14 +148,20 @@ func TestCatalogThroughStore(t *testing.T) {
 }
 
 type recPublisher struct {
-	builds []catalog.Build
-	alias  string
-	err    error
+	release catalog.Release
+	builds  []catalog.Build
+	alias   string
+	err     error
 }
 
-func (r *recPublisher) Publish(_ context.Context, p, ch crn.CRN, b []catalog.Build) (catalog.Release, error) {
+func (r *recPublisher) Publish(_ context.Context, p, ch crn.CRN, b []catalog.Build, opts ...catalog.PublishOption) (catalog.Release, error) {
 	r.builds = b
-	return catalog.Release{ID: crn.New(crn.ServiceRelease, "", p.Tenant, crn.TypeRelease), Project: p}, r.err
+	rel := catalog.Release{ID: crn.New(crn.ServiceRelease, "", p.Tenant, crn.TypeRelease), Project: p}
+	for _, o := range opts {
+		o(&rel)
+	}
+	r.release = rel
+	return rel, r.err
 }
 func (r *recPublisher) MoveAlias(_ context.Context, _ crn.CRN, name string, _ catalog.AliasKind, _ crn.CRN, _ time.Duration) (catalog.Alias, error) {
 	r.alias = name

@@ -12,6 +12,7 @@ import (
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/pipeline"
+	"github.com/cactus-platform/cactus/secrets/envconn"
 	"github.com/cactus-platform/cactus/source/change"
 	"github.com/cactus-platform/cactus/source/projectconfig"
 	"github.com/cactus-platform/cmaestro-core/models"
@@ -31,7 +32,7 @@ type Processor interface {
 
 // Publisher is implemented by catalog.Catalog.
 type Publisher interface {
-	Publish(ctx context.Context, project, change crn.CRN, builds []catalog.Build) (catalog.Release, error)
+	Publish(ctx context.Context, project, change crn.CRN, builds []catalog.Build, opts ...catalog.PublishOption) (catalog.Release, error)
 	MoveAlias(ctx context.Context, project crn.CRN, name string, kind catalog.AliasKind, release crn.CRN, ttl time.Duration) (catalog.Alias, error)
 }
 
@@ -44,8 +45,11 @@ type StatusUpdater interface {
 type Runner struct {
 	Processor Processor
 	Status    StatusUpdater
-	Catalog   Publisher     // optional: when set, successful builds are published
-	Timeout   time.Duration // per revision, 15 minutes by default
+	Catalog   Publisher // optional: when set, successful builds are published
+	// Secrets resolves env references for the dry-run check that gates an alias
+	// move: a reference that cannot be resolved blocks the deploy.
+	Secrets envconn.Registry
+	Timeout time.Duration // per revision, 15 minutes by default
 
 	wg sync.WaitGroup
 }
@@ -113,11 +117,21 @@ func (r *Runner) publish(ctx context.Context, repository *models.Repository, out
 	for i, f := range out.Functions {
 		builds[i] = catalog.Build{Spec: f.Spec, Image: f.Image, Digest: f.Digest, ContentHash: f.ContentHash}
 	}
-	rel, err := r.Catalog.Publish(ctx, project, out.Change.ID, builds)
+	manifests := Manifests(repository.Name, out.Config)
+	rawEnv, err := EncodeManifests(manifests)
+	if err != nil {
+		return err
+	}
+	rel, err := r.Catalog.Publish(ctx, project, out.Change.ID, builds, catalog.WithEnv(rawEnv))
 	if err != nil {
 		return err
 	}
 	env := TargetEnvironment(out.Config)
+	// The release is immutable and harmless; the alias only moves when every
+	// variable of its environment can actually be resolved.
+	if err := CheckEnvironment(ctx, r.Secrets, manifests, env); err != nil {
+		return err
+	}
 	if _, err := r.Catalog.MoveAlias(ctx, project, env, catalog.AliasEnv, rel.ID, 0); err != nil {
 		return err
 	}
