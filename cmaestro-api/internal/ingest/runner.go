@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sort"
 	"sync"
 	"time"
 
+	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/pipeline"
 	"github.com/cactus-platform/cactus/source/change"
+	"github.com/cactus-platform/cactus/source/projectconfig"
 	"github.com/cactus-platform/cmaestro-core/models"
 )
 
@@ -26,6 +29,12 @@ type Processor interface {
 	Process(ctx context.Context, project crn.CRN, name string, src change.Source) (pipeline.Outcome, error)
 }
 
+// Publisher is implemented by catalog.Catalog.
+type Publisher interface {
+	Publish(ctx context.Context, project, change crn.CRN, builds []catalog.Build) (catalog.Release, error)
+	MoveAlias(ctx context.Context, project crn.CRN, name string, kind catalog.AliasKind, release crn.CRN, ttl time.Duration) (catalog.Alias, error)
+}
+
 // StatusUpdater is implemented by the core IngestService.
 type StatusUpdater interface {
 	Update(ctx context.Context, repository *models.Repository, status models.IngestStatus) error
@@ -35,6 +44,7 @@ type StatusUpdater interface {
 type Runner struct {
 	Processor Processor
 	Status    StatusUpdater
+	Catalog   Publisher     // optional: when set, successful builds are published
 	Timeout   time.Duration // per revision, 15 minutes by default
 
 	wg sync.WaitGroup
@@ -86,5 +96,49 @@ func (r *Runner) run(repository *models.Repository, archive []byte) {
 		return
 	}
 	log.Printf("ingest %s: change %s built %d function(s)", repository.ID, out.Change.ID, len(out.Functions))
+
+	if r.Catalog != nil {
+		if err := r.publish(ctx, repository, out); err != nil {
+			log.Printf("ingest %s: publishing: %v", repository.ID, err)
+			set(StatusFailed)
+			return
+		}
+	}
 	set(StatusReady)
+}
+
+func (r *Runner) publish(ctx context.Context, repository *models.Repository, out pipeline.Outcome) error {
+	project := ProjectCRN(repository.ID)
+	builds := make([]catalog.Build, len(out.Functions))
+	for i, f := range out.Functions {
+		builds[i] = catalog.Build{Spec: f.Spec, Image: f.Image, Digest: f.Digest, ContentHash: f.ContentHash}
+	}
+	rel, err := r.Catalog.Publish(ctx, project, out.Change.ID, builds)
+	if err != nil {
+		return err
+	}
+	env := TargetEnvironment(out.Config)
+	if _, err := r.Catalog.MoveAlias(ctx, project, env, catalog.AliasEnv, rel.ID, 0); err != nil {
+		return err
+	}
+	log.Printf("ingest %s: release %s now served by %q", repository.ID, rel.ID, env)
+	return nil
+}
+
+// TargetEnvironment picks the environment a ZIP upload deploys to: "prod" when
+// declared, otherwise the first declared environment by name, otherwise "prod".
+// Uploads carry no branch, unlike git pushes which use Config.EnvironmentForBranch.
+func TargetEnvironment(cfg *projectconfig.Config) string {
+	if cfg == nil || len(cfg.Environments) == 0 {
+		return "prod"
+	}
+	if _, ok := cfg.Environments["prod"]; ok {
+		return "prod"
+	}
+	names := make([]string, 0, len(cfg.Environments))
+	for n := range cfg.Environments {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names[0]
 }
