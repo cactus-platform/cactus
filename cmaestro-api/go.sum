@@ -54,10 +54,12 @@ github.com/cactus-platform/cactus/insight v0.0.0-20261205081317-7a686565c911 h1:
 github.com/cactus-platform/cactus/insight v0.0.0-20261205081317-7a686565c911/go.mod h1:cIyU7wW1mroaD17qA3jmH/4THgdSkNuPJxHsxbf6DkA=
 github.com/cactus-platform/cactus/pipeline v0.0.0-20261205072652-8f05ecb78429 h1:+cfzc8gYCR41UolOvRdvJgTcYoBPGmtNzQE862Ev2SY=
 github.com/cactus-platform/cactus/pipeline v0.0.0-20261205072652-8f05ecb78429/go.mod h1:9dU9RdGxxFVn9ZN1aJSymGdtziQNagpVVCDn0WAslVs=
+github.com/cactus-platform/cactus/secrets v0.0.0-20261205082151-9a45c4faca24 h1:NQp91NEAav7eds9wMIL6wCqfEP81MW0s1+T3oRHEUU4=
+github.com/cactus-platform/cactus/secrets v0.0.0-20261205082151-9a45c4faca24/go.mod h1:fbeIMl6jnCu8NA1l+Me8fAkc4MG9gXIkIFpi3A8p9/s=
 github.com/cactus-platform/cactus/serve v0.0.0-20261205080137-75b4e8aab3b8 h1:BU/47NyeyO/3LIyiGUOx2ZTscEhNxwEwCYJzZ42lIHE=
 github.com/cactus-platform/cactus/serve v0.0.0-20261205080137-75b4e8aab3b8/go.mod h1:t0hZw7g1Oczk89SipbPRg4ebCyqVS3AGApybb2DNusM=
-github.com/cactus-platform/cactus/source v0.0.0-20261205072512-ec33ff78b3f7 h1:hnpPwIvlPVG3GnMzEp68QKJ9CCCSrw6o+iSLvUhWHZg=
-github.com/cactus-platform/cactus/source v0.0.0-20261205072512-ec33ff78b3f7/go.mod h1:G6eUbODrYlgP2AMU6r/BqCc+UKqUkoJwMP54gfticKI=
+github.com/cactus-platform/cactus/source v0.0.0-20261205081317-7a686565c911 h1:IPNXoKsiDjFrYGK+5KrNHvd7F5yEOnelMDaoAFAHJ+k=
+github.com/cactus-platform/cactus/source v0.0.0-20261205081317-7a686565c911/go.mod h1:G6eUbODrYlgP2AMU6r/BqCc+UKqUkoJwMP54gfticKI=
 github.com/cactus-platform/cmaestro-core v1.11.0 h1:RiezaLAkCIrptD+ZG/zIbE1vsCIBP22YlQcM+fJkqOU=
 github.com/cactus-platform/cmaestro-core v1.11.0/go.mod h1:bVxqC5Sz2Zgve8dARJQklybaeBWh3TOD3DmTFxUlVj8=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
