@@ -118,10 +118,20 @@ func (c CRN) String() string {
 func (c CRN) IsZero() bool { return c == CRN{} }
 
 // MarshalText implements encoding.TextMarshaler.
-func (c CRN) MarshalText() ([]byte, error) { return []byte(c.String()), nil }
+// The zero CRN encodes as the empty string so optional CRN fields round-trip.
+func (c CRN) MarshalText() ([]byte, error) {
+	if c.IsZero() {
+		return []byte{}, nil
+	}
+	return []byte(c.String()), nil
+}
 
 // UnmarshalText implements encoding.TextUnmarshaler.
 func (c *CRN) UnmarshalText(b []byte) error {
+	if len(b) == 0 {
+		*c = CRN{}
+		return nil
+	}
 	p, err := Parse(string(b))
 	if err != nil {
 		return err
