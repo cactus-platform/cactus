@@ -1,6 +1,7 @@
 go 1.26.3
 
 use (
+	./build
 	./cmaestro-api
 	./cmaestro-ingest
 	./cmaestro-registry
