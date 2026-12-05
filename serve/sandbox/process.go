@@ -39,10 +39,12 @@ type response struct {
 }
 
 type procInstance struct {
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
-	lines chan string
-	init  time.Duration
+	cleanup sync.Once
+	onClean func()
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	lines   chan string
+	init    time.Duration
 
 	mu   sync.Mutex // serializes Invoke
 	dead bool
@@ -79,7 +81,7 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 			}
 		}
 	}()
-	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan string, 16)}
+	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan string, 16), onClean: spec.Cleanup}
 	go func() {
 		defer close(inst.lines)
 		sc := bufio.NewScanner(stdout)
@@ -129,6 +131,13 @@ func (i *procInstance) kill() {
 	i.dead = true
 	_ = i.cmd.Process.Kill()
 	_ = i.cmd.Wait()
+	i.clean()
+}
+
+func (i *procInstance) clean() {
+	if i.onClean != nil {
+		i.cleanup.Do(i.onClean)
+	}
 }
 
 func (i *procInstance) Close() error {
@@ -147,6 +156,7 @@ func (i *procInstance) Close() error {
 		_ = i.cmd.Process.Kill()
 		<-done
 	}
+	i.clean()
 	return nil
 }
 
