@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -49,6 +50,7 @@ type procInstance struct {
 	init    time.Duration
 
 	current atomic.Value // string: id of the running invocation
+	done    chan string  // invocation ids whose log lines have all been read
 
 	mu   sync.Mutex // serializes Invoke
 	dead bool
@@ -88,12 +90,19 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 		return nil, fmt.Errorf("sandbox: start %s: %w", spec.Name, err)
 	}
 
-	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan string, 16), onClean: spec.Cleanup}
+	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan string, 16), done: make(chan string, 16), onClean: spec.Cleanup}
 	inst.current.Store("")
 	go func() { // real-time logs: forward stderr line by line
 		sc := bufio.NewScanner(stderr)
 		sc.Buffer(make([]byte, 64*1024), 1024*1024)
 		for sc.Scan() {
+			if id, ok := strings.CutPrefix(sc.Text(), doneMarker); ok {
+				select {
+				case inst.done <- id:
+				default:
+				}
+				continue
+			}
 			if spec.Logs != nil {
 				fmt.Fprintln(spec.Logs, sc.Text())
 			}
@@ -207,9 +216,31 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 			i.kill()
 			return endpoint.Result{}, fmt.Errorf("sandbox: bad response: %w", err)
 		}
+		i.drainLogs(ev.ID)
 		return endpoint.Result{ID: r.ID, Status: r.Status, Payload: r.Payload, Error: r.Error}, nil
 	case <-ctx.Done():
 		i.kill() // a late answer could be mistaken for the next call's
 		return endpoint.Result{ID: ev.ID, Status: 504, Error: &endpoint.Error{Code: "timeout", Message: "function timed out"}}, nil
+	}
+}
+
+// doneMarker is written to stderr by the shim after an invocation's last log line.
+const doneMarker = "\x1fcactus-done "
+
+// drainLogs waits until every log line of the invocation has been read, so none
+// is attributed to the next one or to nobody. Shims that predate the marker
+// are covered by the timeout.
+func (i *procInstance) drainLogs(id string) {
+	timer := time.NewTimer(500 * time.Millisecond)
+	defer timer.Stop()
+	for {
+		select {
+		case got := <-i.done:
+			if got == id {
+				return
+			}
+		case <-timer.C:
+			return
+		}
 	}
 }

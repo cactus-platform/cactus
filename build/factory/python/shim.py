@@ -66,6 +66,11 @@ def main():
                 traceback.print_exc(file=sys.stderr)
             res = {"id": ev.get("id"), "status": 500, "payload": None, "error": err}
         res["handler_ms"] = round((time.perf_counter() - start) * 1000, 3)
+        # Marks the end of this invocation's log lines, so the platform can
+        # attribute every line before the result is read (stdout and stderr are
+        # separate pipes and arrive in no fixed order).
+        sys.stderr.write("\x1fcactus-done " + str(ev.get("id")) + "\n")
+        sys.stderr.flush()
         out.write(json.dumps(res, default=str) + "\n")
         out.flush()
 
