@@ -86,6 +86,11 @@ CODE="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$API/run/$REPO/prod/he
 CODE="$(curl -s -o /dev/null -w '%{http_code}' "$API/run/$REPO/prod/nope")"
 [ "$CODE" = 404 ] || fail "expected 404 for unknown route, got $CODE"
 
+log "live-tail logs"
+LOGS="$(curl -sN --max-time 3 "$API/api/v1/logs?project=$REPO&function=hello&backlog=20" || true)"
+printf '%s\n' "$LOGS" | grep -q 'saying hello to cactus' || { printf '%s\n' "$LOGS"; fail "function output did not reach the live-tail stream"; }
+printf '%s\n' "$LOGS" | grep '^data:' | head -3
+
 log "invocation log"
 grep '^.*invoke ' "$WORK/api.log" | tail -5 || true
 echo
