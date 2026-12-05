@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -213,5 +214,21 @@ func TestTargetEnvironment(t *testing.T) {
 		if got := TargetEnvironment(c.cfg); got != c.want {
 			t.Errorf("case %d: %q, want %q", i, got, c.want)
 		}
+	}
+}
+
+func TestReleaseEnvManifestRoundTripsThroughStore(t *testing.T) {
+	ctx := context.Background()
+	c := catalog.Catalog{Store: CatalogStore{Repo: newMemRepo()}}
+	project := ProjectCRN(uuid.New())
+	raw := json.RawMessage(`{"prod":{"Project":"shop","Env":"prod","Entries":[]}}`)
+	rel, err := c.Publish(ctx, project, crn.New(crn.ServiceChange, "", crn.Nil, crn.TypeChange),
+		[]catalog.Build{{Spec: lookup.Spec{Name: "f"}, Image: "r/f:1", Digest: "sha256:1", ContentHash: "1"}}, catalog.WithEnv(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Store.Release(ctx, rel.ID)
+	if err != nil || string(got.Env) != string(raw) {
+		t.Fatalf("env must survive storage: %s %v", got.Env, err)
 	}
 }
