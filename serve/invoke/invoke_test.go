@@ -11,6 +11,7 @@ import (
 	"github.com/cactus-platform/cactus/build/lookup"
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
+	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/sandbox"
 )
@@ -44,6 +45,8 @@ type fakeRunner struct {
 	err    error
 	block  chan struct{}
 	ctxErr error
+	// emit, when set, simulates the function writing log lines through the sink.
+	emit []string
 }
 
 func (f *fakeRunner) Invoke(ctx context.Context, _ string, s sandbox.LaunchSpec, ev endpoint.Event) (endpoint.Result, sandbox.StartKind, error) {
@@ -51,6 +54,11 @@ func (f *fakeRunner) Invoke(ctx context.Context, _ string, s sandbox.LaunchSpec,
 	f.events = append(f.events, ev)
 	f.specs = append(f.specs, s)
 	f.mu.Unlock()
+	for _, line := range f.emit {
+		if s.LogSink != nil {
+			s.LogSink(ev.ID, line)
+		}
+	}
 	if f.block != nil {
 		select {
 		case <-f.block:
@@ -241,5 +249,31 @@ func TestCatalogTargets(t *testing.T) {
 	rel.Versions = append(rel.Versions, crn.New(crn.ServiceFunction, "", crn.Nil, crn.TypeFunctionVersion))
 	if _, err := (CatalogTargets{Store: store}).Targets(ctx, rel); !errors.Is(err, catalog.ErrNotFound) {
 		t.Fatalf("missing version must fail: %v", err)
+	}
+}
+
+func TestFunctionLogsReachTheBus(t *testing.T) {
+	f := newFixture(target("Orders.create", "orders", "POST", "/", lookup.Resources{}))
+	bus := &telemetry.Memory{}
+	f.inv.Logs = bus
+	f.runner.emit = []string{"creating order", "done"}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch := bus.Subscribe(ctx, telemetry.Subscription{Filter: telemetry.Filter{Project: f.project}})
+
+	resp := f.do("POST", "/orders", endpoint.Event{ID: "inv-9"})
+	if resp.Result.Status != 200 {
+		t.Fatalf("resp: %+v", resp)
+	}
+	for _, want := range []string{"creating order", "done"} {
+		select {
+		case l := <-ch:
+			if l.Message != want || l.Function != "Orders.create" || l.Invocation != "inv-9" || l.Project != f.project || l.Version.IsZero() {
+				t.Fatalf("line: %+v", l)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("no log line %q", want)
+		}
 	}
 }

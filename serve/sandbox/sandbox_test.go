@@ -201,3 +201,27 @@ func TestPrintInFunctionDoesNotBreakProtocol(t *testing.T) {
 		t.Fatalf("print() output must arrive as a log line: %q", logs.String())
 	}
 }
+
+func TestLogSinkAttributesLinesToInvocations(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string][]string{}
+	s := spec(t, "C.echo", nil)
+	s.LogSink = func(inv, line string) {
+		mu.Lock()
+		defer mu.Unlock()
+		got[inv] = append(got[inv], line)
+	}
+	inst, err := ProcessProvider{}.Launch(context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Close()
+	inst.Invoke(context.Background(), event("first", `{"x":1}`, false))
+	inst.Invoke(context.Background(), event("second", `{"x":2}`, false))
+	time.Sleep(150 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got["first"]) != 1 || got["first"][0] != "handling 1" || len(got["second"]) != 1 || got["second"][0] != "handling 2" {
+		t.Fatalf("lines must be attributed to the invocation that wrote them: %v", got)
+	}
+}
