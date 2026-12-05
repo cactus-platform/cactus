@@ -10,6 +10,7 @@ import (
 
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
+	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/sandbox"
 )
@@ -56,6 +57,9 @@ type Invoker struct {
 	// AllowDebug decides whether a caller's debug request is honored for an
 	// alias. Nil means never (the safe default).
 	AllowDebug func(alias string) bool
+	// Logs, when set, receives every line a function writes, tagged with the
+	// project, function version and invocation that produced it.
+	Logs telemetry.Bus
 	// Record receives one Record per invocation that reached a function. Optional.
 	Record func(Record)
 
@@ -117,6 +121,12 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	ev.Debug = ev.Debug && i.AllowDebug != nil && i.AllowDebug(req.Alias)
 
 	key, spec := i.Launch(target)
+	if i.Logs != nil {
+		project, name, version := req.Project, target.Spec.Name, target.Version
+		spec.LogSink = func(invocation, line string) {
+			i.Logs.Publish(telemetry.LogLine{Project: project, Function: name, Version: version, Invocation: invocation, Message: line})
+		}
+	}
 	release2, ok := i.acquire(key, target.Spec.Resources.MaxConcurrency)
 	if !ok {
 		return fail(429, "too_many_requests", "function concurrency limit reached"), nil

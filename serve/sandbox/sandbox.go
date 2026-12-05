@@ -24,6 +24,10 @@ type LaunchSpec struct {
 	Dir  string
 	Env  []string
 	Logs io.Writer // receives stderr line by line, as it is produced
+	// LogSink, when set, receives each stderr line with the id of the invocation
+	// that was running when it was written (empty between invocations or during
+	// startup). Instances serve one call at a time, so the attribution is exact.
+	LogSink func(invocationID, line string)
 	// Cleanup runs once after the instance is closed or killed, for resources
 	// the process cannot release itself (e.g. a container left by a killed client).
 	Cleanup func()

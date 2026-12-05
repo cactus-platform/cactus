@@ -9,6 +9,7 @@ import (
 	"io"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cactus-platform/cactus/serve/endpoint"
@@ -46,6 +47,8 @@ type procInstance struct {
 	lines   chan string
 	init    time.Duration
 
+	current atomic.Value // string: id of the running invocation
+
 	mu   sync.Mutex // serializes Invoke
 	dead bool
 }
@@ -73,15 +76,20 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 		return nil, fmt.Errorf("sandbox: start %s: %w", spec.Name, err)
 	}
 
+	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan string, 16), onClean: spec.Cleanup}
+	inst.current.Store("")
 	go func() { // real-time logs: forward stderr line by line
 		sc := bufio.NewScanner(stderr)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
 		for sc.Scan() {
 			if spec.Logs != nil {
 				fmt.Fprintln(spec.Logs, sc.Text())
 			}
+			if spec.LogSink != nil {
+				spec.LogSink(inst.current.Load().(string), sc.Text())
+			}
 		}
 	}()
-	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan string, 16), onClean: spec.Cleanup}
 	go func() {
 		defer close(inst.lines)
 		sc := bufio.NewScanner(stdout)
@@ -166,6 +174,8 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 	if i.dead {
 		return endpoint.Result{}, errors.New("sandbox: instance is dead")
 	}
+	i.current.Store(ev.ID)
+	defer i.current.Store("")
 	b, err := json.Marshal(request{ID: ev.ID, Payload: ev.Payload, Headers: ev.Headers, Debug: ev.Debug})
 	if err != nil {
 		return endpoint.Result{}, err
