@@ -13,6 +13,7 @@ import (
 	"github.com/cactus-platform/cactus/build/imagebuild"
 	"github.com/cactus-platform/cactus/build/lookup"
 	"github.com/cactus-platform/cactus/build/lookup/pyanalyzer"
+	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/pipeline"
 	"github.com/cactus-platform/cactus/source/change"
@@ -55,6 +56,10 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	return &Services{
 		Repository: coreServices.NewRepositoryService(repos.Repository, ingestSvc),
 		Ingest:     ingestSvc,
-		Ingestor:   &ingest.Runner{Processor: pipe, Status: ingestSvc},
+		Ingestor: &ingest.Runner{
+			Processor: pipe,
+			Status:    ingestSvc,
+			Catalog:   catalog.Catalog{Store: ingest.CatalogStore{Repo: repos.Catalog}},
+		},
 	}, nil
 }

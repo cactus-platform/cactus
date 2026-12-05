@@ -86,3 +86,17 @@ func TestJSON(t *testing.T) {
 		t.Fatalf("json round trip: %v %v", out, err)
 	}
 }
+
+func TestZeroCRNRoundTripsAsEmpty(t *testing.T) {
+	type doc struct {
+		Ref CRN `json:"ref"`
+	}
+	b, err := json.Marshal(doc{})
+	if err != nil || string(b) != `{"ref":""}` {
+		t.Fatalf("marshal = %s, %v", b, err)
+	}
+	var out doc
+	if err := json.Unmarshal(b, &out); err != nil || !out.Ref.IsZero() {
+		t.Fatalf("unmarshal = %+v, %v", out, err)
+	}
+}
