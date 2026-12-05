@@ -16,6 +16,7 @@ import (
 	"github.com/cactus-platform/cactus/build/lookup/pyanalyzer"
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
+	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/pipeline"
 	"github.com/cactus-platform/cactus/serve/invoke"
 	"github.com/cactus-platform/cactus/serve/sandbox"
@@ -32,6 +33,8 @@ type Services struct {
 	Ingestor *ingest.Runner
 	// Invoker serves function invocations through the gateway.
 	Invoker *invoke.Invoker
+	// Logs is the bus function output flows through, read by the live-tail endpoint.
+	Logs telemetry.Bus
 }
 
 func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns *Connections, repos *Repositories) (*Services, error) {
@@ -59,11 +62,13 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	}
 
 	store := ingest.CatalogStore{Repo: repos.Catalog}
+	logs := &telemetry.Memory{}
 	invoker := &invoke.Invoker{
 		Aliases:  catalog.Catalog{Store: store},
 		Versions: invoke.CatalogTargets{Store: store},
 		Runner:   &sandbox.Pool{Provider: sandbox.ProcessProvider{}},
 		Launch:   gateway.DockerLauncher(os.Getenv("CMAESTRO_DOCKER_BIN")),
+		Logs:     logs,
 		// Debug output is allowed everywhere except prod (prod needs an audited session).
 		AllowDebug: func(alias string) bool { return alias != "prod" },
 		Record: func(r invoke.Record) {
@@ -76,6 +81,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Repository: coreServices.NewRepositoryService(repos.Repository, ingestSvc),
 		Ingest:     ingestSvc,
 		Invoker:    invoker,
+		Logs:       logs,
 		Ingestor: &ingest.Runner{
 			Processor: pipe,
 			Status:    ingestSvc,

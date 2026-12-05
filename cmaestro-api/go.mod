@@ -5,7 +5,8 @@ go 1.26.3
 require (
 	github.com/cactus-platform/cactus/build v0.0.0-20261205072512-ec33ff78b3f7
 	github.com/cactus-platform/cactus/catalog v0.0.0-20261205073815-544921d416e2
-	github.com/cactus-platform/cactus/id v0.0.0-20261205072008-9601d2769bd9
+	github.com/cactus-platform/cactus/id v0.0.0-20261205080324-6ef0b56f948c
+	github.com/cactus-platform/cactus/insight v0.0.0-20261205081317-7a686565c911
 	github.com/cactus-platform/cactus/pipeline v0.0.0-20261205072652-8f05ecb78429
 	github.com/cactus-platform/cactus/serve v0.0.0-20261205080137-75b4e8aab3b8
 	github.com/cactus-platform/cactus/source v0.0.0-20261205072512-ec33ff78b3f7
