@@ -1,0 +1,57 @@
+package projectconfig
+
+// Merge returns base overridden by over: every field set in over wins.
+// It implements one step of the precedence chain; callers apply it from the
+// lowest layer (platform defaults) to the highest.
+func Merge(base, over FunctionConfig) FunctionConfig {
+	out := base
+	if over.Isolation != "" {
+		out.Isolation = over.Isolation
+	}
+	if over.Network != "" {
+		out.Network = over.Network
+	}
+	if over.Optimize != "" {
+		out.Optimize = over.Optimize
+	}
+	if over.Warm != nil {
+		w := *over.Warm
+		out.Warm = &w
+	}
+	if over.Resources.CPU != "" {
+		out.Resources.CPU = over.Resources.CPU
+	}
+	if over.Resources.Memory != "" {
+		out.Resources.Memory = over.Resources.Memory
+	}
+	if over.Resources.Timeout != "" {
+		out.Resources.Timeout = over.Resources.Timeout
+	}
+	if over.Resources.MaxConcurrency != 0 {
+		out.Resources.MaxConcurrency = over.Resources.MaxConcurrency
+	}
+	if len(over.Middlewares) > 0 {
+		out.Middlewares = append(append([]string(nil), base.Middlewares...), over.Middlewares...)
+	}
+	if len(over.Exits.OnError) > 0 {
+		out.Exits.OnError = over.Exits.OnError
+	}
+	return out
+}
+
+// ForFunction returns the settings from the config for the named function
+// (defaults, then functions.<name>). Code-side and policy layers are applied
+// by the caller on top and clamp it, respectively.
+func (c *Config) ForFunction(name string) FunctionConfig {
+	return Merge(c.Defaults, c.Functions[name])
+}
+
+// EnvironmentForBranch returns the environment a branch deploys to.
+func (c *Config) EnvironmentForBranch(branch string) (string, bool) {
+	for _, name := range sortedKeys(c.Environments) {
+		if c.Environments[name].Branch == branch {
+			return name, true
+		}
+	}
+	return "", false
+}
