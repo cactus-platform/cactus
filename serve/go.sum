@@ -1,4 +1,6 @@
 github.com/cactus-platform/cactus/build v0.0.0-20261205072512-ec33ff78b3f7 h1:llEFBROLJ6QuMQs/BKzYLDLIPuImr6Yksr8bvYQqsM0=
 github.com/cactus-platform/cactus/build v0.0.0-20261205072512-ec33ff78b3f7/go.mod h1:fkGV0yn+NkCqo+9wOc9FtZ8i4m1TCIw4eleQa0NiXPA=
+github.com/cactus-platform/cactus/catalog v0.0.0-20261205073815-544921d416e2 h1:83zvQzb9J4bUo8LBNefLtWguWCstg1GFWnipdlWLqck=
+github.com/cactus-platform/cactus/catalog v0.0.0-20261205073815-544921d416e2/go.mod h1:ExRIHElZWEMVrwj+l8rJPOPVkgLdi7J9BV5kN18nV0Q=
 github.com/cactus-platform/cactus/id v0.0.0-20261205072008-9601d2769bd9 h1:kybG+nV+BYKxIicZGBDn6boq8C0mO+L6lYwBOadENoM=
 github.com/cactus-platform/cactus/id v0.0.0-20261205072008-9601d2769bd9/go.mod h1:H50/w3Djf1YXCrpkQFtZTj/355pJFkeu+FvO0CkrPas=

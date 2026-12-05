@@ -1,0 +1,224 @@
+package invoke
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/cactus-platform/cactus/build/lookup"
+	"github.com/cactus-platform/cactus/catalog"
+	"github.com/cactus-platform/cactus/id/crn"
+	"github.com/cactus-platform/cactus/serve/endpoint"
+	"github.com/cactus-platform/cactus/serve/sandbox"
+)
+
+type fakeAliases map[string]catalog.Release
+
+func (f fakeAliases) Resolve(_ context.Context, _ crn.CRN, alias string) (catalog.Release, error) {
+	if r, ok := f[alias]; ok {
+		return r, nil
+	}
+	return catalog.Release{}, catalog.ErrNotFound
+}
+
+type fakeVersions struct {
+	targets []endpoint.Target
+	calls   int
+	err     error
+}
+
+func (f *fakeVersions) Targets(context.Context, catalog.Release) ([]endpoint.Target, error) {
+	f.calls++
+	return f.targets, f.err
+}
+
+type fakeRunner struct {
+	mu     sync.Mutex
+	events []endpoint.Event
+	specs  []sandbox.LaunchSpec
+	result endpoint.Result
+	kind   sandbox.StartKind
+	err    error
+	block  chan struct{}
+	ctxErr error
+}
+
+func (f *fakeRunner) Invoke(ctx context.Context, _ string, s sandbox.LaunchSpec, ev endpoint.Event) (endpoint.Result, sandbox.StartKind, error) {
+	f.mu.Lock()
+	f.events = append(f.events, ev)
+	f.specs = append(f.specs, s)
+	f.mu.Unlock()
+	if f.block != nil {
+		select {
+		case <-f.block:
+		case <-ctx.Done():
+			f.ctxErr = ctx.Err()
+		}
+	}
+	return f.result, f.kind, f.err
+}
+
+func target(name, prefix, method, path string, res lookup.Resources) endpoint.Target {
+	return endpoint.Target{
+		Version: crn.New(crn.ServiceFunction, "", crn.Nil, crn.TypeFunctionVersion),
+		Spec: lookup.Spec{Name: name, Prefix: prefix, Resources: res,
+			Entries: []lookup.Binding{{Kind: "http", Params: map[string]string{"method": method, "path": path}}}},
+	}
+}
+
+type fixture struct {
+	inv      *Invoker
+	runner   *fakeRunner
+	versions *fakeVersions
+	records  []Record
+	project  crn.CRN
+}
+
+func newFixture(targets ...endpoint.Target) *fixture {
+	f := &fixture{
+		runner:   &fakeRunner{result: endpoint.Result{Status: 200, Payload: json.RawMessage(`{"ok":true}`)}, kind: sandbox.StartCold},
+		versions: &fakeVersions{targets: targets},
+		project:  crn.New(crn.ServiceProject, "", crn.Nil, crn.TypeProject),
+	}
+	rel := catalog.Release{ID: crn.New(crn.ServiceRelease, "", crn.Nil, crn.TypeRelease), Project: f.project}
+	f.inv = &Invoker{
+		Aliases: fakeAliases{"prod": rel}, Versions: f.versions, Runner: f.runner,
+		Launch: func(t endpoint.Target) (string, sandbox.LaunchSpec) {
+			return t.Version.String(), sandbox.LaunchSpec{Name: t.Spec.Name}
+		},
+		Record: func(r Record) { f.records = append(f.records, r) },
+	}
+	return f
+}
+
+func (f *fixture) do(method, path string, ev endpoint.Event) Response {
+	r, err := f.inv.Invoke(context.Background(), Request{Project: f.project, Alias: "prod", Method: method, Path: path, Event: ev})
+	if err != nil {
+		panic(err)
+	}
+	return r
+}
+
+func TestInvokeRoutesAndFillsEvent(t *testing.T) {
+	f := newFixture(target("Orders.get", "orders", "GET", "/{id}", lookup.Resources{}))
+	resp := f.do("GET", "/orders/42", endpoint.Event{Payload: json.RawMessage(`{"q":1}`)})
+	if resp.Result.Status != 200 || string(resp.Result.Payload) != `{"ok":true}` {
+		t.Fatalf("resp: %+v", resp)
+	}
+	ev := f.runner.events[0]
+	if ev.Entry != "http" || ev.Alias != "prod" || ev.Params["id"] != "42" || ev.ID == "" {
+		t.Fatalf("event: %+v", ev)
+	}
+	if len(f.records) != 1 || f.records[0].Function != "Orders.get" || f.records[0].Start != sandbox.StartCold || f.records[0].Status != 200 {
+		t.Fatalf("record: %+v", f.records)
+	}
+}
+
+func TestPlatformErrors(t *testing.T) {
+	f := newFixture(target("A.x", "a", "POST", "/", lookup.Resources{}))
+	if r := f.do("GET", "/nope", endpoint.Event{}); r.Result.Status != 404 || r.Result.Error.Code != "route_not_found" {
+		t.Fatalf("404: %+v", r)
+	}
+	if r := f.do("GET", "/a", endpoint.Event{}); r.Result.Status != 405 || len(r.Allowed) != 1 || r.Allowed[0] != "POST" {
+		t.Fatalf("405: %+v", r)
+	}
+	resp, _ := f.inv.Invoke(context.Background(), Request{Project: f.project, Alias: "ghost", Method: "GET", Path: "/a"})
+	if resp.Result.Status != 404 || resp.Result.Error.Code != "alias_not_found" {
+		t.Fatalf("alias: %+v", resp)
+	}
+	if len(f.runner.events) != 0 || len(f.records) != 0 {
+		t.Fatal("platform errors must not reach a function or be recorded as invocations")
+	}
+}
+
+func TestTableIsCachedPerRelease(t *testing.T) {
+	f := newFixture(target("A.x", "a", "GET", "/", lookup.Resources{}))
+	f.do("GET", "/a", endpoint.Event{})
+	f.do("GET", "/a", endpoint.Event{})
+	if f.versions.calls != 1 {
+		t.Fatalf("targets loaded %d times", f.versions.calls)
+	}
+	f.versions.err = errors.New("db down")
+	f.inv.tables = nil
+	if r := f.do("GET", "/a", endpoint.Event{}); r.Result.Status != 502 {
+		t.Fatalf("load failure: %+v", r)
+	}
+}
+
+func TestConflictingReleaseIsNotServed(t *testing.T) {
+	f := newFixture(
+		target("A.get", "a", "GET", "/{id}", lookup.Resources{}),
+		target("A.find", "a", "GET", "/{name}", lookup.Resources{}),
+	)
+	if r := f.do("GET", "/a/1", endpoint.Event{}); r.Result.Status != 502 {
+		t.Fatalf("conflict: %+v", r)
+	}
+}
+
+func TestDebugOnlyWhenPolicyAllows(t *testing.T) {
+	f := newFixture(target("A.x", "a", "GET", "/", lookup.Resources{}))
+	f.runner.result = endpoint.Result{Status: 500, Error: &endpoint.Error{Code: "handler_error", Message: "m", Stack: "trace"}}
+
+	r := f.do("GET", "/a", endpoint.Event{Debug: true})
+	if f.runner.events[0].Debug || r.Result.Error.Stack != "" {
+		t.Fatalf("debug must be refused by default: %+v %+v", f.runner.events[0], r.Result.Error)
+	}
+	f.inv.AllowDebug = func(alias string) bool { return alias == "prod" }
+	f.runner.result = endpoint.Result{Status: 500, Error: &endpoint.Error{Code: "handler_error", Message: "m", Stack: "trace"}}
+	r = f.do("GET", "/a", endpoint.Event{Debug: true})
+	if !f.runner.events[1].Debug || r.Result.Error.Stack != "trace" {
+		t.Fatalf("debug must be honored when allowed: %+v", r.Result.Error)
+	}
+	r = f.do("GET", "/a", endpoint.Event{})
+	if f.runner.events[2].Debug {
+		t.Fatal("debug must not turn on by itself")
+	}
+}
+
+func TestRunnerErrorIsSanitized(t *testing.T) {
+	f := newFixture(target("A.x", "a", "GET", "/", lookup.Resources{}))
+	f.runner.err = errors.New("exec /secret/path: no such file")
+	r := f.do("GET", "/a", endpoint.Event{})
+	if r.Result.Status != 502 || r.Result.Error.Code != "unavailable" || r.Result.Error.Message == f.runner.err.Error() {
+		t.Fatalf("resp: %+v", r)
+	}
+}
+
+func TestTimeoutFromSpec(t *testing.T) {
+	f := newFixture(target("A.x", "a", "GET", "/", lookup.Resources{Timeout: "50ms"}))
+	f.runner.block = make(chan struct{})
+	start := time.Now()
+	f.do("GET", "/a", endpoint.Event{})
+	if time.Since(start) > 2*time.Second || f.runner.ctxErr == nil {
+		t.Fatalf("timeout not applied: %v %v", time.Since(start), f.runner.ctxErr)
+	}
+}
+
+func TestConcurrencyLimit(t *testing.T) {
+	f := newFixture(target("A.x", "a", "GET", "/", lookup.Resources{MaxConcurrency: 1}))
+	f.runner.block = make(chan struct{})
+	done := make(chan Response)
+	go func() { done <- f.do("GET", "/a", endpoint.Event{}) }()
+	for i := 0; i < 100; i++ { // wait until the first call holds the slot
+		f.runner.mu.Lock()
+		n := len(f.runner.events)
+		f.runner.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r := f.do("GET", "/a", endpoint.Event{}); r.Result.Status != 429 {
+		t.Fatalf("second call: %+v", r)
+	}
+	close(f.runner.block)
+	if r := <-done; r.Result.Status != 200 {
+		t.Fatalf("first call: %+v", r)
+	}
+	if r := f.do("GET", "/a", endpoint.Event{}); r.Result.Status != 200 {
+		t.Fatalf("slot must be free again: %+v", r)
+	}
+}

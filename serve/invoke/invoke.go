@@ -1,0 +1,205 @@
+// Package invoke resolves an incoming request to a function version and runs it.
+package invoke
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/cactus-platform/cactus/catalog"
+	"github.com/cactus-platform/cactus/id/crn"
+	"github.com/cactus-platform/cactus/serve/endpoint"
+	"github.com/cactus-platform/cactus/serve/sandbox"
+)
+
+// DefaultTimeout applies when a function declares none.
+const DefaultTimeout = 30 * time.Second
+
+// Aliases resolves an alias name to the release it serves (catalog.Catalog).
+type Aliases interface {
+	Resolve(ctx context.Context, project crn.CRN, alias string) (catalog.Release, error)
+}
+
+// Versions loads the function versions of a release as route targets.
+type Versions interface {
+	Targets(ctx context.Context, release catalog.Release) ([]endpoint.Target, error)
+}
+
+// Runner executes an event on an instance of a function (sandbox.Pool).
+type Runner interface {
+	Invoke(ctx context.Context, key string, spec sandbox.LaunchSpec, ev endpoint.Event) (endpoint.Result, sandbox.StartKind, error)
+}
+
+// Record describes one finished invocation, for telemetry and the optimizer.
+type Record struct {
+	InvocationID string
+	Project      crn.CRN
+	Alias        string
+	Release      crn.CRN
+	Version      crn.CRN
+	Function     string
+	Start        sandbox.StartKind
+	Status       int
+	ErrorCode    string
+	Duration     time.Duration
+}
+
+// Invoker serves requests.
+type Invoker struct {
+	Aliases  Aliases
+	Versions Versions
+	Runner   Runner
+	// Launch tells the runner how to start a version: a pool key and a spec.
+	Launch func(endpoint.Target) (key string, spec sandbox.LaunchSpec)
+	// AllowDebug decides whether a caller's debug request is honored for an
+	// alias. Nil means never (the safe default).
+	AllowDebug func(alias string) bool
+	// Record receives one Record per invocation that reached a function. Optional.
+	Record func(Record)
+
+	mu     sync.Mutex
+	tables map[crn.CRN]*endpoint.Table // releases are immutable, so tables are cacheable
+	limits map[string]chan struct{}
+}
+
+// Request is an HTTP-shaped invocation request.
+type Request struct {
+	Project crn.CRN
+	Alias   string
+	Method  string
+	Path    string // path below the alias, e.g. /orders/42
+	Event   endpoint.Event
+}
+
+// Response is the outcome of Invoke.
+type Response struct {
+	Result  endpoint.Result
+	Allowed []string // set with Status 405
+}
+
+func fail(status int, code, msg string) Response {
+	return Response{Result: endpoint.Result{Status: status, Error: &endpoint.Error{Code: code, Message: msg}}}
+}
+
+// Invoke resolves and runs a request. Platform problems are reported as
+// Responses (404, 405, 429, 502, 504); only programmer errors return error.
+func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
+	release, err := i.Aliases.Resolve(ctx, req.Project, req.Alias)
+	switch {
+	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, catalog.ErrAliasExpired):
+		return fail(404, "alias_not_found", "no such environment or version"), nil
+	case err != nil:
+		return fail(502, "unavailable", "cannot resolve alias"), nil
+	}
+	table, err := i.table(ctx, release)
+	if err != nil {
+		return fail(502, "unavailable", "release cannot be served"), nil
+	}
+
+	m := table.Match(req.Method, req.Path)
+	if m.Route == nil {
+		if len(m.Allowed) > 0 {
+			r := fail(405, "method_not_allowed", "method not allowed")
+			r.Allowed = m.Allowed
+			return r, nil
+		}
+		return fail(404, "route_not_found", "no such route"), nil
+	}
+	target := m.Route.Target
+
+	ev := req.Event
+	if ev.ID == "" {
+		ev.ID = crn.NewUUID().String()
+	}
+	ev.Entry, ev.Alias, ev.Params = endpoint.EntryHTTP, req.Alias, m.Params
+	ev.Debug = ev.Debug && i.AllowDebug != nil && i.AllowDebug(req.Alias)
+
+	key, spec := i.Launch(target)
+	release2, ok := i.acquire(key, target.Spec.Resources.MaxConcurrency)
+	if !ok {
+		return fail(429, "too_many_requests", "function concurrency limit reached"), nil
+	}
+	defer release2()
+
+	timeout := DefaultTimeout
+	if t := target.Spec.Resources.Timeout; t != "" {
+		if d, err := time.ParseDuration(t); err == nil && d > 0 {
+			timeout = d
+		}
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	start := time.Now()
+	res, kind, err := i.Runner.Invoke(cctx, key, spec, ev)
+	if err != nil {
+		res = endpoint.Result{ID: ev.ID, Status: 502, Error: &endpoint.Error{Code: "unavailable", Message: "function is unavailable"}}
+		if ev.Debug {
+			res.Error.Message = err.Error()
+		}
+	}
+	if !ev.Debug && res.Error != nil {
+		res.Error.Stack = "" // defense in depth: stacks never leave without debug
+	}
+	if i.Record != nil {
+		rec := Record{
+			InvocationID: ev.ID, Project: req.Project, Alias: req.Alias, Release: release.ID,
+			Version: target.Version, Function: target.Spec.Name, Start: kind, Status: res.Status,
+			Duration: time.Since(start),
+		}
+		if res.Error != nil {
+			rec.ErrorCode = res.Error.Code
+		}
+		i.Record(rec)
+	}
+	return Response{Result: res}, nil
+}
+
+func (i *Invoker) table(ctx context.Context, rel catalog.Release) (*endpoint.Table, error) {
+	i.mu.Lock()
+	if t, ok := i.tables[rel.ID]; ok {
+		i.mu.Unlock()
+		return t, nil
+	}
+	i.mu.Unlock()
+	targets, err := i.Versions.Targets(ctx, rel)
+	if err != nil {
+		return nil, err
+	}
+	t, err := endpoint.Compile(targets)
+	if err != nil {
+		return nil, fmt.Errorf("compile release %s: %w", rel.ID, err)
+	}
+	i.mu.Lock()
+	if i.tables == nil {
+		i.tables = map[crn.CRN]*endpoint.Table{}
+	}
+	i.tables[rel.ID] = t
+	i.mu.Unlock()
+	return t, nil
+}
+
+// acquire takes a concurrency slot for key; max <= 0 means unlimited.
+func (i *Invoker) acquire(key string, max int) (release func(), ok bool) {
+	if max <= 0 {
+		return func() {}, true
+	}
+	i.mu.Lock()
+	if i.limits == nil {
+		i.limits = map[string]chan struct{}{}
+	}
+	ch, exists := i.limits[key]
+	if !exists || cap(ch) != max {
+		ch = make(chan struct{}, max)
+		i.limits[key] = ch
+	}
+	i.mu.Unlock()
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, true
+	default:
+		return nil, false
+	}
+}
