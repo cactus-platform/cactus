@@ -247,7 +247,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 		log.Printf(
 			"artifact persistence failed: %v",
-			err,
+			persistErr,
 		)
 
 		response.Fail(
@@ -255,7 +255,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			response.APIError{
 				Status:  http.StatusInternalServerError,
 				Code:    "internal_server_error",
-				Message: err.Error(),
+				Message: persistErr.Error(),
 			},
 		)
 
