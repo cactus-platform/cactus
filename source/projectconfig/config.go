@@ -1,0 +1,122 @@
+// Package projectconfig parses, validates and merges cactus.yaml.
+package projectconfig
+
+import (
+	"gopkg.in/yaml.v3"
+)
+
+// Config is the parsed cactus.yaml.
+type Config struct {
+	Version      int                       `yaml:"version"`
+	Project      string                    `yaml:"project"`
+	Runtime      string                    `yaml:"runtime"`
+	Source       Source                    `yaml:"source"`
+	Routing      Routing                   `yaml:"routing"`
+	Environments map[string]Environment    `yaml:"environments"`
+	Previews     Previews                  `yaml:"previews"`
+	Versions     Versions                  `yaml:"versions"`
+	Defaults     FunctionConfig            `yaml:"defaults"`
+	Connectors   map[string]Connector      `yaml:"env_connectors"`
+	Env          map[string]EnvVars        `yaml:"env"`
+	Functions    map[string]FunctionConfig `yaml:"functions"`
+}
+
+type Source struct {
+	Root    string   `yaml:"root"`
+	Include []string `yaml:"include"`
+}
+
+// Routing modes.
+const (
+	RoutePath      = "path"
+	RouteSubdomain = "subdomain"
+	RouteBoth      = "both"
+)
+
+type Routing struct {
+	Mode       string `yaml:"mode"`
+	BaseDomain string `yaml:"base_domain"`
+}
+
+type Environment struct {
+	Branch   string   `yaml:"branch"`
+	Domain   string   `yaml:"domain"`
+	Debug    bool     `yaml:"debug"`
+	Entries  string   `yaml:"entries"`
+	Optimize string   `yaml:"optimize"`
+	Routing  *Routing `yaml:"routing"`
+}
+
+type Previews struct {
+	Enabled bool     `yaml:"enabled"`
+	TTL     string   `yaml:"ttl"`
+	Entries []string `yaml:"entries"`
+	EnvFrom string   `yaml:"env_from"`
+}
+
+type Versions struct {
+	Tags string `yaml:"tags"`
+}
+
+// FunctionConfig holds the settings that can be set globally, per controller
+// or per function. Zero values mean "not set" so layers can be merged.
+type FunctionConfig struct {
+	Isolation   string    `yaml:"isolation"`
+	Network     string    `yaml:"network"`
+	Optimize    string    `yaml:"optimize"`
+	Warm        *int      `yaml:"warm"`
+	Resources   Resources `yaml:"resources"`
+	Middlewares []string  `yaml:"middlewares"`
+	Exits       Exits     `yaml:"exits"`
+}
+
+type Resources struct {
+	CPU            string `yaml:"cpu"`
+	Memory         string `yaml:"memory"`
+	Timeout        string `yaml:"timeout"`
+	MaxConcurrency int    `yaml:"max_concurrency"`
+}
+
+type Exits struct {
+	OnError []map[string]string `yaml:"on_error"`
+}
+
+type Connector struct {
+	Type    string `yaml:"type"`
+	Address string `yaml:"address"`
+	Auth    string `yaml:"auth"`
+	Role    string `yaml:"role"`
+	Mount   string `yaml:"mount"`
+}
+
+// EnvVars maps variable names to their value or reference.
+type EnvVars map[string]EnvValue
+
+// EnvValue is either a literal or a reference to a connector. Values of
+// secrets are never stored in the config, only references.
+type EnvValue struct {
+	Literal string
+	From    string `yaml:"from"`
+	Path    string `yaml:"path"`
+	Key     string `yaml:"key"`
+	Name    string `yaml:"name"`
+	Secret  bool   `yaml:"secret"`
+}
+
+// IsRef reports whether the value is resolved through a connector.
+func (v EnvValue) IsRef() bool { return v.Literal == "" }
+
+// UnmarshalYAML accepts a scalar literal or a reference mapping.
+func (v *EnvValue) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		v.Literal = n.Value
+		return nil
+	}
+	type plain EnvValue
+	var p plain
+	if err := n.Decode(&p); err != nil {
+		return err
+	}
+	*v = EnvValue(p)
+	return nil
+}
