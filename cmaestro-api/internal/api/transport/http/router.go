@@ -1,6 +1,7 @@
 package httptransport
 
 import (
+	"cmaestro-api/internal/api/gateway"
 	"cmaestro-api/internal/api/transport/http/response"
 	"cmaestro-api/internal/bootstrap"
 	"net/http"
@@ -32,6 +33,9 @@ func NewRouter(app *bootstrap.App) *chi.Mux {
 			v1.RegisterRoutes(rchi, app, "/api/v1")
 		})
 	})
+
+	// function invocations: /run/{project}/{alias}/...
+	(&gateway.Handler{Invoker: app.Services.Invoker}).Register(r)
 
 	// healthcheck
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {

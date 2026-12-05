@@ -1,6 +1,7 @@
 package collection
 
 import (
+	"cmaestro-api/internal/api/gateway"
 	"cmaestro-api/internal/config"
 	"cmaestro-api/internal/ingest"
 	"context"
@@ -16,6 +17,8 @@ import (
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/pipeline"
+	"github.com/cactus-platform/cactus/serve/invoke"
+	"github.com/cactus-platform/cactus/serve/sandbox"
 	"github.com/cactus-platform/cactus/source/change"
 	coreServices "github.com/cactus-platform/cmaestro-core/services"
 )
@@ -27,6 +30,8 @@ type Services struct {
 	Ingest     coreServices.IngestService
 	// Ingestor builds uploaded revisions in the background.
 	Ingestor *ingest.Runner
+	// Invoker serves function invocations through the gateway.
+	Invoker *invoke.Invoker
 }
 
 func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns *Connections, repos *Repositories) (*Services, error) {
@@ -53,9 +58,24 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Logs: log.Writer(),
 	}
 
+	store := ingest.CatalogStore{Repo: repos.Catalog}
+	invoker := &invoke.Invoker{
+		Aliases:  catalog.Catalog{Store: store},
+		Versions: invoke.CatalogTargets{Store: store},
+		Runner:   &sandbox.Pool{Provider: sandbox.ProcessProvider{}},
+		Launch:   gateway.DockerLauncher(os.Getenv("CMAESTRO_DOCKER_BIN")),
+		// Debug output is allowed everywhere except prod (prod needs an audited session).
+		AllowDebug: func(alias string) bool { return alias != "prod" },
+		Record: func(r invoke.Record) {
+			log.Printf("invoke %s fn=%s alias=%s start=%s status=%d err=%q took=%s",
+				r.InvocationID, r.Function, r.Alias, r.Start, r.Status, r.ErrorCode, r.Duration)
+		},
+	}
+
 	return &Services{
 		Repository: coreServices.NewRepositoryService(repos.Repository, ingestSvc),
 		Ingest:     ingestSvc,
+		Invoker:    invoker,
 		Ingestor: &ingest.Runner{
 			Processor: pipe,
 			Status:    ingestSvc,
