@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"sync/atomic"
@@ -60,6 +61,17 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 	}
 	cmd := exec.Command(spec.Cmd[0], spec.Cmd[1:]...)
 	cmd.Dir, cmd.Env = spec.Dir, spec.Env
+	if spec.EnvFunc != nil {
+		extra, err := spec.EnvFunc(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: environment for %s: %w", spec.Name, err)
+		}
+		base := spec.Env
+		if base == nil {
+			base = os.Environ()
+		}
+		cmd.Env = append(append([]string(nil), base...), extra...)
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

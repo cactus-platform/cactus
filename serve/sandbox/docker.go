@@ -14,6 +14,9 @@ type DockerOptions struct {
 	Network string // "none" (isolated, the default), or a docker network name
 	Memory  string // Kubernetes style ("512Mi"); empty means unlimited
 	CPU     string // Kubernetes style ("500m", "2"); empty means unlimited
+	// EnvNames are variables passed through from the docker client's environment
+	// (-e NAME). Only names reach the command line; values come from EnvFunc.
+	EnvNames []string
 }
 
 // DockerRun returns a LaunchSpec that runs a built function image with
@@ -38,6 +41,9 @@ func DockerRun(image string, o DockerOptions) LaunchSpec {
 	}
 	if c := dockerCPUs(o.CPU); c != "" {
 		args = append(args, "--cpus", c)
+	}
+	for _, n := range o.EnvNames {
+		args = append(args, "-e", n)
 	}
 	args = append(args, image)
 	return LaunchSpec{

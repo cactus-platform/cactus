@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -223,5 +224,35 @@ func TestLogSinkAttributesLinesToInvocations(t *testing.T) {
 	defer mu.Unlock()
 	if len(got["first"]) != 1 || got["first"][0] != "handling 1" || len(got["second"]) != 1 || got["second"][0] != "handling 2" {
 		t.Fatalf("lines must be attributed to the invocation that wrote them: %v", got)
+	}
+}
+
+func TestEnvFuncReachesProcessEnvironment(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	s := spec(t, "C.echo", nil)
+	s.Cmd = []string{"python3", "-c", "import os,sys,json; sys.stdout.write(json.dumps({'ready':True})+'\\n'); sys.stdout.flush(); print(os.environ.get('DB_URL','unset'), file=sys.stderr); sys.stdin.read()"}
+	got := make(chan string, 1)
+	s.LogSink = func(_, line string) { got <- line }
+	calls := 0
+	s.EnvFunc = func(context.Context) ([]string, error) { calls++; return []string{"DB_URL=postgres://secret"}, nil }
+	inst, err := ProcessProvider{}.Launch(context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Close()
+	select {
+	case line := <-got:
+		if line != "postgres://secret" || calls != 1 {
+			t.Fatalf("env: %q calls=%d", line, calls)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("process did not report its environment")
+	}
+
+	s.EnvFunc = func(context.Context) ([]string, error) { return nil, errors.New("vault down") }
+	if _, err := (ProcessProvider{}).Launch(context.Background(), s); err == nil || !strings.Contains(err.Error(), "vault down") {
+		t.Fatalf("env failure must stop the launch: %v", err)
 	}
 }
