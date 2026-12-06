@@ -113,6 +113,19 @@ if printf '%s' "$LOGS" | grep -q "$SECRET_VALUE"; then fail "SECRET LEAKED into 
 if printf '%s\n' "$LOGS" | grep '^data:' | grep -qv '"invocation":"[^"]'; then fail "a log line is not attributed to an invocation"; fi
 printf '%s\n' "$LOGS" | grep '^data:' | head -3
 
+log "git webhooks"
+curl -sf -X PUT -d '{"provider":"github","owner":"acme","name":"smoke"}' "$API/api/v1/bindings/$REPO" >/dev/null || fail "binding rejected"
+HOOK_SECRET="whsec_$$"
+curl -sf -H "X-Vault-Token: smoke" -X POST -d "{\"data\":{\"value\":\"$HOOK_SECRET\"}}" "http://127.0.0.1:18200/v1/secret/data/$REPO/sync/webhook-secret" >/dev/null || fail "could not store the webhook secret"
+PUSH='{"ref":"refs/heads/main","after":"0123456789abcdef","repository":{"full_name":"acme/smoke"}}'
+SIG="sha256=$(printf '%s' "$PUSH" | openssl dgst -sha256 -hmac "$HOOK_SECRET" | awk '{print $NF}')"
+hook() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-GitHub-Event: push" -H "X-GitHub-Delivery: $1" -H "X-Hub-Signature-256: $2" -d "$PUSH" "$API/api/v1/hooks/github"; }
+[ "$(hook d-1 "$SIG")" = 202 ] || fail "signed push was not accepted"
+[ "$(hook d-1 "$SIG")" = 200 ] || fail "the redelivery was not recognized as a duplicate"
+[ "$(hook d-2 sha256=00)" = 401 ] || fail "a forged push was not rejected"
+grep -q "projectsync: project $REPO: branch updated main@01234567" "$WORK/api.log" || fail "the push did not reach the sink"
+echo "signed push accepted, redelivery deduplicated, forgery rejected"
+
 log "invocation log"
 grep '^.*invoke ' "$WORK/api.log" | tail -5 || true
 echo
