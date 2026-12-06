@@ -27,7 +27,7 @@ Commands:
   logs                    show function logs (-f to follow live)
   invoke <alias> <path>   call a function (alias: prod, a tag, or preview/<owner>/<name>/<pr>)
   bind <owner>/<repo>     bind the project to a GitHub repository, so pushes deploy it
-  env list|set|unset      manage an environment's variables and secrets (values are never shown)
+  env list|set|unset|retire  manage an environment's variables and secrets (values are never shown)
   token create|list|revoke   manage API tokens (needs an admin token)
 
 The project is remembered in a .cactus-project file after the first deploy, or
@@ -420,12 +420,13 @@ func splitList(s string) []string {
 
 func (a *app) env(ctx context.Context, cl *client.Client, args []string) error {
 	if len(args) == 0 {
-		return usageErr("usage: cactus env list|set|unset [--env prod] ...")
+		return usageErr("usage: cactus env list|set|unset|retire [--env prod] ...")
 	}
 	sub, rest := args[0], args[1:]
 	fs := a.flags("env " + sub)
 	proj := fs.String("project", "", "project id")
 	environment := fs.String("env", "prod", "environment")
+	purge := fs.Bool("secrets", false, "retire: also delete the environment's secrets")
 	pos, err := parse(fs, rest)
 	if err != nil {
 		return err
@@ -468,6 +469,13 @@ func (a *app) env(ctx context.Context, cl *client.Client, args []string) error {
 		}
 		fmt.Fprintf(a.out, "%s set in %s (version %s)\n", name, *environment, v)
 		return nil
+	case "retire":
+		n, err := cl.RetireEnv(ctx, id, *environment, *purge)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.out, "%s retired (%d secrets removed); deploy its branch again to bring it back\n", *environment, n)
+		return nil
 	case "unset":
 		if len(pos) != 1 {
 			return usageErr("usage: cactus env unset NAME")
@@ -478,5 +486,5 @@ func (a *app) env(ctx context.Context, cl *client.Client, args []string) error {
 		fmt.Fprintf(a.out, "%s removed from %s\n", pos[0], *environment)
 		return nil
 	}
-	return usageErr("unknown env command %q (list, set or unset)", sub)
+	return usageErr("unknown env command %q (list, set, unset or retire)", sub)
 }

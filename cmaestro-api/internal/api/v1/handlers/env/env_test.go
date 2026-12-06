@@ -3,9 +3,13 @@ package env
 import (
 	"bytes"
 	"context"
+	"errors"
+	"github.com/cactus-platform/cactus/catalog"
+	"github.com/cactus-platform/cactus/id/crn"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -18,11 +22,25 @@ type known struct{ id uuid.UUID }
 
 func (k known) Exists(_ context.Context, id uuid.UUID) (bool, error) { return id == k.id, nil }
 
+type retirer struct {
+	got []string
+	err error
+}
+
+func (r *retirer) Retire(_ context.Context, p crn.CRN, name string, kind catalog.AliasKind) error {
+	r.got = append(r.got, name+"/"+string(kind))
+	return r.err
+}
+
+var ret = &retirer{}
+
 func setup(secrets envconn.Registry) (http.Handler, uuid.UUID) {
 	project := uuid.New()
-	h := &Handler{Secrets: secrets, Projects: known{project}}
+	ret = &retirer{}
+	h := &Handler{Secrets: secrets, Retirer: ret, Projects: known{project}}
 	r := chi.NewRouter()
 	r.Get("/{project}/{environment}", h.List)
+	r.Delete("/{project}/{environment}", h.Retire)
 	r.Put("/{project}/{environment}/{name}", h.Set)
 	r.Delete("/{project}/{environment}/{name}", h.Unset)
 	return r, project
@@ -37,7 +55,7 @@ func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 func TestSetListUnsetAndNeverEchoValues(t *testing.T) {
 	var logs bytes.Buffer
 	log.SetOutput(&logs)
-	defer log.SetOutput(nil)
+	defer log.SetOutput(os.Stderr)
 
 	mem := &envconn.Memory{}
 	h, p := setup(envconn.Registry{envconn.DefaultConnector: mem})
@@ -135,4 +153,51 @@ type readOnlyConnector struct{}
 func (readOnlyConnector) Kind() string { return "vault" }
 func (readOnlyConnector) Resolve(context.Context, envconn.Ref) (envconn.Value, error) {
 	return envconn.Value{}, envconn.ErrNotFound
+}
+
+func TestRetireKeepsSecretsUnlessAsked(t *testing.T) {
+	mem := &envconn.Memory{}
+	h, p := setup(envconn.Registry{envconn.DefaultConnector: mem})
+	base := "/" + p.String() + "/prod"
+	do(h, "PUT", base+"/A", `{"value":"v1234567"}`)
+	do(h, "PUT", base+"/B", `{"value":"v7654321"}`)
+	do(h, "PUT", "/"+p.String()+"/staging/C", `{"value":"v1111111"}`)
+
+	w := do(h, "DELETE", base, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"secrets_removed":0`) || strings.Join(ret.got, ",") != "prod/env" {
+		t.Fatalf("%d %s %v", w.Code, w.Body, ret.got)
+	}
+	if names := do(h, "GET", base, "").Body.String(); !strings.Contains(names, `"A","B"`) {
+		t.Fatalf("secrets stay by default: %s", names)
+	}
+	w = do(h, "DELETE", base+"?secrets=true", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"secrets_removed":2`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if !strings.Contains(do(h, "GET", base, "").Body.String(), `"names":[]`) {
+		t.Fatal("purged")
+	}
+	if !strings.Contains(do(h, "GET", "/"+p.String()+"/staging", "").Body.String(), `"C"`) {
+		t.Fatal("other environments are untouched")
+	}
+}
+
+func TestRetireErrors(t *testing.T) {
+	h, p := setup(envconn.Registry{envconn.DefaultConnector: &envconn.Memory{}})
+	ret.err = catalog.ErrTagImmutable
+	if w := do(h, "DELETE", "/"+p.String()+"/v1", ""); w.Code != 409 {
+		t.Fatalf("a tag is not an environment: %d", w.Code)
+	}
+	ret.err = errors.New("db down")
+	if w := do(h, "DELETE", "/"+p.String()+"/prod", ""); w.Code != 500 || strings.Contains(w.Body.String(), "db down") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	ret.err = nil
+	if w := do(h, "DELETE", "/"+p.String()+"/preview", ""); w.Code != 400 {
+		t.Fatalf("previews are retired by closing the pull request: %d", w.Code)
+	}
+	none, p2 := setup(envconn.Registry{})
+	if w := do(none, "DELETE", "/"+p2.String()+"/prod?secrets=true", ""); w.Code != 503 || len(ret.got) != 0 {
+		t.Fatalf("with no store, nothing is retired: %d %v", w.Code, ret.got)
+	}
 }
