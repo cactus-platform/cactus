@@ -169,3 +169,44 @@ func TestPublicRepositoriesNeedNoToken(t *testing.T) {
 		t.Fatal("token path")
 	}
 }
+
+type fakeReporter struct {
+	got []projectsync.Status
+	sha string
+	tok string
+	err error
+}
+
+func (f *fakeReporter) Report(_ context.Context, _ projectsync.Repo, sha, token string, st projectsync.Status) error {
+	f.sha, f.tok = sha, token
+	f.got = append(f.got, st)
+	return f.err
+}
+
+func TestRunProgressBecomesCommitStatuses(t *testing.T) {
+	s, _, st, b, mem := setup(map[string]string{"cactus.yaml": yamlDoc})
+	rep := &fakeReporter{err: errors.New("github down")}
+	s.Reporters, s.PublicURL = map[string]Reporter{"github": rep}, "https://cactus.example/"
+	ctx := context.Background()
+	ev := projectsync.RefEvent{Repo: repoRef, Kind: projectsync.Branch, Name: "main", SHA: "abc", Action: projectsync.Updated}
+
+	s.Handle(ctx, b, ev) // no token configured: statuses cannot be written
+	if st.target.Notify != nil {
+		t.Fatal("without a token there is nothing to report with")
+	}
+
+	mem.Set(TokenPath(b.RepositoryID), "ghp_token")
+	s.Handle(ctx, b, ev)
+	st.target.Notify(ingest.NotifyPending, "Building")
+	st.target.Notify(ingest.NotifyFailure, "app.py: error [X] bad")
+	if len(rep.got) != 2 || rep.sha != "abc" || rep.tok != "ghp_token" {
+		t.Fatalf("%+v", rep)
+	}
+	if got := rep.got[0]; got.State != projectsync.StatePending || got.Context != "cactus/prod" || !strings.HasPrefix(got.TargetURL, "https://cactus.example/api/v1/repositories/") || strings.Contains(got.TargetURL, "//api") {
+		t.Fatalf("%+v", got)
+	}
+	if rep.got[1].State != projectsync.StateFailure || rep.got[1].Description != "app.py: error [X] bad" {
+		t.Fatalf("%+v", rep.got[1])
+	}
+	// a reporting error (github down above) must not panic or propagate: Notify returned normally.
+}
