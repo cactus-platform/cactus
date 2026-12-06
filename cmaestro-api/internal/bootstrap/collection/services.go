@@ -45,6 +45,8 @@ type Services struct {
 	Hooks *hooks.Service
 	// Guard protects the API routes.
 	Guard auth.Guard
+	// Secrets are the env connectors, used to manage a project's secrets.
+	Secrets envconn.Registry
 }
 
 func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns *Connections, repos *Repositories) (*Services, error) {
@@ -106,6 +108,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 
 	return &Services{
 		Guard:      guard,
+		Secrets:    secrets,
 		Repository: repositorySvc,
 		Ingest:     ingestSvc,
 		Invoker:    invoker,
