@@ -46,7 +46,7 @@ func FromConfig(project, env string, vars projectconfig.EnvVars) Manifest {
 		if ref.Connector == "" {
 			ref.Connector = DefaultConnector
 		}
-		if ref.Path == "" && ref.Name == "" {
+		if ref.Path == "" {
 			ref.Path = project + "/" + env + "/" + name
 		}
 		if ref.Name == "" {
@@ -65,6 +65,45 @@ type Problem struct {
 
 func (p Problem) Error() string { return fmt.Sprintf("%s: %v", p.Name, p.Err) }
 
+func (p Problem) Unwrap() error { return p.Err }
+
+// ErrOutsideProject is returned for a reference into the platform's own stores
+// that points outside the project that declares it.
+var ErrOutsideProject = errors.New("envconn: path is outside the project")
+
+// ProjectScoped lists the connectors that hold every project's data side by
+// side (the platform store, GitHub through the project's own binding). A
+// reference through one of them must stay under <project>/, so a project cannot
+// name another project's values. Connectors that point at the customer's own
+// systems (a Vault they run) are not listed: their paths are theirs to choose.
+var ProjectScoped = map[string]bool{DefaultConnector: true, "github": true}
+
+// inProject reports whether path is <project>/... with no way to climb out.
+func inProject(project, path string) bool {
+	parts := strings.Split(path, "/")
+	if len(parts) < 2 || parts[0] != project {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// connector returns the connector of an entry after checking the project boundary.
+func (m Manifest) connector(reg Registry, e Entry) (Connector, error) {
+	name := e.Ref.Connector
+	if name == "" {
+		name = DefaultConnector
+	}
+	if ProjectScoped[name] && !inProject(m.Project, e.Ref.Path) {
+		return nil, ErrOutsideProject
+	}
+	return reg.Get(name)
+}
+
 // Check does a dry run: every reference must resolve, but no value is kept. The
 // platform runs it before moving an alias, so a missing secret blocks the
 // deploy instead of failing the first request.
@@ -74,7 +113,7 @@ func Check(ctx context.Context, reg Registry, m Manifest) []Problem {
 		if e.Ref == nil {
 			continue
 		}
-		c, err := reg.Get(e.Ref.Connector)
+		c, err := m.connector(reg, e)
 		if err != nil {
 			out = append(out, Problem{e.Name, err})
 			continue
@@ -103,7 +142,7 @@ func Resolve(ctx context.Context, reg Registry, m Manifest) (Resolved, error) {
 			r.Env[e.Name] = e.Literal
 			continue
 		}
-		c, err := reg.Get(e.Ref.Connector)
+		c, err := m.connector(reg, e)
 		if err != nil {
 			errs = append(errs, Problem{e.Name, err})
 			continue
