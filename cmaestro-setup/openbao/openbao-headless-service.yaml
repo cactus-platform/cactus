@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: openbao-headless
+  namespace: cmaestro-secrets
+  labels:
+    app.kubernetes.io/name: openbao
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: openbao
+  ports:
+    - name: api
+      port: 8200
+      targetPort: 8200
+---
+# What the API talks to: CMAESTRO_OPENBAO_ADDR=http://openbao.cmaestro-secrets.svc:8200
+apiVersion: v1
+kind: Service
+metadata:
+  name: openbao
+  namespace: cmaestro-secrets
+  labels:
+    app.kubernetes.io/name: openbao
+spec:
+  selector:
+    app.kubernetes.io/name: openbao
+  ports:
+    - name: api
+      port: 8200
+      targetPort: 8200

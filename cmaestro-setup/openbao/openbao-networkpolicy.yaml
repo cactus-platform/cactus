@@ -1,0 +1,19 @@
+# Only the cactus API namespace may reach OpenBao. Everything else is denied.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openbao-ingress
+  namespace: cmaestro-secrets
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cactus-system
+      ports:
+        - port: 8200
+          protocol: TCP
