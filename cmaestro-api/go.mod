@@ -9,7 +9,7 @@ require (
 	github.com/cactus-platform/cactus/insight v0.0.0-20261205081317-7a686565c911
 	github.com/cactus-platform/cactus/pipeline v0.0.0-20261205072652-8f05ecb78429
 	github.com/cactus-platform/cactus/serve v0.0.0-20261205080137-75b4e8aab3b8
-	github.com/cactus-platform/cactus/source v0.0.0-20261205081317-7a686565c911
+	github.com/cactus-platform/cactus/source v0.0.0-20261206141743-2a181453b1ca
 	github.com/go-chi/chi/v5 v5.2.5
 	github.com/google/uuid v1.6.0
 )
@@ -36,7 +36,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.40.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sts v1.47.1 // indirect
 	github.com/aws/smithy-go v1.28.1 // indirect
-	github.com/cactus-platform/cmaestro-core v1.12.0
+	github.com/cactus-platform/cmaestro-core v1.13.0
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
