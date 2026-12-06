@@ -434,3 +434,20 @@ func (c *Client) UnsetEnv(ctx context.Context, project, environment, name string
 	}
 	return c.call(req, nil)
 }
+
+// RetireEnv retires an environment, and with purge also deletes its secrets.
+// It returns how many secrets were removed.
+func (c *Client) RetireEnv(ctx context.Context, project, environment string, purge bool) (int, error) {
+	u := c.url("/api/v1/env/" + url.PathEscape(project) + "/" + url.PathEscape(environment))
+	if purge {
+		u += "?secrets=true"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u, nil)
+	if err != nil {
+		return 0, err
+	}
+	var out struct {
+		Removed int `json:"secrets_removed"`
+	}
+	return out.Removed, c.call(req, &out)
+}

@@ -57,6 +57,9 @@ func newFixture(t *testing.T) *fixture {
 			json.NewDecoder(r.Body).Decode(&in)
 			f.envSet = append(f.envSet, strings.TrimPrefix(r.URL.Path, "/api/v1/env/p-1/")+"="+in["value"])
 			env(map[string]any{"name": "x", "version": "3"})
+		case r.Method == "DELETE" && r.URL.Path == "/api/v1/env/p-1/prod":
+			f.envSet = append(f.envSet, "retired prod secrets="+r.URL.Query().Get("secrets"))
+			env(map[string]any{"environment": "prod", "secrets_removed": 2})
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/api/v1/env/p-1/"):
 			f.envSet = append(f.envSet, "deleted "+strings.TrimPrefix(r.URL.Path, "/api/v1/env/p-1/"))
 			w.WriteHeader(204)
@@ -213,6 +216,14 @@ func TestEnvCommands(t *testing.T) {
 	want := "staging/DB_URL=postgres://a=b,prod/API_KEY=from-stdin,prod/FILE_KEY=from-file,deleted prod/OLD"
 	if got := strings.Join(f.envSet, ","); got != want {
 		t.Fatalf("%s", got)
+	}
+	code, out, _ = f.run(t, "", "env", "retire", "--project", "p-1", "--secrets")
+	if code != 0 || !strings.Contains(out, "2 secrets removed") || f.envSet[len(f.envSet)-1] != "retired prod secrets=true" {
+		t.Fatalf("%d %q %v", code, out, f.envSet)
+	}
+	f.run(t, "", "env", "retire", "--project", "p-1")
+	if f.envSet[len(f.envSet)-1] != "retired prod secrets=" {
+		t.Fatalf("secrets are kept unless asked: %v", f.envSet)
 	}
 	for _, bad := range [][]string{{"env"}, {"env", "frob", "--project", "p-1"}, {"env", "set", "--project", "p-1"}, {"env", "unset", "--project", "p-1"}} {
 		if code, _, _ := f.run(t, "", bad...); code != 2 {
