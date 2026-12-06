@@ -48,7 +48,7 @@ wait_for seaweedfs curl -s -o /dev/null "http://127.0.0.1:18333/"
 wait_for registry curl -sf "http://127.0.0.1:15000/v2/"
 wait_for openbao curl -sf "http://127.0.0.1:18200/v1/sys/health"
 SECRET_VALUE="sk_smoke_$$_topsecret"
-curl -sf -H "X-Vault-Token: smoke" -X POST -d "{\"data\":{\"value\":\"$SECRET_VALUE\"}}" "http://127.0.0.1:18200/v1/secret/data/smoke/prod/API_KEY" >/dev/null || fail "could not seed the secret"
+# the secret is set through the API once the project exists (cactus env set)
 
 log "building the python base image"
 docker build -q -t localhost:5001/cmaestro-python:3.12 "$ROOT/cmaestro-registry/dockerfiles/python3.12/base" >/dev/null
@@ -66,6 +66,7 @@ log "building and starting the API"
 ) &
 API_PID=$!
 wait_for api curl -sf "$API/healthz"
+(cd "$ROOT/cli" && go build -o "$WORK/cactus" ./cmd/cactus)
 
 log "uploading the sample app"
 (cd "$HERE/app" && zip -qr "$WORK/app.zip" .)
@@ -73,14 +74,34 @@ RESP="$(curl -sf -H "$AUTHH" -F "platform.cactus.repository.name=smoke-$$" -F "p
 REPO="$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["repository"]["id"])')"
 echo "repository $REPO"
 
-log "waiting for the build"
-STATUS=""
-for _ in $(seq 1 180); do
-  STATUS="$(curl -sf -H "$AUTHH" "$API/api/v1/repositories/$REPO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["status"])' || true)"
-  case "$STATUS" in ready) break ;; failed) fail "ingest failed" ;; esac
-  sleep 2
-done
-[ "$STATUS" = ready ] || fail "build did not finish (status: $STATUS)"
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+wait_status() { # wait_status <ready|failed>
+  STATUS=""
+  for i in $(seq 1 180); do
+    STATUS="$(curl -sf -H "$AUTHH" "$API/api/v1/repositories/$REPO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["status"])' || true)"
+    [ "$STATUS" = "$1" ] && return 0
+    # a stale failed status from a previous deploy is tolerated for the first seconds
+    [ "$1" = ready ] && [ "$STATUS" = failed ] && [ "$i" -gt 5 ] && fail "ingest failed"
+    sleep 2
+  done
+  fail "build did not reach $1 (status: $STATUS)"
+}
+
+log "the first deploy is blocked until its secret exists"
+wait_status failed
+echo "status: failed (secret API_KEY not set yet, the alias did not move)"
+[ "$(code "$API/run/$REPO/prod/hello")" != 200 ] || fail "the alias must not move while a secret is missing"
+
+log "setting the secret with cactus env"
+printf '%s' "$SECRET_VALUE" | "$WORK/cactus" --api "$API" env set --project "$REPO" --env prod API_KEY >/dev/null || fail "env set"
+NAMES="$("$WORK/cactus" --api "$API" env list --project "$REPO" --env prod)"
+[ "$NAMES" = "API_KEY" ] || fail "env list must show the name only: $NAMES"
+case "$NAMES" in *"$SECRET_VALUE"*) fail "a value leaked into env list" ;; esac
+
+log "redeploying"
+curl -sf -H "$AUTHH" -F "platform.cactus.repository.id=$REPO" -F "platform.cactus.repository.source=@$WORK/app.zip" "$API/api/v1/repositories/" >/dev/null || fail "redeploy rejected"
+sleep 1
+wait_status ready
 echo "status: $STATUS"
 
 log "calling the functions"
@@ -92,7 +113,7 @@ printf '%s' "$OUT" | grep -q "\"key_length\": ${#SECRET_VALUE}" || fail "secret 
 
 log "rotating the secret"
 ROTATED="${SECRET_VALUE}_rotated_longer"
-curl -sf -H "X-Vault-Token: smoke" -X POST -d "{\"data\":{\"value\":\"$ROTATED\"}}" "http://127.0.0.1:18200/v1/secret/data/smoke/prod/API_KEY" >/dev/null || fail "could not rotate the secret"
+printf '%s' "$ROTATED" | "$WORK/cactus" --api "$API" env set --project "$REPO" --env prod API_KEY >/dev/null || fail "could not rotate the secret"
 for _ in $(seq 1 15); do
   sleep 1
   R="$(curl -sf "$API/run/$REPO/prod/hello?name=cactus")" || fail "call after rotation failed"
@@ -185,14 +206,12 @@ grep -q "projectsync: project $REPO: branch \"main\" at 01234567 -> deploy \"pro
 
 
 log "authentication"
-code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 [ "$(code "$API/api/v1/repositories/")" = 401 ] || fail "listing projects without a token must be 401"
 [ "$(code "$API/api/v1/repositories/$REPO")" = 401 ] || fail "reading a project without a token must be 401"
 [ "$(code -m 3 "$API/api/v1/logs?project=$REPO")" = 401 ] || fail "reading logs without a token must be 401"
 [ "$(code -H "Authorization: Bearer cact_forged" "$API/api/v1/repositories/")" = 401 ] || fail "a forged token must be 401"
 [ "$(code "$API/healthz")" = 200 ] || fail "healthz stays open"
 [ "$(code "$API/run/$REPO/prod/hello")" = 200 ] || fail "function endpoints stay open"
-(cd "$ROOT/cli" && go build -o "$WORK/cactus" ./cmd/cactus)
 CT="$("$WORK/cactus" --api "$API" token create --name smoke-ci --scopes deploy,logs --project "$REPO" 2>/dev/null)" || fail "token create"
 case "$CT" in cact_*) ;; *) fail "unexpected token: $CT" ;; esac
 CTH="Authorization: Bearer $CT"

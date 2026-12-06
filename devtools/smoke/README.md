@@ -30,3 +30,10 @@ The API requires a bearer token. The smoke script starts it with
 token with `cactus token create`, and checks that it is confined to its project
 and stops working once revoked. For local development without tokens, start the
 API with `CMAESTRO_AUTH=disabled`.
+
+## Secrets
+
+Secrets are stored at `<project id>/<environment>/<NAME>` in the default secret
+store. The smoke script deploys a project that needs `API_KEY`, checks that the
+alias does not move while it is missing, sets it with `cactus env set`, redeploys,
+and rotates it the same way.
