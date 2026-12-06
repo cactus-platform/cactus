@@ -115,7 +115,7 @@ func (c *StaticConfig) ResolveRuntime() (*RuntimeConfig, error) {
 			Endpoint: sqlEndpoint,
 			Username: sqlUsername,
 			Password: sqlPassword,
-			Database: sqlComponent.DatabaseName,
+			Database: databaseName(sqlComponent.DatabaseName),
 			Port:     sqlPortInt,
 		},
 		KeyVal: KeyValRuntimeConfig{
@@ -139,4 +139,13 @@ func requiredEnv(name string) (string, error) {
 	}
 
 	return value, nil
+}
+
+// databaseName lets a deployment name its database (CMAESTRO_SQL_DATABASE); the
+// default is the one the local stack uses.
+func databaseName(fallback string) string {
+	if v := strings.TrimSpace(os.Getenv("CMAESTRO_SQL_DATABASE")); v != "" {
+		return v
+	}
+	return fallback
 }
