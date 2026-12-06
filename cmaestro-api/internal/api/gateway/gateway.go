@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/cactus-platform/cactus/serve/endpoint"
@@ -33,8 +34,25 @@ type Handler struct {
 
 // Register mounts the gateway under /run.
 func (h *Handler) Register(r chi.Router) {
+	// Pull request previews are named <owner>/<project>/<number>, which a single
+	// path segment cannot hold. "preview" is therefore a reserved alias name.
+	r.HandleFunc("/run/{project}/preview/{owner}/{name}/{pr}", h.Serve)
+	r.HandleFunc("/run/{project}/preview/{owner}/{name}/{pr}/*", h.Serve)
 	r.HandleFunc("/run/{project}/{alias}", h.Serve)
 	r.HandleFunc("/run/{project}/{alias}/*", h.Serve)
+}
+
+// aliasOf returns the alias a request addresses, or false for a malformed one.
+func aliasOf(r *http.Request) (string, bool) {
+	owner := chi.URLParam(r, "owner")
+	if owner == "" {
+		return chi.URLParam(r, "alias"), true
+	}
+	pr := chi.URLParam(r, "pr")
+	if n, err := strconv.Atoi(pr); err != nil || n <= 0 {
+		return "", false
+	}
+	return owner + "/" + chi.URLParam(r, "name") + "/" + pr, true
 }
 
 type errorBody struct {
@@ -58,7 +76,11 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "project_not_found", "no such project")
 		return
 	}
-	alias := chi.URLParam(r, "alias")
+	alias, ok := aliasOf(r)
+	if !ok {
+		writeError(w, http.StatusNotFound, "alias_not_found", "no such alias")
+		return
+	}
 
 	payload, status, code, msg := h.payload(w, r)
 	if status != 0 {
