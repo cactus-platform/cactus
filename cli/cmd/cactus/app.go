@@ -27,9 +27,11 @@ Commands:
   logs                    show function logs (-f to follow live)
   invoke <alias> <path>   call a function (alias: prod, a tag, or preview/<owner>/<name>/<pr>)
   bind <owner>/<repo>     bind the project to a GitHub repository, so pushes deploy it
+  token create|list|revoke   manage API tokens (needs an admin token)
 
 The project is remembered in a .cactus-project file after the first deploy, or
-given with --project. The API defaults to $CACTUS_API or http://localhost:8080.
+given with --project. The API defaults to $CACTUS_API or http://localhost:8080,
+and the API token comes from $CACTUS_TOKEN or --token.
 `
 
 type app struct {
@@ -78,6 +80,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		err = a.invoke(ctx, cl, rest)
 	case "bind":
 		err = a.bind(ctx, cl, rest)
+	case "token":
+		err = a.token(ctx, cl, rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(a.out, usage)
 		return 0
@@ -345,3 +349,68 @@ func absDir(dir string) (string, error) {
 func baseName(abs string) string { return filepath.Base(abs) }
 
 func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }
+
+func (a *app) token(ctx context.Context, cl *client.Client, args []string) error {
+	if len(args) == 0 {
+		return usageErr("usage: cactus token create|list|revoke")
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "create":
+		fs := a.flags("token create")
+		name := fs.String("name", "", "what the token is for (required)")
+		scopes := fs.String("scopes", "deploy", "comma separated: admin, deploy, logs, invoke")
+		proj := fs.String("project", "", "restrict the token to one project id")
+		exp := fs.String("expires-in", "", "lifetime, e.g. 720h (default: never)")
+		if _, err := parse(fs, rest); err != nil {
+			return err
+		}
+		if *name == "" {
+			return usageErr("--name is required")
+		}
+		t, err := cl.CreateToken(ctx, client.TokenRequest{Name: *name, Scopes: splitList(*scopes), Project: *proj, ExpiresIn: *exp})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.err, "token %s created; this is the only time its secret is shown\n", t.ID)
+		fmt.Fprintln(a.out, t.Secret)
+		return nil
+	case "list":
+		ts, err := cl.ListTokens(ctx)
+		if err != nil {
+			return err
+		}
+		for _, t := range ts {
+			state := "active"
+			if t.Revoked {
+				state = "revoked"
+			}
+			scope := strings.Join(t.Scopes, ",")
+			if t.Project != "" {
+				scope += " (project " + t.Project + ")"
+			}
+			fmt.Fprintf(a.out, "%s  %-8s %-24s %s...  %s\n", t.ID, state, t.Name, t.Prefix, scope)
+		}
+		return nil
+	case "revoke":
+		if len(rest) != 1 {
+			return usageErr("usage: cactus token revoke <id>")
+		}
+		if err := cl.RevokeToken(ctx, rest[0]); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.out, "revoked %s\n", rest[0])
+		return nil
+	}
+	return usageErr("unknown token command %q (create, list or revoke)", sub)
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}

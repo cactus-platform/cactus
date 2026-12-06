@@ -2,10 +2,12 @@ package collection
 
 import (
 	"cmaestro-api/internal/api/gateway"
+	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/config"
 	"cmaestro-api/internal/hooks"
 	"cmaestro-api/internal/ingest"
 	"context"
+	"errors"
 	"log"
 	"os"
 	"time"
@@ -41,6 +43,8 @@ type Services struct {
 	Logs telemetry.Bus
 	// Hooks receives git provider webhooks.
 	Hooks *hooks.Service
+	// Guard protects the API routes.
+	Guard auth.Guard
 }
 
 func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns *Connections, repos *Repositories) (*Services, error) {
@@ -95,7 +99,13 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Secrets:   secrets,
 	}
 
+	guard, err := newGuard(repos)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Services{
+		Guard:      guard,
 		Repository: repositorySvc,
 		Ingest:     ingestSvc,
 		Invoker:    invoker,
@@ -156,4 +166,19 @@ func syncRegistry() projectsync.Registry {
 	r := projectsync.Registry{}
 	r.Register(projectsync.GitHub{})
 	return r
+}
+
+// newGuard builds the API guard. Authentication is required: without a
+// bootstrap admin token (CMAESTRO_ADMIN_TOKEN) the API refuses to start, unless
+// CMAESTRO_AUTH=disabled is set, which is meant for local development only.
+func newGuard(repos *Repositories) (auth.Guard, error) {
+	if os.Getenv("CMAESTRO_AUTH") == "disabled" {
+		log.Printf("WARNING: authentication is DISABLED (CMAESTRO_AUTH=disabled): every caller is an administrator")
+		return auth.Guard{Disabled: true}, nil
+	}
+	admin := os.Getenv("CMAESTRO_ADMIN_TOKEN")
+	if len(admin) < 24 {
+		return auth.Guard{}, errors.New("set CMAESTRO_ADMIN_TOKEN (at least 24 characters) to bootstrap API authentication, or CMAESTRO_AUTH=disabled for local development")
+	}
+	return auth.Guard{Auth: &auth.Authenticator{Tokens: repos.Token, Admin: admin}}, nil
 }

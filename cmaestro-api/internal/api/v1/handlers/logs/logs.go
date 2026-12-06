@@ -3,6 +3,7 @@
 package logs
 
 import (
+	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
 	"cmaestro-api/internal/ingest"
 	"encoding/json"
@@ -30,7 +31,7 @@ type Handler struct {
 // RegisterRoutes mounts GET /logs.
 func RegisterRoutes(r chi.Router, app *bootstrap.App, _ string) {
 	h := &Handler{Bus: app.Services.Logs}
-	r.Get("/", h.Stream)
+	r.With(app.Services.Guard.RequireProject(auth.ScopeLogs, func(r *http.Request) string { return r.URL.Query().Get("project") })).Get("/", h.Stream)
 }
 
 // Stream handles GET /logs?project=<uuid>&function=&invocation=&contains=&backlog=

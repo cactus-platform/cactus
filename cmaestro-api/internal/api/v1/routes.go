@@ -4,6 +4,7 @@ import (
 	"cmaestro-api/internal/api/v1/handlers/hooks"
 	"cmaestro-api/internal/api/v1/handlers/logs"
 	"cmaestro-api/internal/api/v1/handlers/repositories"
+	"cmaestro-api/internal/api/v1/handlers/tokens"
 	"cmaestro-api/internal/api/v1/handlers/users"
 	"cmaestro-api/internal/bootstrap"
 
@@ -26,6 +27,10 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 
 	r.Route("/bindings", func(r chi.Router) {
 		hooks.RegisterBindingRoutes(r, app, basePath+"/bindings")
+	})
+
+	r.Route("/tokens", func(r chi.Router) {
+		tokens.RegisterRoutes(r, app, basePath+"/tokens")
 	})
 
 	r.Route("/repositories", func(r chi.Router) {

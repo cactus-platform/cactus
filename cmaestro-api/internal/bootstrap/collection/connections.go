@@ -111,6 +111,7 @@ func initSQL(cfg config.SQLRuntimeConfig) (*sql.Client, error) {
 		&models.CatalogRelease{},
 		&models.CatalogAlias{},
 		&models.ProjectBinding{},
+		&models.APIToken{},
 	)
 	if err != nil {
 		return nil, err

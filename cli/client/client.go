@@ -348,3 +348,54 @@ func (c *Client) stream(ctx context.Context, f LogFilter, after uint64, follow b
 		}
 	}
 }
+
+// Token describes an API token. Secret is only set by CreateToken.
+type Token struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Prefix    string   `json:"prefix"`
+	Scopes    []string `json:"scopes"`
+	Project   string   `json:"project"`
+	Revoked   bool     `json:"revoked"`
+	ExpiresAt string   `json:"expires_at"`
+	Secret    string   `json:"token"`
+}
+
+// TokenRequest creates a token.
+type TokenRequest struct {
+	Name      string   `json:"name"`
+	Scopes    []string `json:"scopes"`
+	Project   string   `json:"project,omitempty"`
+	ExpiresIn string   `json:"expires_in,omitempty"`
+}
+
+// CreateToken creates a token; the secret is only returned here.
+func (c *Client) CreateToken(ctx context.Context, in TokenRequest) (Token, error) {
+	b, _ := json.Marshal(in)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url("/api/v1/tokens/"), bytes.NewReader(b))
+	if err != nil {
+		return Token{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	var t Token
+	return t, c.call(req, &t)
+}
+
+// ListTokens lists tokens (never their secrets).
+func (c *Client) ListTokens(ctx context.Context) ([]Token, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url("/api/v1/tokens/"), nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []Token
+	return out, c.call(req, &out)
+}
+
+// RevokeToken revokes a token.
+func (c *Client) RevokeToken(ctx context.Context, id string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.url("/api/v1/tokens/"+url.PathEscape(id)), nil)
+	if err != nil {
+		return err
+	}
+	return c.call(req, nil)
+}

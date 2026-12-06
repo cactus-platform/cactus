@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmaestro-api/internal/api/transport/http/request"
 	"cmaestro-api/internal/api/transport/http/response"
+	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
 	"errors"
 	"fmt"
@@ -122,6 +123,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			},
 		)
 
+		return
+	}
+
+	if !auth.From(r.Context()).AllowsProject(repository.ID) {
+		response.Fail(w, response.APIError{Status: http.StatusForbidden, Code: "forbidden", Message: "This token cannot deploy that project"})
 		return
 	}
 
