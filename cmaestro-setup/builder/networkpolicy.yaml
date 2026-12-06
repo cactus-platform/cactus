@@ -1,0 +1,45 @@
+# Docker's TCP socket is root on the builder: only the API may reach it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: builder-ingress
+  namespace: cactus-build
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cactus-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cmaestro-api
+      ports:
+        - port: 2375
+          protocol: TCP
+  # A build runs the project's own install steps (pip install ...): that is
+  # untrusted code with network access. It gets the internet and DNS, never the
+  # cluster's private ranges (databases, the API server, other tenants).
+  # Add a rule for your registry here if it lives inside the cluster.
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

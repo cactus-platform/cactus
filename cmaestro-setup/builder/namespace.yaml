@@ -1,0 +1,11 @@
+# Image builds run here and nowhere else. The builder is privileged (docker-in-docker),
+# so it lives alone in its namespace, holds no secrets and is reachable only by the API.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cactus-build
+  labels:
+    cmaestro/metadata.name: cactus-build
+    cmaestro/metadata.kind: system
+    cmaestro/metadata.system.name: build
+    pod-security.kubernetes.io/enforce: privileged
