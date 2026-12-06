@@ -170,10 +170,14 @@ PREVIEW="acme/smoke-$$/142"
 [ "$(pr_hook opened d-pr1)" = 202 ] || fail "the pull request was not accepted"
 for _ in $(seq 1 60); do grep -q "now served by preview \"$PREVIEW\"" "$WORK/api.log" && break; sleep 2; done
 grep -q "now served by preview \"$PREVIEW\"" "$WORK/api.log" || fail "the preview was not deployed"
+PREVIEW_OUT="$(curl -s "$API/run/$REPO/preview/acme/smoke-$$/142/hello?name=preview")"
+printf '%s' "$PREVIEW_OUT" | grep -q '"hello_from_git": "preview"' || fail "the preview did not answer: $PREVIEW_OUT"
+echo "preview answers -> $PREVIEW_OUT"
 [ "$(pr_hook closed d-pr2)" = 202 ] || fail "closing the pull request was not accepted"
 for _ in $(seq 1 20); do grep -q "preview \"$PREVIEW\" torn down" "$WORK/api.log" && break; sleep 1; done
 grep -q "preview \"$PREVIEW\" torn down" "$WORK/api.log" || fail "the preview was not torn down"
-echo "preview $PREVIEW deployed, then torn down"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$API/run/$REPO/preview/acme/smoke-$$/142/hello")" = 404 ] || fail "the torn down preview still answers"
+echo "preview $PREVIEW deployed, answered, then torn down"
 grep -q "projectsync: project $REPO: branch \"main\" at 01234567 -> deploy \"prod\"" "$WORK/api.log" || fail "the policy did not decide a deploy of prod"
 
 
