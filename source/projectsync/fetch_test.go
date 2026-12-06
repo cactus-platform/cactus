@@ -2,6 +2,7 @@ package projectsync
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -48,5 +49,35 @@ func TestGitHubFetcher(t *testing.T) {
 		return err.Error()
 	}(), "supersecret") {
 		t.Fatal("errors must not contain the token")
+	}
+}
+
+func TestGitHubStatus(t *testing.T) {
+	var got map[string]string
+	var path, auth string
+	status := http.StatusCreated
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, auth = r.URL.Path, r.Header.Get("Authorization")
+		json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	g := GitHubStatus{BaseURL: srv.URL}
+	repo := Repo{"github", "acme", "shop"}
+
+	err := g.Report(context.Background(), repo, "abc", "tok", Status{State: StateFailure, Context: "cactus/prod", Description: strings.Repeat("é", 200), TargetURL: "https://x/y"})
+	if err != nil || path != "/repos/acme/shop/statuses/abc" || auth != "Bearer tok" {
+		t.Fatalf("%v %s %s", err, path, auth)
+	}
+	if got["state"] != "failure" || got["context"] != "cactus/prod" || got["target_url"] != "https://x/y" || len([]rune(got["description"])) != 140 || !strings.HasSuffix(got["description"], "...") {
+		t.Fatalf("%v", got)
+	}
+	path = ""
+	if err := g.Report(context.Background(), repo, "abc", "", Status{State: StatePending}); err != nil || path != "" {
+		t.Fatal("without a token nothing is sent")
+	}
+	status = http.StatusForbidden
+	if err := g.Report(context.Background(), repo, "abc", "tok", Status{State: StatePending}); err == nil {
+		t.Fatal("non-2xx must be an error")
 	}
 }

@@ -40,6 +40,9 @@ func EncodeManifests(m map[string]envconn.Manifest) (json.RawMessage, error) {
 	return json.Marshal(m)
 }
 
+// ErrEnvironment marks failures to resolve a release's environment.
+var ErrEnvironment = errors.New("environment cannot be resolved")
+
 // CheckEnvironment dry-runs the manifest of env: every reference must resolve.
 // The returned error names the failing variables, never their values.
 func CheckEnvironment(ctx context.Context, reg envconn.Registry, m map[string]envconn.Manifest, env string) error {
@@ -56,7 +59,7 @@ func CheckEnvironment(ctx context.Context, reg envconn.Registry, m map[string]en
 		names[i] = p.Name
 	}
 	sort.Strings(names)
-	return fmt.Errorf("environment %q: cannot resolve %v", env, names)
+	return fmt.Errorf("%w: %q needs %v", ErrEnvironment, env, names)
 }
 
 // ReleaseResolver is implemented by catalog.Catalog.

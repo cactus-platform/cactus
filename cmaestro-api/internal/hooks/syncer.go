@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"strings"
+	"time"
 
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/secrets/envconn"
@@ -25,6 +27,11 @@ type Fetcher interface {
 // Starter runs builds (ingest.Runner).
 type Starter interface {
 	StartSource(repository *models.Repository, src change.Source, srcErr error, target ingest.Target)
+}
+
+// Reporter posts commit statuses.
+type Reporter interface {
+	Report(ctx context.Context, repo projectsync.Repo, sha, token string, st projectsync.Status) error
 }
 
 // ProjectGetter loads a project.
@@ -46,6 +53,10 @@ type Syncer struct {
 	Secrets  envconn.Registry
 	Fetchers map[string]Fetcher // by provider
 	Runner   Starter
+	// Reporters post commit statuses, by provider. Optional.
+	Reporters map[string]Reporter
+	// PublicURL is the base URL of this API, linked from statuses. Optional.
+	PublicURL string
 }
 
 // Handle implements Sink.
@@ -106,9 +117,37 @@ func (s *Syncer) Handle(ctx context.Context, b *models.ProjectBinding, ev projec
 		log.Printf("projectsync: project %s: %s %q ignored: %s", b.RepositoryID, ev.Kind, ev.Name, d.Reason)
 		return nil
 	}
+	target.Notify = s.notifier(b.RepositoryID, ev, token, orDefault(target.Alias, target.Env))
 	log.Printf("projectsync: project %s: %s %q at %s -> %s %q", b.RepositoryID, ev.Kind, ev.Name, short(ev.SHA), d.Kind, orDefault(target.Alias, target.Env))
 	s.Runner.StartSource(repository, src, nil, target)
 	return nil
+}
+
+// notifier returns the function that posts the progress of one run as commit statuses.
+func (s *Syncer) notifier(project uuid.UUID, ev projectsync.RefEvent, token, alias string) func(ingest.NotifyState, string) {
+	rep, ok := s.Reporters[ev.Repo.Provider]
+	if !ok || token == "" {
+		return nil
+	}
+	link := ""
+	if s.PublicURL != "" {
+		link = fmt.Sprintf("%s/api/v1/repositories/%s", strings.TrimRight(s.PublicURL, "/"), project)
+	}
+	state := map[ingest.NotifyState]projectsync.State{
+		ingest.NotifyPending: projectsync.StatePending,
+		ingest.NotifySuccess: projectsync.StateSuccess,
+		ingest.NotifyFailure: projectsync.StateFailure,
+	}
+	return func(st ingest.NotifyState, description string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		err := rep.Report(ctx, ev.Repo, ev.SHA, token, projectsync.Status{
+			State: state[st], Context: "cactus/" + alias, Description: description, TargetURL: link,
+		})
+		if err != nil { // a status is a courtesy: never fail the deployment because of it
+			log.Printf("projectsync: project %s: %v", project, err)
+		}
+	}
 }
 
 func (s *Syncer) token(ctx context.Context, project uuid.UUID) (string, error) {

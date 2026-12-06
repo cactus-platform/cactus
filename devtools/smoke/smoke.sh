@@ -125,16 +125,22 @@ cat >"$WORK/fakegithub.py" <<PY
 import http.server, sys
 data = open(sys.argv[1], "rb").read()
 class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        with open(sys.argv[2], "ab") as f:
+            f.write(self.path.encode() + b" " + self.headers.get("Authorization", "").encode() + b" " + body + b"\\n")
+        self.send_response(201); self.end_headers()
     def do_GET(self):
         self.send_response(200 if "/zipball/" in self.path else 404); self.end_headers()
         if "/zipball/" in self.path: self.wfile.write(data)
     def log_message(self, *a): pass
 http.server.HTTPServer(("127.0.0.1", 18900), H).serve_forever()
 PY
-python3 "$WORK/fakegithub.py" "$WORK/commit.zip" & GH_PID=$!
+python3 "$WORK/fakegithub.py" "$WORK/commit.zip" "$WORK/statuses.log" & GH_PID=$!
 sleep 1
 curl -sf -X PUT -d '{"provider":"github","owner":"acme","name":"smoke"}' "$API/api/v1/bindings/$REPO" >/dev/null || fail "binding rejected"
 HOOK_SECRET="whsec_$$"
+curl -sf -H "X-Vault-Token: smoke" -X POST -d '{"data":{"value":"ghp_smoke"}}' "http://127.0.0.1:18200/v1/secret/data/$REPO/sync/token" >/dev/null || fail "could not store the repository token"
 curl -sf -H "X-Vault-Token: smoke" -X POST -d "{\"data\":{\"value\":\"$HOOK_SECRET\"}}" "http://127.0.0.1:18200/v1/secret/data/$REPO/sync/webhook-secret" >/dev/null || fail "could not store the webhook secret"
 PUSH='{"ref":"refs/heads/main","after":"0123456789abcdef","repository":{"full_name":"acme/smoke"}}'
 SIG="sha256=$(printf '%s' "$PUSH" | openssl dgst -sha256 -hmac "$HOOK_SECRET" | awk '{print $NF}')"
@@ -152,6 +158,10 @@ for _ in $(seq 1 90); do
 done
 printf '%s' "$GITOUT" | grep -q hello_from_git || fail "the pushed commit was not deployed: $GITOUT"
 echo "git push deployed -> $GITOUT"
+for _ in $(seq 1 20); do grep -q '"state":"success"' "$WORK/statuses.log" 2>/dev/null && break; sleep 1; done
+grep -q '/repos/acme/smoke/statuses/0123456789abcdef Bearer ghp_smoke .*"context":"cactus/prod".*"state":"pending"' "$WORK/statuses.log" || fail "no pending commit status: $(cat "$WORK/statuses.log" 2>/dev/null)"
+grep -q '"state":"success"' "$WORK/statuses.log" || fail "no success commit status"
+echo "commit statuses: pending, then success"
 grep -q "projectsync: project $REPO: branch \"main\" at 01234567 -> deploy \"prod\"" "$WORK/api.log" || fail "the policy did not decide a deploy of prod"
 
 
