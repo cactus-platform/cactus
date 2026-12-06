@@ -70,6 +70,21 @@ type ghPullRequest struct {
 	} `json:"pull_request"`
 }
 
+// Identify implements Controller.
+func (GitHub) Identify(body []byte) (Repo, error) {
+	var p struct {
+		Repository ghRepo `json:"repository"`
+	}
+	if err := json.Unmarshal(body, &p); err != nil {
+		return Repo{}, err
+	}
+	r := p.Repository.repo()
+	if r.Owner == "" || r.Name == "" {
+		return Repo{}, ErrIgnored
+	}
+	return r, nil
+}
+
 // HandleWebhook implements Controller.
 func (GitHub) HandleWebhook(r *http.Request, secret []byte) ([]RefEvent, error) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxWebhookBody+1))

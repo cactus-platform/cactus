@@ -64,6 +64,9 @@ type RefEvent struct {
 // Controller adapts one provider.
 type Controller interface {
 	Provider() string
+	// Identify reads which repository a delivery is about, WITHOUT trusting it:
+	// the result only selects which secret to verify the signature with.
+	Identify(body []byte) (Repo, error)
 	// HandleWebhook verifies the delivery against secret and normalizes it. It
 	// returns ErrBadSignature for a delivery that is not authentic and
 	// ErrIgnored for authentic ones that carry nothing to act on.

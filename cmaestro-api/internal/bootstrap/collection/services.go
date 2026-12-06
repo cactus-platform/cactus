@@ -3,6 +3,7 @@ package collection
 import (
 	"cmaestro-api/internal/api/gateway"
 	"cmaestro-api/internal/config"
+	"cmaestro-api/internal/hooks"
 	"cmaestro-api/internal/ingest"
 	"context"
 	"log"
@@ -23,6 +24,7 @@ import (
 	"github.com/cactus-platform/cactus/serve/invoke"
 	"github.com/cactus-platform/cactus/serve/sandbox"
 	"github.com/cactus-platform/cactus/source/change"
+	"github.com/cactus-platform/cactus/source/projectsync"
 	coreServices "github.com/cactus-platform/cmaestro-core/services"
 )
 
@@ -37,6 +39,8 @@ type Services struct {
 	Invoker *invoke.Invoker
 	// Logs is the bus function output flows through, read by the live-tail endpoint.
 	Logs telemetry.Bus
+	// Hooks receives git provider webhooks.
+	Hooks *hooks.Service
 }
 
 func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns *Connections, repos *Repositories) (*Services, error) {
@@ -88,6 +92,13 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Ingest:     ingestSvc,
 		Invoker:    invoker,
 		Logs:       logs,
+		Hooks: &hooks.Service{
+			Controllers: syncRegistry(),
+			Bindings:    repos.Binding,
+			Secrets:     secrets,
+			Dedup:       hooks.RedisDeduper{Client: conns.KeyVal},
+			Sink:        hooks.SinkFunc(hooks.LogSink),
+		},
 		Ingestor: &ingest.Runner{
 			Processor: pipe,
 			Status:    ingestSvc,
@@ -128,4 +139,10 @@ func envRefresh() time.Duration {
 		return 0
 	}
 	return d
+}
+
+func syncRegistry() projectsync.Registry {
+	r := projectsync.Registry{}
+	r.Register(projectsync.GitHub{})
+	return r
 }

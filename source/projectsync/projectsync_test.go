@@ -205,3 +205,16 @@ func TestRegistry(t *testing.T) {
 		t.Fatal("register")
 	}
 }
+
+func TestIdentify(t *testing.T) {
+	r, err := (GitHub{}).Identify([]byte(`{"repository":{"full_name":"acme/shop"}}`))
+	if err != nil || r != (Repo{"github", "acme", "shop"}) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, err := (GitHub{}).Identify([]byte(`{"zen":"x"}`)); !errors.Is(err, ErrIgnored) {
+		t.Fatalf("no repository: %v", err)
+	}
+	if _, err := (GitHub{}).Identify([]byte(`nope`)); err == nil {
+		t.Fatal("garbage must fail")
+	}
+}
