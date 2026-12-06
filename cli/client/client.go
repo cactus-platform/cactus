@@ -399,3 +399,38 @@ func (c *Client) RevokeToken(ctx context.Context, id string) error {
 	}
 	return c.call(req, nil)
 }
+
+// EnvNames lists the variable names stored for an environment (never values).
+func (c *Client) EnvNames(ctx context.Context, project, environment string) ([]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url("/api/v1/env/"+url.PathEscape(project)+"/"+url.PathEscape(environment)), nil)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Names []string `json:"names"`
+	}
+	return out.Names, c.call(req, &out)
+}
+
+// SetEnv stores a variable and returns its new version.
+func (c *Client) SetEnv(ctx context.Context, project, environment, name, value string) (string, error) {
+	b, _ := json.Marshal(map[string]string{"value": value})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.url("/api/v1/env/"+url.PathEscape(project)+"/"+url.PathEscape(environment)+"/"+url.PathEscape(name)), bytes.NewReader(b))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	var out struct {
+		Version string `json:"version"`
+	}
+	return out.Version, c.call(req, &out)
+}
+
+// UnsetEnv removes a variable.
+func (c *Client) UnsetEnv(ctx context.Context, project, environment, name string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.url("/api/v1/env/"+url.PathEscape(project)+"/"+url.PathEscape(environment)+"/"+url.PathEscape(name)), nil)
+	if err != nil {
+		return err
+	}
+	return c.call(req, nil)
+}

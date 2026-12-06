@@ -27,6 +27,7 @@ Commands:
   logs                    show function logs (-f to follow live)
   invoke <alias> <path>   call a function (alias: prod, a tag, or preview/<owner>/<name>/<pr>)
   bind <owner>/<repo>     bind the project to a GitHub repository, so pushes deploy it
+  env list|set|unset      manage an environment's variables and secrets (values are never shown)
   token create|list|revoke   manage API tokens (needs an admin token)
 
 The project is remembered in a .cactus-project file after the first deploy, or
@@ -82,6 +83,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		err = a.bind(ctx, cl, rest)
 	case "token":
 		err = a.token(ctx, cl, rest)
+	case "env":
+		err = a.env(ctx, cl, rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(a.out, usage)
 		return 0
@@ -413,4 +416,67 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+func (a *app) env(ctx context.Context, cl *client.Client, args []string) error {
+	if len(args) == 0 {
+		return usageErr("usage: cactus env list|set|unset [--env prod] ...")
+	}
+	sub, rest := args[0], args[1:]
+	fs := a.flags("env " + sub)
+	proj := fs.String("project", "", "project id")
+	environment := fs.String("env", "prod", "environment")
+	pos, err := parse(fs, rest)
+	if err != nil {
+		return err
+	}
+	id, err := project(*proj, ".")
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "list":
+		names, err := cl.EnvNames(ctx, id, *environment)
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			fmt.Fprintln(a.out, n)
+		}
+		return nil
+	case "set":
+		if len(pos) != 1 {
+			return usageErr("usage: cactus env set NAME[=value|=@file] (without a value, it is read from stdin)")
+		}
+		name, raw, hasValue := strings.Cut(pos[0], "=")
+		var value []byte
+		switch {
+		case !hasValue:
+			value, err = io.ReadAll(io.LimitReader(a.stdin, 64<<10+1))
+			value = []byte(strings.TrimRight(string(value), "\r\n"))
+		case strings.HasPrefix(raw, "@"):
+			value, err = os.ReadFile(raw[1:])
+		default:
+			value = []byte(raw)
+		}
+		if err != nil {
+			return err
+		}
+		v, err := cl.SetEnv(ctx, id, *environment, name, string(value))
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.out, "%s set in %s (version %s)\n", name, *environment, v)
+		return nil
+	case "unset":
+		if len(pos) != 1 {
+			return usageErr("usage: cactus env unset NAME")
+		}
+		if err := cl.UnsetEnv(ctx, id, *environment, pos[0]); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.out, "%s removed from %s\n", pos[0], *environment)
+		return nil
+	}
+	return usageErr("unknown env command %q (list, set or unset)", sub)
 }

@@ -21,6 +21,7 @@ type fixture struct {
 	statuses int
 	tokenReq map[string]any
 	revoked  string
+	envSet   []string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -48,6 +49,16 @@ func newFixture(t *testing.T) *fixture {
 			env([]map[string]any{{"id": "t-1", "name": "ci", "prefix": "cact_ab12", "scopes": []string{"deploy"}, "project": "p-1"}, {"id": "t-2", "name": "old", "prefix": "cact_zz99", "scopes": []string{"logs"}, "revoked": true}})
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/api/v1/tokens/"):
 			f.revoked = strings.TrimPrefix(r.URL.Path, "/api/v1/tokens/")
+			w.WriteHeader(204)
+		case r.Method == "GET" && r.URL.Path == "/api/v1/env/p-1/prod":
+			env(map[string]any{"environment": "prod", "names": []string{"API_KEY", "DB_URL"}})
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/api/v1/env/p-1/"):
+			var in map[string]string
+			json.NewDecoder(r.Body).Decode(&in)
+			f.envSet = append(f.envSet, strings.TrimPrefix(r.URL.Path, "/api/v1/env/p-1/")+"="+in["value"])
+			env(map[string]any{"name": "x", "version": "3"})
+		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/api/v1/env/p-1/"):
+			f.envSet = append(f.envSet, "deleted "+strings.TrimPrefix(r.URL.Path, "/api/v1/env/p-1/"))
 			w.WriteHeader(204)
 		case strings.HasPrefix(r.URL.Path, "/run/"):
 			w.Header().Set("X-Cactus-Invocation-Id", "inv-9")
@@ -179,6 +190,31 @@ func TestTokenCommands(t *testing.T) {
 		t.Fatalf("%d %q", code, f.revoked)
 	}
 	for _, bad := range [][]string{{"token"}, {"token", "create"}, {"token", "revoke"}, {"token", "frob"}} {
+		if code, _, _ := f.run(t, "", bad...); code != 2 {
+			t.Errorf("%v: %d", bad, code)
+		}
+	}
+}
+
+func TestEnvCommands(t *testing.T) {
+	f := newFixture(t)
+	code, out, _ := f.run(t, "", "env", "list", "--project", "p-1")
+	if code != 0 || out != "API_KEY\nDB_URL\n" {
+		t.Fatalf("%d %q", code, out)
+	}
+	if code, out, _ = f.run(t, "", "env", "set", "--project", "p-1", "--env", "staging", "DB_URL=postgres://a=b"); code != 0 || !strings.Contains(out, "version 3") || strings.Contains(out, "postgres") {
+		t.Fatalf("a value must never be echoed: %d %q", code, out)
+	}
+	f.run(t, "from-stdin\n", "env", "set", "--project", "p-1", "API_KEY")
+	file := filepath.Join(t.TempDir(), "key")
+	os.WriteFile(file, []byte("from-file"), 0o600)
+	f.run(t, "", "env", "set", "--project", "p-1", "FILE_KEY=@"+file)
+	f.run(t, "", "env", "unset", "--project", "p-1", "OLD")
+	want := "staging/DB_URL=postgres://a=b,prod/API_KEY=from-stdin,prod/FILE_KEY=from-file,deleted prod/OLD"
+	if got := strings.Join(f.envSet, ","); got != want {
+		t.Fatalf("%s", got)
+	}
+	for _, bad := range [][]string{{"env"}, {"env", "frob", "--project", "p-1"}, {"env", "set", "--project", "p-1"}, {"env", "unset", "--project", "p-1"}} {
 		if code, _, _ := f.run(t, "", bad...); code != 2 {
 			t.Errorf("%v: %d", bad, code)
 		}
