@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-config
+  namespace: cmaestro-secrets
+data:
+  openbao.hcl: |
+    ui            = false
+    disable_mlock = true
+
+    storage "file" {
+      path = "/openbao/data"
+    }
+
+    listener "tcp" {
+      address     = "0.0.0.0:8200"
+      tls_disable = true # in-cluster only: put a mesh or TLS in front before exposing it
+    }
+
+    api_addr = "http://openbao.cmaestro-secrets.svc:8200"

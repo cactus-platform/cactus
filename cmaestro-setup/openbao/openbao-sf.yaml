@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: openbao
+  namespace: cmaestro-secrets
+spec:
+  serviceName: openbao-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: openbao
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: openbao
+          image: openbao/openbao:2.1.0
+          imagePullPolicy: IfNotPresent
+          # call bao directly: the image entrypoint would add its own -config and load the file twice
+          command: ["bao", "server", "-config=/openbao/config/openbao.hcl"]
+          env:
+            - name: BAO_ADDR
+              value: http://127.0.0.1:8200
+          ports:
+            - name: api
+              containerPort: 8200
+              protocol: TCP
+          # Sealed or uninitialized is still "alive"; it is only ready once unsealed.
+          readinessProbe:
+            httpGet:
+              path: /v1/sys/health
+              port: api
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200
+              port: api
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: openbao-config
+              mountPath: /openbao/config
+              readOnly: true
+            - name: openbao-pvc
+              mountPath: /openbao/data
+      volumes:
+        - name: openbao-config
+          configMap:
+            name: openbao-config
+  volumeClaimTemplates:
+    - metadata:
+        name: openbao-pvc
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: standard
+        resources:
+          requests:
+            storage: 1Gi
