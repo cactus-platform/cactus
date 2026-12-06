@@ -47,6 +47,8 @@ type Services struct {
 	Guard auth.Guard
 	// Secrets are the env connectors, used to manage a project's secrets.
 	Secrets envconn.Registry
+	// Catalog retires environments.
+	Catalog catalog.Catalog
 }
 
 func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns *Connections, repos *Repositories) (*Services, error) {
@@ -108,6 +110,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 
 	return &Services{
 		Guard:      guard,
+		Catalog:    catalog.Catalog{Store: store},
 		Secrets:    secrets,
 		Repository: repositorySvc,
 		Ingest:     ingestSvc,

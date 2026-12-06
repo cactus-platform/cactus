@@ -6,9 +6,12 @@ import (
 	"cmaestro-api/internal/api/transport/http/response"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
+	"cmaestro-api/internal/ingest"
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/cactus-platform/cactus/catalog"
+	"github.com/cactus-platform/cactus/id/crn"
 	"log"
 	"net/http"
 	"regexp"
@@ -29,7 +32,10 @@ var (
 
 // Handler serves /env.
 type Handler struct {
-	Secrets  envconn.Registry
+	Secrets envconn.Registry
+	Retirer interface {
+		Retire(ctx context.Context, project crn.CRN, name string, kind catalog.AliasKind) error
+	}
 	Projects interface {
 		Exists(ctx context.Context, id uuid.UUID) (bool, error)
 	}
@@ -47,9 +53,10 @@ func (p projects) Exists(ctx context.Context, id uuid.UUID) (bool, error) {
 
 // RegisterRoutes mounts the routes below /env.
 func RegisterRoutes(r chi.Router, app *bootstrap.App, _ string) {
-	h := &Handler{Secrets: app.Services.Secrets, Projects: projects{app}}
+	h := &Handler{Secrets: app.Services.Secrets, Retirer: app.Services.Catalog, Projects: projects{app}}
 	guard := app.Services.Guard.RequireProject(auth.ScopeDeploy, func(r *http.Request) string { return chi.URLParam(r, "project") })
 	r.With(guard).Get("/{project}/{environment}", h.List)
+	r.With(guard).Delete("/{project}/{environment}", h.Retire)
 	r.With(guard).Put("/{project}/{environment}/{name}", h.Set)
 	r.With(guard).Delete("/{project}/{environment}/{name}", h.Unset)
 }
@@ -198,4 +205,53 @@ func (h *Handler) Unset(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("env: %s removed %s/%s/%s", who, project, environment, name)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Retire handles DELETE /env/{project}/{environment}: the environment stops
+// answering (its alias is removed; releases and history stay). Its secrets are
+// kept, so deploying the branch again brings it back, unless ?secrets=true asks
+// to delete them as well. Retiring an environment that does not exist succeeds.
+func (h *Handler) Retire(w http.ResponseWriter, r *http.Request) {
+	project, environment, _, ok := h.target(w, r, false)
+	if !ok {
+		return
+	}
+	purge := r.URL.Query().Get("secrets") == "true"
+	var m envconn.Manager
+	if purge {
+		if m, ok = h.manager(w); !ok {
+			return
+		}
+	}
+	err := h.Retirer.Retire(r.Context(), ingest.ProjectCRN(project), environment, catalog.AliasEnv)
+	switch {
+	case errors.Is(err, catalog.ErrTagImmutable), errors.Is(err, catalog.ErrInvalidAlias):
+		fail(w, http.StatusConflict, "not_an_environment", "That name is not an environment")
+		return
+	case err != nil:
+		log.Printf("env: retire: %v", err)
+		response.Fail(w, response.ErrInternalServer)
+		return
+	}
+	removed := 0
+	if purge {
+		names, err := m.List(r.Context(), project.String()+"/"+environment)
+		if err != nil {
+			h.denied(w, err)
+			return
+		}
+		for _, n := range names {
+			if err := m.Delete(r.Context(), SecretRef(project, environment, n)); err != nil {
+				h.denied(w, err)
+				return
+			}
+			removed++
+		}
+	}
+	who := "?"
+	if p := auth.From(r.Context()); p != nil {
+		who = p.Name
+	}
+	log.Printf("env: %s retired %s/%s (secrets removed: %d)", who, project, environment, removed)
+	response.OK(w, map[string]any{"environment": environment, "secrets_removed": removed})
 }
