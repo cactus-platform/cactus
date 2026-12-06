@@ -1,15 +1,18 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/pipeline"
 	"github.com/cactus-platform/cactus/secrets/envconn"
+	"github.com/cactus-platform/cactus/source/change"
 	"github.com/cactus-platform/cactus/source/projectconfig"
 	"github.com/cactus-platform/cmaestro-core/models"
 	"github.com/google/uuid"
@@ -169,5 +172,47 @@ func TestFingerprintChangesOnRotation(t *testing.T) {
 	}
 	if fp, err := src.Fingerprint(ctx, project, "staging"); err != nil || fp != "" {
 		t.Fatalf("literal-only environment has no fingerprint: %q %v", fp, err)
+	}
+}
+
+func TestRunnerDeploysToTagAndPreviewTargetsWithTheBaseEnvironment(t *testing.T) {
+	mem := &envconn.Memory{}
+	mem.Set(envconn.Ref{Connector: envconn.DefaultConnector, Path: "shop/prod/STRIPE_KEY", Name: "STRIPE_KEY"}, "sk_live_123456")
+	reg := envconn.Registry{envconn.DefaultConnector: mem}
+	repo := &models.Repository{ID: uuid.New(), Name: "shop"}
+
+	for _, tc := range []struct {
+		name   string
+		target Target
+		kind   catalog.AliasKind
+		alias  string
+	}{
+		{"tag", Target{Alias: "v1.4.2", Kind: catalog.AliasTag, Env: "prod"}, catalog.AliasTag, "v1.4.2"},
+		{"preview", Target{Alias: "acme/shop/142", Kind: catalog.AliasPreview, TTL: 48 * time.Hour, Env: "prod"}, catalog.AliasPreview, "acme/shop/142"},
+		{"branch", Target{Env: "staging"}, catalog.AliasEnv, "staging"},
+	} {
+		pub, log := &recPublisher{}, &statusLog{}
+		r := &Runner{Processor: fakeProcessor{out: envOutcome(t)}, Status: log, Catalog: pub, Secrets: reg}
+		src, err := change.NewZipSource(bytes.NewReader(zipBytes(t)))
+		r.StartSource(repo, src, err, tc.target)
+		r.Wait()
+		if pub.alias != tc.alias || pub.kind != tc.kind || pub.ttl != tc.target.TTL || log.s[len(log.s)-1] != StatusReady {
+			t.Fatalf("%s: alias=%q kind=%q ttl=%v status=%s", tc.name, pub.alias, pub.kind, pub.ttl, log.s[len(log.s)-1])
+		}
+		var m map[string]envconn.Manifest
+		json.Unmarshal(pub.release.Env, &m)
+		if tc.name != "branch" && len(m[tc.alias].Entries) != 2 {
+			t.Fatalf("%s: the alias must inherit the base environment's variables: %+v", tc.name, m[tc.alias])
+		}
+	}
+
+	// A missing secret in the base environment blocks a preview too.
+	pub, log := &recPublisher{}, &statusLog{}
+	r := &Runner{Processor: fakeProcessor{out: envOutcome(t)}, Status: log, Catalog: pub, Secrets: envconn.Registry{envconn.DefaultConnector: &envconn.Memory{}}}
+	src, err := change.NewZipSource(bytes.NewReader(zipBytes(t)))
+	r.StartSource(repo, src, err, Target{Alias: "acme/shop/9", Kind: catalog.AliasPreview, Env: "prod"})
+	r.Wait()
+	if pub.alias != "" || log.s[len(log.s)-1] != StatusFailed {
+		t.Fatalf("alias=%q status=%s", pub.alias, log.s[len(log.s)-1])
 	}
 }

@@ -54,20 +54,37 @@ type Runner struct {
 	wg sync.WaitGroup
 }
 
+// Target says where a successful build is deployed. The zero value is the
+// default of a ZIP upload: the project's main environment.
+type Target struct {
+	Alias string            // alias name; empty means the environment named by Env
+	Kind  catalog.AliasKind // catalog.AliasEnv when empty
+	TTL   time.Duration     // previews only
+	Env   string            // environment whose variables apply; empty means TargetEnvironment
+}
+
 // Start processes archive for repository without blocking the caller. The
 // request context is deliberately not used: the work outlives the HTTP request.
 func (r *Runner) Start(repository *models.Repository, archive []byte) {
+	src, err := change.NewZipSource(bytes.NewReader(archive))
+	r.StartSource(repository, src, err, Target{})
+}
+
+// StartSource is Start for any source (a git commit) and an explicit target.
+// srcErr lets callers pass a constructor error through, so the failure is
+// recorded in the ingest status like every other.
+func (r *Runner) StartSource(repository *models.Repository, src change.Source, srcErr error, target Target) {
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		r.run(repository, archive)
+		r.run(repository, src, srcErr, target)
 	}()
 }
 
 // Wait blocks until all started runs have finished (graceful shutdown, tests).
 func (r *Runner) Wait() { r.wg.Wait() }
 
-func (r *Runner) run(repository *models.Repository, archive []byte) {
+func (r *Runner) run(repository *models.Repository, src change.Source, srcErr error, target Target) {
 	timeout := r.Timeout
 	if timeout == 0 {
 		timeout = 15 * time.Minute
@@ -82,9 +99,8 @@ func (r *Runner) run(repository *models.Repository, archive []byte) {
 	}
 	set(StatusBuilding)
 
-	src, err := change.NewZipSource(bytes.NewReader(archive))
-	if err != nil {
-		log.Printf("ingest %s: %v", repository.ID, err)
+	if srcErr != nil {
+		log.Printf("ingest %s: %v", repository.ID, srcErr)
 		set(StatusFailed)
 		return
 	}
@@ -102,7 +118,7 @@ func (r *Runner) run(repository *models.Repository, archive []byte) {
 	log.Printf("ingest %s: change %s built %d function(s)", repository.ID, out.Change.ID, len(out.Functions))
 
 	if r.Catalog != nil {
-		if err := r.publish(ctx, repository, out); err != nil {
+		if err := r.publish(ctx, repository, out, target); err != nil {
 			log.Printf("ingest %s: publishing: %v", repository.ID, err)
 			set(StatusFailed)
 			return
@@ -111,13 +127,28 @@ func (r *Runner) run(repository *models.Repository, archive []byte) {
 	set(StatusReady)
 }
 
-func (r *Runner) publish(ctx context.Context, repository *models.Repository, out pipeline.Outcome) error {
+func (r *Runner) publish(ctx context.Context, repository *models.Repository, out pipeline.Outcome, target Target) error {
 	project := ProjectCRN(repository.ID)
 	builds := make([]catalog.Build, len(out.Functions))
 	for i, f := range out.Functions {
 		builds[i] = catalog.Build{Spec: f.Spec, Image: f.Image, Digest: f.Digest, ContentHash: f.ContentHash}
 	}
+
+	env := target.Env
+	if env == "" {
+		env = TargetEnvironment(out.Config)
+	}
+	alias, kind := target.Alias, target.Kind
+	if alias == "" {
+		alias = env
+	}
+	if kind == "" {
+		kind = catalog.AliasEnv
+	}
 	manifests := Manifests(repository.Name, out.Config)
+	if m, ok := manifests[env]; ok && alias != env {
+		manifests[alias] = m // tags and previews run with the variables of the environment they derive from
+	}
 	rawEnv, err := EncodeManifests(manifests)
 	if err != nil {
 		return err
@@ -126,16 +157,15 @@ func (r *Runner) publish(ctx context.Context, repository *models.Repository, out
 	if err != nil {
 		return err
 	}
-	env := TargetEnvironment(out.Config)
 	// The release is immutable and harmless; the alias only moves when every
 	// variable of its environment can actually be resolved.
-	if err := CheckEnvironment(ctx, r.Secrets, manifests, env); err != nil {
+	if err := CheckEnvironment(ctx, r.Secrets, manifests, alias); err != nil {
 		return err
 	}
-	if _, err := r.Catalog.MoveAlias(ctx, project, env, catalog.AliasEnv, rel.ID, 0); err != nil {
+	if _, err := r.Catalog.MoveAlias(ctx, project, alias, kind, rel.ID, target.TTL); err != nil {
 		return err
 	}
-	log.Printf("ingest %s: release %s now served by %q", repository.ID, rel.ID, env)
+	log.Printf("ingest %s: release %s now served by %s %q", repository.ID, rel.ID, kind, alias)
 	return nil
 }
 
