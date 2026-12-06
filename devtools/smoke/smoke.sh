@@ -181,6 +181,24 @@ echo "preview $PREVIEW deployed, answered, then torn down"
 grep -q "projectsync: project $REPO: branch \"main\" at 01234567 -> deploy \"prod\"" "$WORK/api.log" || fail "the policy did not decide a deploy of prod"
 
 
+log "the cactus command line"
+(cd "$ROOT/cli" && go build -o "$WORK/cactus" ./cmd/cactus)
+CACTUS="$WORK/cactus --api $API"
+cp -R "$HERE/app" "$WORK/cli-app"
+"$WORK/cactus" --api "$API" status --project "$REPO" | grep -q ready || fail "cactus status"
+OUT="$($CACTUS invoke --project "$REPO" prod "hello?name=cli" 2>/dev/null)" || fail "cactus invoke failed"
+printf '%s' "$OUT" | grep -q hello_from_git || fail "cactus invoke returned: $OUT"
+LOGOUT="$($CACTUS logs --project "$REPO" --function hello -n 20)" || fail "cactus logs failed"
+printf '%s\n' "$LOGOUT" | grep -q 'saying hello to cli' || fail "cactus logs did not show the function output: $LOGOUT"
+printf '%s\n' "$LOGOUT" | grep -q 'authenticating with \*\*\*' || fail "cactus logs must show redacted secrets"
+if printf '%s' "$LOGOUT" | grep -q "$SECRET_VALUE"; then fail "SECRET LEAKED through cactus logs"; fi
+# a new revision of the same project, uploaded as a zip, built and deployed to prod
+(cd "$WORK/cli-app" && $CACTUS deploy . --project "$REPO") >"$WORK/deploy.out" 2>&1 || { cat "$WORK/deploy.out"; fail "cactus deploy failed"; }
+grep -q 'status: ready' "$WORK/deploy.out" || { cat "$WORK/deploy.out"; fail "cactus deploy did not reach ready"; }
+OUT="$($CACTUS invoke --project "$REPO" prod "hello?name=zip" 2>/dev/null)"
+printf '%s' "$OUT" | grep -q '"hello": "zip"' || fail "the zip revision is not serving: $OUT"
+echo "cactus: status, invoke, logs and deploy work -> $OUT"
+
 log "invocation log"
 grep '^.*invoke ' "$WORK/api.log" | tail -5 || true
 echo
