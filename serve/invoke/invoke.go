@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,6 +47,19 @@ type EnvSource interface {
 	Names(ctx context.Context, project crn.CRN, alias string) ([]string, error)
 	// Resolve fetches the values. It runs once per instance start, never per call.
 	Resolve(ctx context.Context, project crn.CRN, alias string) (Vars, error)
+	// Fingerprint identifies the current versions of every referenced value. It
+	// changes when a secret rotates; it is empty when nothing is referenced.
+	Fingerprint(ctx context.Context, project crn.CRN, alias string) (string, error)
+}
+
+// Retirer is implemented by runners that can drop idle instances (sandbox.Pool).
+type Retirer interface {
+	RetireMatching(match func(key string) bool)
+}
+
+type fpState struct {
+	fp      string
+	checked time.Time
 }
 
 // Record describes one finished invocation, for telemetry and the optimizer.
@@ -72,6 +86,12 @@ type Invoker struct {
 	Launch func(t endpoint.Target, envNames []string) (key string, spec sandbox.LaunchSpec)
 	// Env supplies environment variables and secrets per alias. Optional.
 	Env EnvSource
+	// EnvRefresh is how often the versions of an alias's secrets are re-checked
+	// (default 30s). After a rotation, new instances start with the new value
+	// within one interval; instances already serving finish their calls first.
+	EnvRefresh time.Duration
+	// Now is the clock (default time.Now).
+	Now func() time.Time
 	// AllowDebug decides whether a caller's debug request is honored for an
 	// alias. Nil means never (the safe default).
 	AllowDebug func(alias string) bool
@@ -81,7 +101,8 @@ type Invoker struct {
 	// Record receives one Record per invocation that reached a function. Optional.
 	Record func(Record)
 
-	reds   sync.Map // pool key -> func(string) string, set when an instance starts
+	fps    map[string]fpState // "<project>/<alias>" -> last seen fingerprint
+	reds   sync.Map           // pool key -> func(string) string, set when an instance starts
 	mu     sync.Mutex
 	tables map[crn.CRN]*endpoint.Table // releases are immutable, so tables are cacheable
 	limits map[string]chan struct{}
@@ -148,7 +169,11 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	}
 	key, spec := i.Launch(target, envNames)
 	// Instances are never shared between aliases: each has its own environment.
-	key += "@" + req.Alias
+	envID := req.Project.ID.String() + "/" + req.Alias
+	key += "@" + envID
+	if i.Env != nil && len(envNames) > 0 {
+		key += "#" + i.envFingerprint(ctx, req.Project, req.Alias, envID)
+	}
 	if i.Env != nil {
 		project, alias := req.Project, req.Alias
 		spec.EnvFunc = func(ctx context.Context) ([]string, error) {
@@ -266,4 +291,52 @@ func (i *Invoker) acquire(key string, max int) (release func(), ok bool) {
 	default:
 		return nil, false
 	}
+}
+
+// envFingerprint returns the cached fingerprint of an alias's secrets,
+// refreshing it at most once per EnvRefresh. When it changes, idle instances
+// started with the old values are retired. A failing check keeps the last known
+// fingerprint: a connector outage must not take serving down.
+func (i *Invoker) envFingerprint(ctx context.Context, project crn.CRN, alias, envID string) string {
+	ttl := i.EnvRefresh
+	if ttl == 0 {
+		ttl = 30 * time.Second
+	}
+	now := time.Now
+	if i.Now != nil {
+		now = i.Now
+	}
+	i.mu.Lock()
+	st, known := i.fps[envID]
+	i.mu.Unlock()
+	if known && now().Sub(st.checked) < ttl {
+		return st.fp
+	}
+	fp, err := i.Env.Fingerprint(ctx, project, alias)
+	if err != nil {
+		if known {
+			return st.fp
+		}
+		return ""
+	}
+	i.mu.Lock()
+	if i.fps == nil {
+		i.fps = map[string]fpState{}
+	}
+	i.fps[envID] = fpState{fp: fp, checked: now()}
+	i.mu.Unlock()
+	if known && st.fp != fp {
+		old := "@" + envID + "#" + st.fp
+		match := func(k string) bool { return strings.HasSuffix(k, old) }
+		if r, ok := i.Runner.(Retirer); ok {
+			r.RetireMatching(match)
+		}
+		i.reds.Range(func(k, _ any) bool {
+			if match(k.(string)) {
+				i.reds.Delete(k)
+			}
+			return true
+		})
+	}
+	return fp
 }

@@ -303,9 +303,16 @@ type fakeEnv struct {
 	vars    Vars
 	err     error
 	resolve int
+	fp      string
+	fpErr   error
+	checks  int
 }
 
 func (f *fakeEnv) Names(context.Context, crn.CRN, string) ([]string, error) { return f.names, nil }
+func (f *fakeEnv) Fingerprint(context.Context, crn.CRN, string) (string, error) {
+	f.checks++
+	return f.fp, f.fpErr
+}
 func (f *fakeEnv) Resolve(context.Context, crn.CRN, string) (Vars, error) {
 	f.resolve++
 	return f.vars, f.err
@@ -349,7 +356,7 @@ func TestInstancesAreNotSharedAcrossAliases(t *testing.T) {
 	f.inv.Aliases = fakeAliases{"prod": rel, "staging": rel}
 	f.do("GET", "/a", endpoint.Event{})
 	f.inv.Invoke(context.Background(), Request{Project: f.project, Alias: "staging", Method: "GET", Path: "/a"})
-	if len(f.runner.keys) != 2 || f.runner.keys[0] == f.runner.keys[1] || !strings.HasSuffix(f.runner.keys[0], "@prod") || !strings.HasSuffix(f.runner.keys[1], "@staging") {
+	if len(f.runner.keys) != 2 || f.runner.keys[0] == f.runner.keys[1] || !strings.HasSuffix(f.runner.keys[0], "/prod") || !strings.HasSuffix(f.runner.keys[1], "/staging") {
 		t.Fatalf("pool keys: %v", f.runner.keys)
 	}
 }
@@ -362,5 +369,57 @@ func TestEnvFailuresAreSanitized(t *testing.T) {
 	r := f.do("GET", "/a", endpoint.Event{})
 	if r.Result.Status != 502 || strings.Contains(r.Result.Error.Message, "internal") {
 		t.Fatalf("resp: %+v", r)
+	}
+}
+
+func TestRotationStartsNewInstancesAndRetiresOldOnes(t *testing.T) {
+	f := newFixture(target("A.x", "a", "GET", "/", lookup.Resources{}))
+	env := &fakeEnv{names: []string{"K"}, fp: "v1", vars: Vars{Env: map[string]string{"K": "one"}}}
+	clock := time.Unix(0, 0)
+	f.inv.Env, f.inv.EnvRefresh, f.inv.Now = env, time.Minute, func() time.Time { return clock }
+	rr := &retireRecorder{fakeRunner: f.runner}
+	f.inv.Runner = rr
+
+	f.do("GET", "/a", endpoint.Event{})
+	f.do("GET", "/a", endpoint.Event{})
+	if env.checks != 1 {
+		t.Fatalf("the fingerprint is cached between checks: %d", env.checks)
+	}
+
+	env.fp = "v2" // rotated, but not noticed before the refresh interval
+	f.do("GET", "/a", endpoint.Event{})
+	if len(rr.retired) != 0 || env.checks != 1 {
+		t.Fatal("no recheck before the interval")
+	}
+
+	clock = clock.Add(2 * time.Minute)
+	f.do("GET", "/a", endpoint.Event{})
+	keys := f.runner.keys
+	if len(rr.retired) != 1 || !strings.HasSuffix(rr.retired[0], "#v1") {
+		t.Fatalf("old keys must be retired: %v", rr.retired)
+	}
+	if first, last := keys[0], keys[len(keys)-1]; first == last || !strings.HasSuffix(first, "#v1") || !strings.HasSuffix(last, "#v2") {
+		t.Fatalf("a rotated secret must change the pool key: %q -> %q", first, last)
+	}
+
+	env.fpErr = errors.New("vault down")
+	clock = clock.Add(2 * time.Minute)
+	f.do("GET", "/a", endpoint.Event{})
+	if last := f.runner.keys[len(f.runner.keys)-1]; !strings.HasSuffix(last, "#v2") {
+		t.Fatalf("a failing check must keep the last known version: %q", last)
+	}
+}
+
+type retireRecorder struct {
+	*fakeRunner
+	retired []string
+}
+
+func (r *retireRecorder) RetireMatching(match func(string) bool) {
+	for _, k := range r.keys {
+		if match(k) {
+			r.retired = append(r.retired, k)
+			return
+		}
 	}
 }
