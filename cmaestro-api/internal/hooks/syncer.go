@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cactus-platform/cactus/catalog"
+	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/secrets/envconn"
 	"github.com/cactus-platform/cactus/source/change"
 	"github.com/cactus-platform/cactus/source/projectconfig"
@@ -27,6 +28,11 @@ type Fetcher interface {
 // Starter runs builds (ingest.Runner).
 type Starter interface {
 	StartSource(repository *models.Repository, src change.Source, srcErr error, target ingest.Target)
+}
+
+// Retirer removes aliases (catalog.Catalog).
+type Retirer interface {
+	Retire(ctx context.Context, project crn.CRN, name string, kind catalog.AliasKind) error
 }
 
 // Reporter posts commit statuses.
@@ -53,6 +59,8 @@ type Syncer struct {
 	Secrets  envconn.Registry
 	Fetchers map[string]Fetcher // by provider
 	Runner   Starter
+	// Retirer tears previews down when their pull request closes.
+	Retirer Retirer
 	// Reporters post commit statuses, by provider. Optional.
 	Reporters map[string]Reporter
 	// PublicURL is the base URL of this API, linked from statuses. Optional.
@@ -62,9 +70,7 @@ type Syncer struct {
 // Handle implements Sink.
 func (s *Syncer) Handle(ctx context.Context, b *models.ProjectBinding, ev projectsync.RefEvent) error {
 	if ev.Action == projectsync.Deleted {
-		// Retiring environments and tearing previews down needs alias removal in the catalog.
-		log.Printf("projectsync: project %s: %s %q deleted (retirement is not supported yet)", b.RepositoryID, ev.Kind, ev.Name)
-		return nil
+		return s.retire(ctx, b, ev)
 	}
 	fetcher, ok := s.Fetchers[ev.Repo.Provider]
 	if !ok {
@@ -148,6 +154,28 @@ func (s *Syncer) notifier(project uuid.UUID, ev projectsync.RefEvent, token, ali
 			log.Printf("projectsync: project %s: %v", project, err)
 		}
 	}
+}
+
+// retire handles deletions. A closed or merged pull request tears its preview
+// down. Deleted branches and tags change nothing on purpose: tags are immutable
+// releases, and an environment must never go away because a branch did (the
+// default branch of a production environment can be deleted by mistake);
+// environments are retired by an explicit action.
+func (s *Syncer) retire(ctx context.Context, b *models.ProjectBinding, ev projectsync.RefEvent) error {
+	if ev.Kind != projectsync.PullRequest || ev.PR == nil || s.Retirer == nil {
+		log.Printf("projectsync: project %s: %s %q deleted: nothing to retire automatically", b.RepositoryID, ev.Kind, ev.Name)
+		return nil
+	}
+	repository, err := s.Projects.Get(ctx, b.RepositoryID)
+	if err != nil {
+		return fmt.Errorf("loading project: %w", err)
+	}
+	id := projectsync.PreviewID(ev.Repo.Owner, repository.Name, ev.PR.Number)
+	if err := s.Retirer.Retire(ctx, ingest.ProjectCRN(b.RepositoryID), id, catalog.AliasPreview); err != nil {
+		return fmt.Errorf("tearing down preview %s: %w", id, err)
+	}
+	log.Printf("projectsync: project %s: preview %q torn down", b.RepositoryID, id)
+	return nil
 }
 
 func (s *Syncer) token(ctx context.Context, project uuid.UUID) (string, error) {
