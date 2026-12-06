@@ -167,6 +167,10 @@ func (s CatalogStore) Alias(ctx context.Context, project crn.CRN, name string) (
 	return a, nil
 }
 
+func (s CatalogStore) DeleteAlias(ctx context.Context, project crn.CRN, name string) error {
+	return s.Repo.DeleteAlias(ctx, u(project.ID), name)
+}
+
 func (s CatalogStore) SaveAlias(ctx context.Context, a catalog.Alias) error {
 	m := &models.CatalogAlias{
 		ID: u(a.ID.ID), TenantID: u(a.ID.Tenant), ProjectID: u(a.Project.ID), Region: a.ID.Region,

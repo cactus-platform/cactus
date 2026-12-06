@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cactus-platform/cactus/catalog"
+	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/secrets/envconn"
 	"github.com/cactus-platform/cactus/source/change"
 	"github.com/cactus-platform/cactus/source/projectsync"
@@ -209,4 +210,47 @@ func TestRunProgressBecomesCommitStatuses(t *testing.T) {
 		t.Fatalf("%+v", rep.got[1])
 	}
 	// a reporting error (github down above) must not panic or propagate: Notify returned normally.
+}
+
+type fakeRetirer struct {
+	name string
+	kind catalog.AliasKind
+	err  error
+	n    int
+}
+
+func (f *fakeRetirer) Retire(_ context.Context, _ crn.CRN, name string, kind catalog.AliasKind) error {
+	f.n++
+	f.name, f.kind = name, kind
+	return f.err
+}
+
+func TestClosingAPullRequestTearsItsPreviewDown(t *testing.T) {
+	s, f, st, b, _ := setup(map[string]string{"cactus.yaml": yamlDoc})
+	ret := &fakeRetirer{}
+	s.Retirer = ret
+	ctx := context.Background()
+
+	err := s.Handle(ctx, b, projectsync.RefEvent{Repo: repoRef, Kind: projectsync.PullRequest, Action: projectsync.Deleted, PR: &projectsync.PR{Number: 142, Merged: true}})
+	if err != nil || ret.name != "acme/shop/142" || ret.kind != catalog.AliasPreview {
+		t.Fatalf("%v %+v", err, ret)
+	}
+	if f.sha != "" || st.n != 0 {
+		t.Fatal("teardown needs no fetch and no build")
+	}
+
+	ret.n = 0
+	for name, ev := range map[string]projectsync.RefEvent{
+		"branch": {Repo: repoRef, Kind: projectsync.Branch, Name: "main", Action: projectsync.Deleted},
+		"tag":    {Repo: repoRef, Kind: projectsync.Tag, Name: "v1", Action: projectsync.Deleted},
+	} {
+		if err := s.Handle(ctx, b, ev); err != nil || ret.n != 0 {
+			t.Fatalf("%s: deleting it must never retire anything: %v n=%d", name, err, ret.n)
+		}
+	}
+
+	ret.err = errors.New("db down")
+	if err := s.Handle(ctx, b, projectsync.RefEvent{Repo: repoRef, Kind: projectsync.PullRequest, Action: projectsync.Deleted, PR: &projectsync.PR{Number: 1}}); err == nil {
+		t.Fatal("a failed teardown must surface so the provider retries")
+	}
 }

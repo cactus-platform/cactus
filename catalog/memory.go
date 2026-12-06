@@ -113,3 +113,10 @@ func (m *Memory) SaveAlias(_ context.Context, a Alias) error {
 	m.aliases[aliasKey(a.Project, a.Name)] = a
 	return nil
 }
+
+func (m *Memory) DeleteAlias(_ context.Context, project crn.CRN, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.aliases, aliasKey(project, name))
+	return nil
+}

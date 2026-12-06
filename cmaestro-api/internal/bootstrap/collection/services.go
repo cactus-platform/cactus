@@ -110,6 +110,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 				Secrets:   secrets,
 				Fetchers:  map[string]hooks.Fetcher{"github": projectsync.GitHubFetcher{BaseURL: os.Getenv("CMAESTRO_GITHUB_API")}},
 				Runner:    ingestor,
+				Retirer:   catalog.Catalog{Store: store},
 				Reporters: map[string]hooks.Reporter{"github": projectsync.GitHubStatus{BaseURL: os.Getenv("CMAESTRO_GITHUB_API")}},
 				PublicURL: os.Getenv("CMAESTRO_PUBLIC_URL"),
 			},

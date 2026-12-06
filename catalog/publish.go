@@ -191,3 +191,22 @@ func (c Catalog) Resolve(ctx context.Context, project crn.CRN, name string) (Rel
 	}
 	return c.Store.Release(ctx, a.Release)
 }
+
+// Retire removes an alias of the given kind. Retiring a missing alias is not an
+// error, so repeated webhook deliveries are harmless. Tag aliases are immutable
+// and are never removed, and an alias is only removed as the kind it really is
+// (a preview teardown can never delete an environment).
+func (c Catalog) Retire(ctx context.Context, project crn.CRN, name string, kind AliasKind) error {
+	a, err := c.Store.Alias(ctx, project, name)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	case a.Kind == AliasTag:
+		return ErrTagImmutable
+	case a.Kind != kind:
+		return fmt.Errorf("%w: %q is a %s alias, not %s", ErrInvalidAlias, name, a.Kind, kind)
+	}
+	return c.Store.DeleteAlias(ctx, project, name)
+}

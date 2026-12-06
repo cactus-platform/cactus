@@ -34,6 +34,13 @@ type Decision struct {
 	Reason      string        // why an event is ignored
 }
 
+// PreviewID names a pull request's preview: "<owner>/<project>/<number>". The
+// project is the platform's name for it, so the id can be computed when the PR
+// closes, without cactus.yaml.
+func PreviewID(owner, project string, pr int) string {
+	return fmt.Sprintf("%s/%s/%d", owner, project, pr)
+}
+
 // Policy maps refs to environments, versions and previews, from cactus.yaml.
 type Policy struct {
 	Project      string
@@ -42,15 +49,13 @@ type Policy struct {
 	Previews     projectconfig.Previews
 }
 
-// PolicyFrom builds the policy of a project. A project without cactus.yaml
+// PolicyFrom builds the policy of a project; project is the platform's name for
+// it (cactus.yaml's own project name only names environment variable paths). A project without cactus.yaml
 // environments deploys nothing from branches.
 func PolicyFrom(project string, cfg *projectconfig.Config) Policy {
 	p := Policy{Project: project, Environments: map[string]string{}}
 	if cfg == nil {
 		return p
-	}
-	if cfg.Project != "" {
-		p.Project = cfg.Project
 	}
 	for name, env := range cfg.Environments {
 		if env.Branch != "" {
@@ -121,7 +126,7 @@ func (p Policy) pullRequest(ev RefEvent) Decision {
 	if !p.Previews.Enabled {
 		return Decision{Kind: Ignore, Reason: "previews are disabled"}
 	}
-	id := fmt.Sprintf("%s/%s/%d", ev.Repo.Owner, p.Project, ev.PR.Number)
+	id := PreviewID(ev.Repo.Owner, p.Project, ev.PR.Number)
 	if ev.Action == Deleted {
 		return Decision{Kind: TeardownPreview, Preview: id}
 	}

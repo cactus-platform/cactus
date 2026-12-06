@@ -119,7 +119,7 @@ func cfg(t *testing.T, doc string) Policy {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return PolicyFrom("fallback", c)
+	return PolicyFrom("shop", c)
 }
 
 const policyDoc = `
@@ -216,5 +216,13 @@ func TestIdentify(t *testing.T) {
 	}
 	if _, err := (GitHub{}).Identify([]byte(`nope`)); err == nil {
 		t.Fatal("garbage must fail")
+	}
+}
+
+func TestPreviewIDsUseThePlatformProjectName(t *testing.T) {
+	c, _ := projectconfig.Parse([]byte("version: 1\nproject: renamed-in-yaml\npreviews: { enabled: true }\n"))
+	d := PolicyFrom("shop", c).Decide(RefEvent{Repo: Repo{"github", "acme", "shop"}, Kind: PullRequest, Action: Updated, PR: &PR{Number: 5}})
+	if d.Preview != PreviewID("acme", "shop", 5) || d.Preview != "acme/shop/5" {
+		t.Fatalf("a preview must be findable again at close time without cactus.yaml: %q", d.Preview)
 	}
 }
