@@ -187,7 +187,8 @@ func (r *Runner) publish(ctx context.Context, repository *models.Repository, out
 	if kind == "" {
 		kind = catalog.AliasEnv
 	}
-	manifests := Manifests(repository.Name, out.Config)
+	// Secrets live under the project id, which the API knows when it writes them (cactus env).
+	manifests := Manifests(repository.ID.String(), out.Config)
 	if m, ok := manifests[env]; ok && alias != env {
 		manifests[alias] = m // tags and previews run with the variables of the environment they derive from
 	}

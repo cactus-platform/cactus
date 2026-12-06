@@ -18,13 +18,13 @@ import (
 
 // Manifests builds the environment manifest of every environment that cactus.yaml
 // declares variables for. Only references are kept, never secret values.
+// project prefixes the default secret paths (<project>/<env>/<NAME>); the
+// runner passes the project id, so cactus.yaml's own project name does not
+// matter and the API can address the same paths when it writes a secret.
 func Manifests(project string, cfg *projectconfig.Config) map[string]envconn.Manifest {
 	out := map[string]envconn.Manifest{}
 	if cfg == nil {
 		return out
-	}
-	if cfg.Project != "" {
-		project = cfg.Project
 	}
 	for env, vars := range cfg.Env {
 		out[env] = envconn.FromConfig(project, env, vars)

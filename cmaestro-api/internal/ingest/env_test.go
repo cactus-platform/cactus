@@ -20,6 +20,8 @@ import (
 	"github.com/google/uuid"
 )
 
+var shopID = uuid.MustParse("00000000-0000-4000-8000-000000000001")
+
 const envConfig = `
 project: shop
 environments: { prod: {}, staging: {} }
@@ -42,7 +44,7 @@ func parse(t *testing.T) *projectconfig.Config {
 
 func TestManifestsAndEncoding(t *testing.T) {
 	m := Manifests("fallback", parse(t))
-	if len(m) != 2 || m["prod"].Project != "shop" || len(m["prod"].Entries) != 2 {
+	if len(m) != 2 || m["prod"].Project != "fallback" || len(m["prod"].Entries) != 2 {
 		t.Fatalf("manifests: %+v", m)
 	}
 	raw, err := EncodeManifests(m)
@@ -50,7 +52,7 @@ func TestManifestsAndEncoding(t *testing.T) {
 		t.Fatalf("encode: %s %v", raw, err)
 	}
 	var back map[string]envconn.Manifest
-	if err := json.Unmarshal(raw, &back); err != nil || back["prod"].Entries[1].Ref == nil || back["prod"].Entries[1].Ref.Path != "shop/prod/STRIPE_KEY" {
+	if err := json.Unmarshal(raw, &back); err != nil || back["prod"].Entries[1].Ref == nil || back["prod"].Entries[1].Ref.Path != "fallback/prod/STRIPE_KEY" {
 		t.Fatalf("round trip: %+v %v", back, err)
 	}
 	if raw, _ := EncodeManifests(nil); raw != nil {
@@ -140,10 +142,10 @@ func TestRunnerBlocksAliasMoveWhenSecretsAreMissing(t *testing.T) {
 	}
 
 	mem := &envconn.Memory{}
-	mem.Set(envconn.Ref{Connector: envconn.DefaultConnector, Path: "shop/prod/STRIPE_KEY", Name: "STRIPE_KEY"}, "sk_live_123456")
+	mem.Set(envconn.Ref{Connector: envconn.DefaultConnector, Path: shopID.String() + "/prod/STRIPE_KEY", Name: "STRIPE_KEY"}, "sk_live_123456")
 	pub2, log2 := &recPublisher{}, &statusLog{}
 	r = &Runner{Processor: fakeProcessor{out: envOutcome(t)}, Status: log2, Catalog: pub2, Secrets: envconn.Registry{envconn.DefaultConnector: mem}}
-	r.Start(&models.Repository{ID: uuid.New(), Name: "shop"}, zipBytes(t))
+	r.Start(&models.Repository{ID: shopID, Name: "shop"}, zipBytes(t))
 	r.Wait()
 	if pub2.alias != "prod" || log2.s[len(log2.s)-1] != StatusReady {
 		t.Fatalf("alias=%q status=%s", pub2.alias, log2.s[len(log2.s)-1])
@@ -179,9 +181,9 @@ func TestFingerprintChangesOnRotation(t *testing.T) {
 
 func TestRunnerDeploysToTagAndPreviewTargetsWithTheBaseEnvironment(t *testing.T) {
 	mem := &envconn.Memory{}
-	mem.Set(envconn.Ref{Connector: envconn.DefaultConnector, Path: "shop/prod/STRIPE_KEY", Name: "STRIPE_KEY"}, "sk_live_123456")
+	mem.Set(envconn.Ref{Connector: envconn.DefaultConnector, Path: shopID.String() + "/prod/STRIPE_KEY", Name: "STRIPE_KEY"}, "sk_live_123456")
 	reg := envconn.Registry{envconn.DefaultConnector: mem}
-	repo := &models.Repository{ID: uuid.New(), Name: "shop"}
+	repo := &models.Repository{ID: shopID, Name: "shop"}
 
 	for _, tc := range []struct {
 		name   string
@@ -235,14 +237,14 @@ func runWith(t *testing.T, proc Processor, pub Publisher, secrets envconn.Regist
 	n := &notes{}
 	r := &Runner{Processor: proc, Status: &statusLog{}, Catalog: pub, Secrets: secrets}
 	src, err := change.NewZipSource(bytes.NewReader(zipBytes(t)))
-	r.StartSource(&models.Repository{ID: uuid.New(), Name: "shop"}, src, err, Target{Notify: n.fn})
+	r.StartSource(&models.Repository{ID: shopID, Name: "shop"}, src, err, Target{Notify: n.fn})
 	r.Wait()
 	return n.l
 }
 
 func TestRunNotifiesProgress(t *testing.T) {
 	mem := &envconn.Memory{}
-	mem.Set(envconn.Ref{Connector: envconn.DefaultConnector, Path: "shop/prod/STRIPE_KEY", Name: "STRIPE_KEY"}, "sk_live_123456")
+	mem.Set(envconn.Ref{Connector: envconn.DefaultConnector, Path: shopID.String() + "/prod/STRIPE_KEY", Name: "STRIPE_KEY"}, "sk_live_123456")
 	ok := runWith(t, fakeProcessor{out: envOutcome(t)}, &recPublisher{}, envconn.Registry{envconn.DefaultConnector: mem})
 	if len(ok) != 2 || ok[0] != "pending: Building" || ok[1] != "success: Deployed 1 function(s)" {
 		t.Fatalf("success: %v", ok)
