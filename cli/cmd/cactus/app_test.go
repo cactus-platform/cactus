@@ -19,6 +19,8 @@ type fixture struct {
 	srv      *httptest.Server
 	uploads  []string // "name|id"
 	statuses int
+	tokenReq map[string]any
+	revoked  string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -36,6 +38,17 @@ func newFixture(t *testing.T) *fixture {
 			env(map[string]any{"id": "p-1", "name": "shop", "status": "ready"})
 		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/api/v1/bindings/"):
 			env(map[string]string{})
+		case r.Method == "POST" && r.URL.Path == "/api/v1/tokens/":
+			var in map[string]any
+			json.NewDecoder(r.Body).Decode(&in)
+			f.tokenReq = in
+			w.WriteHeader(201)
+			env(map[string]any{"id": "t-1", "name": in["name"], "token": "cact_secret_value"})
+		case r.Method == "GET" && r.URL.Path == "/api/v1/tokens/":
+			env([]map[string]any{{"id": "t-1", "name": "ci", "prefix": "cact_ab12", "scopes": []string{"deploy"}, "project": "p-1"}, {"id": "t-2", "name": "old", "prefix": "cact_zz99", "scopes": []string{"logs"}, "revoked": true}})
+		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/api/v1/tokens/"):
+			f.revoked = strings.TrimPrefix(r.URL.Path, "/api/v1/tokens/")
+			w.WriteHeader(204)
 		case strings.HasPrefix(r.URL.Path, "/run/"):
 			w.Header().Set("X-Cactus-Invocation-Id", "inv-9")
 			if strings.Contains(r.URL.Path, "boom") {
@@ -145,5 +158,29 @@ func TestUnknownCommandAndHelp(t *testing.T) {
 	a := &app{out: &out, err: &errb, getenv: func(string) string { return "" }}
 	if code := a.run(context.Background(), nil); code != 2 {
 		t.Fatalf("no command: %d", code)
+	}
+}
+
+func TestTokenCommands(t *testing.T) {
+	f := newFixture(t)
+	code, out, errb := f.run(t, "", "token", "create", "--name", "ci", "--scopes", "deploy, logs", "--project", "p-1", "--expires-in", "720h")
+	if code != 0 || strings.TrimSpace(out) != "cact_secret_value" || !strings.Contains(errb, "only time") {
+		t.Fatalf("the secret goes to stdout alone, so it can be captured: %d %q %q", code, out, errb)
+	}
+	scopes, _ := f.tokenReq["scopes"].([]any)
+	if f.tokenReq["name"] != "ci" || len(scopes) != 2 || f.tokenReq["project"] != "p-1" || f.tokenReq["expires_in"] != "720h" {
+		t.Fatalf("%v", f.tokenReq)
+	}
+	code, out, _ = f.run(t, "", "token", "list")
+	if code != 0 || !strings.Contains(out, "active") || !strings.Contains(out, "revoked") || !strings.Contains(out, "(project p-1)") || strings.Contains(out, "secret") {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, _, _ = f.run(t, "", "token", "revoke", "t-1"); code != 0 || f.revoked != "t-1" {
+		t.Fatalf("%d %q", code, f.revoked)
+	}
+	for _, bad := range [][]string{{"token"}, {"token", "create"}, {"token", "revoke"}, {"token", "frob"}} {
+		if code, _, _ := f.run(t, "", bad...); code != 2 {
+			t.Errorf("%v: %d", bad, code)
+		}
 	}
 }
