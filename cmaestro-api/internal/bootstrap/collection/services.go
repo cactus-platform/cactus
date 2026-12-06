@@ -87,8 +87,16 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		},
 	}
 
+	repositorySvc := coreServices.NewRepositoryService(repos.Repository, ingestSvc)
+	ingestor := &ingest.Runner{
+		Processor: pipe,
+		Status:    ingestSvc,
+		Catalog:   catalog.Catalog{Store: ingest.CatalogStore{Repo: repos.Catalog}},
+		Secrets:   secrets,
+	}
+
 	return &Services{
-		Repository: coreServices.NewRepositoryService(repos.Repository, ingestSvc),
+		Repository: repositorySvc,
 		Ingest:     ingestSvc,
 		Invoker:    invoker,
 		Logs:       logs,
@@ -97,14 +105,14 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 			Bindings:    repos.Binding,
 			Secrets:     secrets,
 			Dedup:       hooks.RedisDeduper{Client: conns.KeyVal},
-			Sink:        hooks.SinkFunc(hooks.LogSink),
+			Sink: &hooks.Syncer{
+				Projects: repositorySvc,
+				Secrets:  secrets,
+				Fetchers: map[string]hooks.Fetcher{"github": projectsync.GitHubFetcher{BaseURL: os.Getenv("CMAESTRO_GITHUB_API")}},
+				Runner:   ingestor,
+			},
 		},
-		Ingestor: &ingest.Runner{
-			Processor: pipe,
-			Status:    ingestSvc,
-			Catalog:   catalog.Catalog{Store: ingest.CatalogStore{Repo: repos.Catalog}},
-			Secrets:   secrets,
-		},
+		Ingestor: ingestor,
 	}, nil
 }
 
