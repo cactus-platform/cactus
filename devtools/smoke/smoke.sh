@@ -162,6 +162,18 @@ for _ in $(seq 1 20); do grep -q '"state":"success"' "$WORK/statuses.log" 2>/dev
 grep -q '/repos/acme/smoke/statuses/0123456789abcdef Bearer ghp_smoke .*"context":"cactus/prod".*"state":"pending"' "$WORK/statuses.log" || fail "no pending commit status: $(cat "$WORK/statuses.log" 2>/dev/null)"
 grep -q '"state":"success"' "$WORK/statuses.log" || fail "no success commit status"
 echo "commit statuses: pending, then success"
+
+log "pull request preview"
+PR_BODY() { printf '{"action":"%s","number":142,"repository":{"full_name":"acme/smoke"},"pull_request":{"number":142,"draft":false,"merged":false,"user":{"login":"qe"},"head":{"sha":"fedcba9876543210","repo":{"full_name":"acme/smoke"}},"base":{"ref":"main","repo":{"full_name":"acme/smoke"}}}}' "$1"; }
+pr_hook() { local b; b="$(PR_BODY "$1")"; curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-GitHub-Event: pull_request" -H "X-GitHub-Delivery: $2" -H "X-Hub-Signature-256: sha256=$(printf '%s' "$b" | openssl dgst -sha256 -hmac "$HOOK_SECRET" | awk '{print $NF}')" -d "$b" "$API/api/v1/hooks/github"; }
+PREVIEW="acme/smoke-$$/142"
+[ "$(pr_hook opened d-pr1)" = 202 ] || fail "the pull request was not accepted"
+for _ in $(seq 1 60); do grep -q "now served by preview \"$PREVIEW\"" "$WORK/api.log" && break; sleep 2; done
+grep -q "now served by preview \"$PREVIEW\"" "$WORK/api.log" || fail "the preview was not deployed"
+[ "$(pr_hook closed d-pr2)" = 202 ] || fail "closing the pull request was not accepted"
+for _ in $(seq 1 20); do grep -q "preview \"$PREVIEW\" torn down" "$WORK/api.log" && break; sleep 1; done
+grep -q "preview \"$PREVIEW\" torn down" "$WORK/api.log" || fail "the preview was not torn down"
+echo "preview $PREVIEW deployed, then torn down"
 grep -q "projectsync: project $REPO: branch \"main\" at 01234567 -> deploy \"prod\"" "$WORK/api.log" || fail "the policy did not decide a deploy of prod"
 
 

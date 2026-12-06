@@ -2,6 +2,7 @@ version: 1
 project: smoke
 environments:
   prod: { branch: main }
+previews: { enabled: true, ttl: 1h, env_from: prod }
 env:
   prod:
     GREETING: bonjour
