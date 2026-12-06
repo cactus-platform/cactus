@@ -2,13 +2,16 @@ package repositories
 
 import (
 	"cmaestro-api/internal/api/transport/http/docs"
+	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
+	"net/http"
 
 	"github.com/go-chi/chi/v5"
 )
 
 func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 	h := NewHandler(app)
+	g := app.Services.Guard
 
 	docs.Register("GET", basePath, docs.RouteMeta{
 		Summary: "List repositories",
@@ -66,7 +69,9 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 		},
 	})
 
-	r.Get("/", h.List)
-	r.Get("/{id}", h.Get)
-	r.Post("/", h.Create)
+	r.With(g.Require(auth.ScopeDeploy)).Get("/", h.List)
+	r.With(g.RequireProject(auth.ScopeDeploy, idParam)).Get("/{id}", h.Get)
+	r.With(g.RequireScope(auth.ScopeDeploy)).Post("/", h.Create) // the handler checks the project
 }
+
+func idParam(r *http.Request) string { return chi.URLParam(r, "id") }

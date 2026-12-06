@@ -3,6 +3,7 @@ package hooks
 
 import (
 	"cmaestro-api/internal/api/transport/http/response"
+	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
 	"cmaestro-api/internal/hooks"
 	"encoding/json"
@@ -36,8 +37,10 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, _ string) {
 // RegisterBindingRoutes mounts the routes below /bindings.
 func RegisterBindingRoutes(r chi.Router, app *bootstrap.App, _ string) {
 	h := &Handler{Hooks: app.Services.Hooks, Bindings: app.Repositories.Binding, Projects: projects{app}}
-	r.Get("/{id}", h.GetBinding)
-	r.Put("/{id}", h.PutBinding)
+	g := app.Services.Guard
+	byID := func(r *http.Request) string { return chi.URLParam(r, "id") }
+	r.With(g.RequireProject(auth.ScopeDeploy, byID)).Get("/{id}", h.GetBinding)
+	r.With(g.RequireProject(auth.ScopeDeploy, byID)).Put("/{id}", h.PutBinding)
 }
 
 type projects struct{ app *bootstrap.App }

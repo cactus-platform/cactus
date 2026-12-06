@@ -2,6 +2,7 @@ package users
 
 import (
 	"cmaestro-api/internal/api/transport/http/docs"
+	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
 
 	"github.com/go-chi/chi/v5"
@@ -29,6 +30,6 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 		},
 	})
 
-	r.Get("/", h.List)
-	r.Get("/{id}", h.Get)
+	r.With(app.Services.Guard.Require(auth.ScopeAdmin)).Get("/", h.List)
+	r.With(app.Services.Guard.Require(auth.ScopeAdmin)).Get("/{id}", h.Get)
 }
