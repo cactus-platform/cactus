@@ -135,3 +135,26 @@ func TestDockerLauncher(t *testing.T) {
 		t.Fatal("full opens a network")
 	}
 }
+
+func TestPreviewRoutes(t *testing.T) {
+	inv := &fakeInvoker{resp: invoke.Response{Result: endpoint.Result{ID: "i", Status: 200, Payload: json.RawMessage(`{}`)}}}
+	p := "/run/" + project.String() + "/preview/acme/shop/142"
+
+	if w := serve(t, inv, "GET", p+"/orders/42?x=1", "", nil); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if inv.got.Alias != "acme/shop/142" || inv.got.Path != "/orders/42" {
+		t.Fatalf("a preview is addressed by <owner>/<project>/<pr>: %+v", inv.got)
+	}
+	if w := serve(t, inv, "GET", p, "", nil); w.Code != 200 || inv.got.Path != "/" {
+		t.Fatalf("the preview root: %d %+v", w.Code, inv.got)
+	}
+	for _, bad := range []string{"/preview/acme/shop/abc", "/preview/acme/shop/0", "/preview/acme/shop/-3"} {
+		if w := serve(t, inv, "GET", "/run/"+project.String()+bad, "", nil); w.Code != 404 {
+			t.Fatalf("%s: %d", bad, w.Code)
+		}
+	}
+	if w := serve(t, inv, "GET", base()+"/x", "", nil); w.Code != 200 || inv.got.Alias != "prod" {
+		t.Fatalf("plain aliases still work: %d %+v", w.Code, inv.got)
+	}
+}

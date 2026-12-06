@@ -3,6 +3,7 @@ package projectconfig
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -56,6 +57,9 @@ func (c *Config) Validate(file string) []Diagnostic {
 	branches := map[string]string{}
 	for _, name := range sortedKeys(c.Environments) {
 		e := c.Environments[name]
+		if name == "preview" || strings.ContainsAny(name, "/ ") {
+			errf("CFG111", "environment name %q is not allowed (\"preview\" is reserved for pull request previews; names cannot contain '/' or spaces)", name)
+		}
 		if e.Branch != "" {
 			if other, dup := branches[e.Branch]; dup {
 				errf("CFG106", "branch %q maps to both %q and %q", e.Branch, other, name)
