@@ -2,6 +2,8 @@ package ingest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,4 +115,38 @@ func (e EnvSource) Resolve(ctx context.Context, project crn.CRN, alias string) (
 		return invoke.Vars{}, err
 	}
 	return invoke.Vars{Env: r.Env, Secrets: r.Secrets}, nil
+}
+
+// Fingerprint implements invoke.EnvSource: a digest of the versions of every
+// referenced value, so a rotation changes it. Literal-only environments have no
+// fingerprint. Values are read to learn their version and discarded at once.
+func (e EnvSource) Fingerprint(ctx context.Context, project crn.CRN, alias string) (string, error) {
+	m, err := e.manifest(ctx, project, alias)
+	if err != nil {
+		if errors.Is(err, catalog.ErrNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	h := sha256.New()
+	refs := 0
+	for _, en := range m.Entries { // manifest entries are sorted by name
+		if en.Ref == nil {
+			continue
+		}
+		c, err := e.Registry.Get(en.Ref.Connector)
+		if err != nil {
+			return "", err
+		}
+		v, err := c.Resolve(ctx, *en.Ref)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", en.Name, err)
+		}
+		refs++
+		fmt.Fprintf(h, "%s=%s\n", en.Name, v.Version)
+	}
+	if refs == 0 {
+		return "", nil
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12], nil
 }

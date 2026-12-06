@@ -7,6 +7,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"time"
 
 	"github.com/cactus-platform/cactus/build/discovery"
 	"github.com/cactus-platform/cactus/build/factory"
@@ -72,6 +73,8 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Launch:   gateway.DockerLauncher(os.Getenv("CMAESTRO_DOCKER_BIN")),
 		Logs:     logs,
 		Env:      ingest.EnvSource{Catalog: catalog.Catalog{Store: store}, Registry: secrets},
+		// How quickly a rotated secret reaches new instances (CMAESTRO_ENV_REFRESH, default 30s).
+		EnvRefresh: envRefresh(),
 		// Debug output is allowed everywhere except prod (prod needs an audited session).
 		AllowDebug: func(alias string) bool { return alias != "prod" },
 		Record: func(r invoke.Record) {
@@ -112,4 +115,17 @@ func secretRegistry() envconn.Registry {
 	}
 	log.Printf("Secrets: default connector is OpenBao at %s", addr)
 	return reg
+}
+
+func envRefresh() time.Duration {
+	v := os.Getenv("CMAESTRO_ENV_REFRESH")
+	if v == "" {
+		return 0
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		log.Printf("ignoring invalid CMAESTRO_ENV_REFRESH %q", v)
+		return 0
+	}
+	return d
 }

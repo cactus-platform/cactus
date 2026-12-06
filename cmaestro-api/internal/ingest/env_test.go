@@ -144,3 +144,30 @@ func TestRunnerBlocksAliasMoveWhenSecretsAreMissing(t *testing.T) {
 		t.Fatalf("alias=%q status=%s", pub2.alias, log2.s[len(log2.s)-1])
 	}
 }
+
+func TestFingerprintChangesOnRotation(t *testing.T) {
+	mem := &envconn.Memory{}
+	ref := envconn.Ref{Connector: envconn.DefaultConnector, Path: "shop/prod/STRIPE_KEY", Name: "STRIPE_KEY"}
+	mem.Set(ref, "sk_live_123456")
+	raw, _ := EncodeManifests(Manifests("shop", parse(t)))
+	rel := catalog.Release{ID: crn.New(crn.ServiceRelease, "", crn.Nil, crn.TypeRelease), Env: raw}
+	src := EnvSource{Catalog: fixedResolver{rel}, Registry: envconn.Registry{envconn.DefaultConnector: mem}}
+	ctx := context.Background()
+	project := ProjectCRN(uuid.New())
+
+	a, err := src.Fingerprint(ctx, project, "prod")
+	b, _ := src.Fingerprint(ctx, project, "prod")
+	if err != nil || a == "" || a != b {
+		t.Fatalf("stable while nothing changes: %q %q %v", a, b, err)
+	}
+	mem.Set(ref, "sk_live_rotated")
+	if c, _ := src.Fingerprint(ctx, project, "prod"); c == a {
+		t.Fatal("rotation must change the fingerprint")
+	}
+	if strings.Contains(a, "sk_live") {
+		t.Fatal("the fingerprint must not contain values")
+	}
+	if fp, err := src.Fingerprint(ctx, project, "staging"); err != nil || fp != "" {
+		t.Fatalf("literal-only environment has no fingerprint: %q %v", fp, err)
+	}
+}
