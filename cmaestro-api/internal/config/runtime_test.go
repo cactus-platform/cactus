@@ -1,0 +1,25 @@
+package config
+
+import "testing"
+
+func setRequired(t *testing.T) {
+	for k, v := range map[string]string{
+		"CMAESTRO_ARTIFACT_ENDPOINT": "http://s3", "CMAESTRO_ARTIFACT_ACCESS_KEY": "a", "CMAESTRO_ARTIFACT_SECRET_KEY": "s",
+		"CMAESTRO_SQL_ENDPOINT": "db", "CMAESTRO_SQL_USER": "u", "CMAESTRO_SQL_PASSWD": "p", "CMAESTRO_SQL_PORT": "5432",
+		"CMAESTRO_KEYVAL_ENDPOINT": "redis:6379", "CMAESTRO_KEYVAL_USERNAME": "default", "CMAESTRO_KEYVAL_PASSWORD": "x",
+	} {
+		t.Setenv(k, v)
+	}
+}
+
+func TestDatabaseNameDefaultsAndCanBeOverridden(t *testing.T) {
+	setRequired(t)
+	rc, err := Load().ResolveRuntime()
+	if err != nil || rc.SQL.Database != "platform.cmaestro" {
+		t.Fatalf("%+v %v", rc, err)
+	}
+	t.Setenv("CMAESTRO_SQL_DATABASE", " cmaestro ")
+	if rc, err = Load().ResolveRuntime(); err != nil || rc.SQL.Database != "cmaestro" {
+		t.Fatalf("%+v %v", rc, err)
+	}
+}
