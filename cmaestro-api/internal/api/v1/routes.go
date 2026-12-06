@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"cmaestro-api/internal/api/v1/handlers/hooks"
 	"cmaestro-api/internal/api/v1/handlers/logs"
 	"cmaestro-api/internal/api/v1/handlers/repositories"
 	"cmaestro-api/internal/api/v1/handlers/users"
@@ -17,6 +18,14 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 
 	r.Route("/logs", func(r chi.Router) {
 		logs.RegisterRoutes(r, app, basePath+"/logs")
+	})
+
+	r.Route("/hooks", func(r chi.Router) {
+		hooks.RegisterRoutes(r, app, basePath+"/hooks")
+	})
+
+	r.Route("/bindings", func(r chi.Router) {
+		hooks.RegisterBindingRoutes(r, app, basePath+"/bindings")
 	})
 
 	r.Route("/repositories", func(r chi.Router) {
