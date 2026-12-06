@@ -32,6 +32,13 @@ type LaunchSpec struct {
 	// that was running when it was written (empty between invocations or during
 	// startup). Instances serve one call at a time, so the attribution is exact.
 	LogSink func(invocationID, line string)
+	// Before, when set, runs after EnvFunc and before the process starts, with the
+	// variables EnvFunc returned. Providers that must create something first (a
+	// pod and its secret) do it here; if it fails the instance is not started.
+	Before func(ctx context.Context, env []string) error
+	// Ping makes the provider send {"ping": true} until the shim answers ready,
+	// for transports that can miss the first ready line (kubectl attach).
+	Ping bool
 	// Cleanup runs once after the instance is closed or killed, for resources
 	// the process cannot release itself (e.g. a container left by a killed client).
 	Cleanup func()

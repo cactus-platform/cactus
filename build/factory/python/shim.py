@@ -5,6 +5,8 @@ redirected to stderr so print() shows up as logs):
   in : {"id": "...", "payload": {...}, "headers": {...}, "debug": false}
   out: {"id": "...", "status": 200, "payload": ..., "error": null, "handler_ms": 1.2}
 A first line {"ready": true, "init_ms": 12.3} is written once the function is loaded.
+A line {"ping": true} is answered with the same ready line again: a client that
+attaches late (kubectl attach) would otherwise miss the first one.
 """
 import importlib
 import json
@@ -45,13 +47,18 @@ def main():
     sys.stdout = sys.stderr
     t0 = time.perf_counter()
     fn = load(os.environ["CACTUS_TARGET"])
-    out.write(json.dumps({"ready": True, "init_ms": round((time.perf_counter() - t0) * 1000, 3)}) + "\n")
+    ready = json.dumps({"ready": True, "init_ms": round((time.perf_counter() - t0) * 1000, 3)}) + "\n"
+    out.write(ready)
     out.flush()
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
         ev = json.loads(line)
+        if ev.get("ping"):
+            out.write(ready)
+            out.flush()
+            continue
         start = time.perf_counter()
         try:
             payload = ev.get("payload")
