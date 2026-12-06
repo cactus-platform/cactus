@@ -143,7 +143,10 @@ log "git webhooks"
 # A fake GitHub API serves the "commit": the sample app with a changed function.
 GIT_SRC="$WORK/git-src/acme-smoke-0123456789abcdef"
 mkdir -p "$GIT_SRC" && cp -R "$HERE/app/." "$GIT_SRC/"
-sed -i.bak 's/"hello": name/"hello_from_git": name/' "$GIT_SRC/app.py" && rm "$GIT_SRC/app.py.bak"
+sed -i.bak -e 's/"hello": name/"hello_from_git": name/' -e 's/"greeting": /"feature": os.environ.get("FEATURE_X", "unset"), "greeting": /' "$GIT_SRC/app.py" && rm "$GIT_SRC/app.py.bak"
+# the commit also reads a GitHub variable of the bound repository (connector github)
+sed -i.bak 's/^    GREETING: bonjour$/    GREETING: bonjour\n    FEATURE_X: { from: gh, name: FEATURE_X }/' "$GIT_SRC/cactus.yaml" && rm "$GIT_SRC/cactus.yaml.bak"
+printf 'env_connectors:\n  gh: { type: github }\n' >>"$GIT_SRC/cactus.yaml"
 (cd "$WORK/git-src" && zip -qr "$WORK/commit.zip" .)
 cat >"$WORK/fakegithub.py" <<PY
 import http.server, sys
@@ -155,6 +158,11 @@ class H(http.server.BaseHTTPRequestHandler):
             f.write(self.path.encode() + b" " + self.headers.get("Authorization", "").encode() + b" " + body + b"\\n")
         self.send_response(201); self.end_headers()
     def do_GET(self):
+        if "/environments/prod/variables/FEATURE_X" in self.path:
+            ok = self.headers.get("Authorization") == "Bearer ghp_smoke"
+            self.send_response(200 if ok else 403); self.end_headers()
+            if ok: self.wfile.write(b'{"name":"FEATURE_X","value":"flag-on","updated_at":"2026-01-01T00:00:00Z"}')
+            return
         self.send_response(200 if "/zipball/" in self.path else 404); self.end_headers()
         if "/zipball/" in self.path: self.wfile.write(data)
     def log_message(self, *a): pass
@@ -181,6 +189,7 @@ for _ in $(seq 1 90); do
   sleep 2
 done
 printf '%s' "$GITOUT" | grep -q hello_from_git || fail "the pushed commit was not deployed: $GITOUT"
+printf '%s' "$GITOUT" | grep -q '"feature": "flag-on"' || fail "the GitHub variable did not reach the function: $GITOUT"
 echo "git push deployed -> $GITOUT"
 for _ in $(seq 1 20); do grep -q '"state":"success"' "$WORK/statuses.log" 2>/dev/null && break; sleep 1; done
 grep -q '/repos/acme/smoke/statuses/0123456789abcdef Bearer ghp_smoke .*"context":"cactus/prod".*"state":"pending"' "$WORK/statuses.log" || fail "no pending commit status: $(cat "$WORK/statuses.log" 2>/dev/null)"
