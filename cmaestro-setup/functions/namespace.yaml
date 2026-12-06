@@ -1,0 +1,12 @@
+# Where function pods run (CMAESTRO_SANDBOX=pod). The restricted Pod Security
+# profile is enforced: the pods PodRun creates already satisfy it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cactus-functions
+  labels:
+    cmaestro/metadata.name: cactus-functions
+    cmaestro/metadata.kind: system
+    cmaestro/metadata.system.name: functions
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted

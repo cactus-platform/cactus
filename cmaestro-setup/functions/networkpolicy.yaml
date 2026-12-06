@@ -1,0 +1,44 @@
+# Default: nothing in or out. A function reaches the platform only through the
+# kubectl attach stream, which goes through the API server, not the pod network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: cactus-functions
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+# network: full (cactus.dev/network=full): the internet, never the cluster's own
+# address ranges (other tenants, platform services, the API server).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-internet-for-full
+  namespace: cactus-functions
+spec:
+  podSelector:
+    matchLabels:
+      cactus.dev/network: full
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

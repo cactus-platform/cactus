@@ -1,0 +1,33 @@
+# What the API may do in the functions namespace, and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cactus-function-runner
+  namespace: cactus-functions
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "secrets"]
+    verbs: ["create", "get", "list", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/attach"]
+    verbs: ["create", "get"]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cmaestro-api
+  namespace: cactus-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cactus-function-runner
+  namespace: cactus-functions
+subjects:
+  - kind: ServiceAccount
+    name: cmaestro-api
+    namespace: cactus-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cactus-function-runner
