@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cmaestro-api
+  namespace: cactus-system
+  labels:
+    app.kubernetes.io/name: cmaestro-api
+spec:
+  # One replica: live logs and the warm instance pool are in memory. More replicas
+  # need the Kafka log bus and a shared pool (see the plan, phase 9).
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cmaestro-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cmaestro-api
+    spec:
+      serviceAccountName: cmaestro-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: cmaestro-api:latest # build with cmaestro-api/Dockerfile and point this at your registry
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: cmaestro-api-config
+            - secretRef:
+                name: cmaestro-api # api-secrets.sh
+            - secretRef:
+                name: cmaestro-openbao # openbao/openbao-init.sh
+                optional: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp # build contexts, kubectl cache
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
