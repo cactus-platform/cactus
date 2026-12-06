@@ -56,7 +56,7 @@ log "building and starting the API"
   export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=15432 CMAESTRO_SQL_USER=smoke CMAESTRO_SQL_PASSWD=smoke
   export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:16379 CMAESTRO_KEYVAL_USERNAME=smoke CMAESTRO_KEYVAL_PASSWORD=smoke
   export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000 PORT="$API_PORT"
-  export CMAESTRO_OPENBAO_ADDR=http://127.0.0.1:18200 CMAESTRO_OPENBAO_TOKEN=smoke
+  export CMAESTRO_OPENBAO_ADDR=http://127.0.0.1:18200 CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
   exec ./api >api.log 2>&1
 ) &
 API_PID=$!
@@ -84,6 +84,18 @@ echo "hello -> $OUT"
 printf '%s' "$OUT" | grep -q '"hello": *"cactus"' || fail "unexpected hello response"
 printf '%s' "$OUT" | grep -q '"greeting": *"bonjour"' || fail "env var from cactus.yaml did not reach the function: $OUT"
 printf '%s' "$OUT" | grep -q "\"key_length\": ${#SECRET_VALUE}" || fail "secret from OpenBao did not reach the function: $OUT"
+
+log "rotating the secret"
+ROTATED="${SECRET_VALUE}_rotated_longer"
+curl -sf -H "X-Vault-Token: smoke" -X POST -d "{\"data\":{\"value\":\"$ROTATED\"}}" "http://127.0.0.1:18200/v1/secret/data/smoke/prod/API_KEY" >/dev/null || fail "could not rotate the secret"
+for _ in $(seq 1 15); do
+  sleep 1
+  R="$(curl -sf "$API/run/$REPO/prod/hello?name=cactus")" || fail "call after rotation failed"
+  printf '%s' "$R" | grep -q "\"key_length\": ${#ROTATED}" && break
+done
+printf '%s' "$R" | grep -q "\"key_length\": ${#ROTATED}" || fail "rotated secret did not reach new instances: $R"
+echo "after rotation -> $R"
+
 OUT="$(curl -sf -X POST -H 'Content-Type: application/json' -d '{"a":1}' "$API/run/$REPO/prod/echo")" || fail "POST echo failed"
 echo "echo -> $OUT"
 
