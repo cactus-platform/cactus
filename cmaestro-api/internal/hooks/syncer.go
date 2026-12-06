@@ -1,0 +1,148 @@
+package hooks
+
+import (
+	"cmaestro-api/internal/ingest"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+
+	"github.com/cactus-platform/cactus/catalog"
+	"github.com/cactus-platform/cactus/secrets/envconn"
+	"github.com/cactus-platform/cactus/source/change"
+	"github.com/cactus-platform/cactus/source/projectconfig"
+	"github.com/cactus-platform/cactus/source/projectsync"
+	"github.com/cactus-platform/cmaestro-core/models"
+	"github.com/google/uuid"
+)
+
+// Fetcher downloads the archive of a commit.
+type Fetcher interface {
+	Fetch(ctx context.Context, repo projectsync.Repo, sha, token string) (io.ReadCloser, error)
+}
+
+// Starter runs builds (ingest.Runner).
+type Starter interface {
+	StartSource(repository *models.Repository, src change.Source, srcErr error, target ingest.Target)
+}
+
+// ProjectGetter loads a project.
+type ProjectGetter interface {
+	Get(ctx context.Context, id uuid.UUID) (*models.Repository, error)
+}
+
+// TokenPath is where a project's repository access token lives in the default
+// connector. Public repositories need none.
+func TokenPath(project uuid.UUID) envconn.Ref {
+	return envconn.Ref{Connector: envconn.DefaultConnector, Path: project.String() + "/sync/token", Key: "value"}
+}
+
+// Syncer is the Sink that turns verified events into builds: it fetches the
+// commit, reads cactus.yaml from it, lets the ref policy decide, and starts the
+// build with the matching target.
+type Syncer struct {
+	Projects ProjectGetter
+	Secrets  envconn.Registry
+	Fetchers map[string]Fetcher // by provider
+	Runner   Starter
+}
+
+// Handle implements Sink.
+func (s *Syncer) Handle(ctx context.Context, b *models.ProjectBinding, ev projectsync.RefEvent) error {
+	if ev.Action == projectsync.Deleted {
+		// Retiring environments and tearing previews down needs alias removal in the catalog.
+		log.Printf("projectsync: project %s: %s %q deleted (retirement is not supported yet)", b.RepositoryID, ev.Kind, ev.Name)
+		return nil
+	}
+	fetcher, ok := s.Fetchers[ev.Repo.Provider]
+	if !ok {
+		return fmt.Errorf("no fetcher for provider %q", ev.Repo.Provider)
+	}
+	repository, err := s.Projects.Get(ctx, b.RepositoryID)
+	if err != nil {
+		return fmt.Errorf("loading project: %w", err)
+	}
+	token, err := s.token(ctx, b.RepositoryID)
+	if err != nil {
+		return err
+	}
+	rc, err := fetcher.Fetch(ctx, ev.Repo, ev.SHA, token)
+	if err != nil {
+		return err // transient or misconfigured access: let the provider retry
+	}
+	defer rc.Close()
+	src, err := change.NewGitSource(rc, refName(ev), ev.SHA)
+	if err != nil {
+		log.Printf("projectsync: project %s: %v", b.RepositoryID, err)
+		return nil // a bad archive will not improve by retrying
+	}
+	fsys, _, err := src.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	cfg, diags, err := projectconfig.Load(fsys, ".")
+	if err != nil {
+		log.Printf("projectsync: project %s: cactus.yaml at %s: %v", b.RepositoryID, short(ev.SHA), err)
+		return nil
+	}
+	for _, d := range diags {
+		if d.Severity == "error" {
+			log.Printf("projectsync: project %s: %s: %s [%s] %s", b.RepositoryID, d.File, d.Severity, d.Code, d.Message)
+			return nil // the pipeline would reject it; do not build
+		}
+	}
+
+	d := projectsync.PolicyFrom(repository.Name, cfg).Decide(ev)
+	var target ingest.Target
+	switch d.Kind {
+	case projectsync.Deploy:
+		target = ingest.Target{Env: d.Environment}
+	case projectsync.Release:
+		target = ingest.Target{Alias: d.Version, Kind: catalog.AliasTag, Env: ingest.TargetEnvironment(cfg)}
+	case projectsync.Preview:
+		target = ingest.Target{Alias: d.Preview, Kind: catalog.AliasPreview, TTL: d.TTL, Env: d.Environment}
+	default:
+		log.Printf("projectsync: project %s: %s %q ignored: %s", b.RepositoryID, ev.Kind, ev.Name, d.Reason)
+		return nil
+	}
+	log.Printf("projectsync: project %s: %s %q at %s -> %s %q", b.RepositoryID, ev.Kind, ev.Name, short(ev.SHA), d.Kind, orDefault(target.Alias, target.Env))
+	s.Runner.StartSource(repository, src, nil, target)
+	return nil
+}
+
+func (s *Syncer) token(ctx context.Context, project uuid.UUID) (string, error) {
+	conn, err := s.Secrets.Get(envconn.DefaultConnector)
+	if err != nil {
+		return "", nil // no secret store configured: public repositories only
+	}
+	v, err := conn.Resolve(ctx, TokenPath(project))
+	switch {
+	case errors.Is(err, envconn.ErrNotFound):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("reading the repository token: %w", err)
+	}
+	return v.Data, nil
+}
+
+func refName(ev projectsync.RefEvent) string {
+	switch ev.Kind {
+	case projectsync.Branch:
+		return "refs/heads/" + ev.Name
+	case projectsync.Tag:
+		return "refs/tags/" + ev.Name
+	case projectsync.PullRequest:
+		if ev.PR != nil {
+			return fmt.Sprintf("refs/pull/%d/head", ev.PR.Number)
+		}
+	}
+	return ev.Name
+}
+
+func orDefault(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
