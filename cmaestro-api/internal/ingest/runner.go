@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,6 +63,24 @@ type Target struct {
 	Kind  catalog.AliasKind // catalog.AliasEnv when empty
 	TTL   time.Duration     // previews only
 	Env   string            // environment whose variables apply; empty means TargetEnvironment
+	// Notify, when set, receives the progress of the run (commit statuses). The
+	// description is short and never contains secret values.
+	Notify func(state NotifyState, description string)
+}
+
+// NotifyState is the progress of a run.
+type NotifyState string
+
+const (
+	NotifyPending NotifyState = "pending"
+	NotifySuccess NotifyState = "success"
+	NotifyFailure NotifyState = "failure"
+)
+
+func (t Target) notify(state NotifyState, description string) {
+	if t.Notify != nil {
+		t.Notify(state, description)
+	}
 }
 
 // Start processes archive for repository without blocking the caller. The
@@ -98,10 +118,15 @@ func (r *Runner) run(repository *models.Repository, src change.Source, srcErr er
 		}
 	}
 	set(StatusBuilding)
+	target.notify(NotifyPending, "Building")
+	fail := func(description string) {
+		set(StatusFailed)
+		target.notify(NotifyFailure, description)
+	}
 
 	if srcErr != nil {
 		log.Printf("ingest %s: %v", repository.ID, srcErr)
-		set(StatusFailed)
+		fail("The source could not be read")
 		return
 	}
 	out, err := r.Processor.Process(ctx, ProjectCRN(repository.ID), repository.Name, src)
@@ -109,10 +134,12 @@ func (r *Runner) run(repository *models.Repository, src change.Source, srcErr er
 		log.Printf("ingest %s: %s", repository.ID, d)
 	}
 	if err != nil {
-		if !errors.Is(err, pipeline.ErrInvalid) {
-			log.Printf("ingest %s: pipeline failed: %v", repository.ID, err)
+		if errors.Is(err, pipeline.ErrInvalid) {
+			fail(firstError(out.Diagnostics))
+			return
 		}
-		set(StatusFailed)
+		log.Printf("ingest %s: pipeline failed: %v", repository.ID, err)
+		fail("The build failed")
 		return
 	}
 	log.Printf("ingest %s: change %s built %d function(s)", repository.ID, out.Change.ID, len(out.Functions))
@@ -120,11 +147,26 @@ func (r *Runner) run(repository *models.Repository, src change.Source, srcErr er
 	if r.Catalog != nil {
 		if err := r.publish(ctx, repository, out, target); err != nil {
 			log.Printf("ingest %s: publishing: %v", repository.ID, err)
-			set(StatusFailed)
+			if errors.Is(err, ErrEnvironment) {
+				fail(err.Error()) // names only, never values
+			} else {
+				fail("The deployment failed")
+			}
 			return
 		}
 	}
 	set(StatusReady)
+	target.notify(NotifySuccess, fmt.Sprintf("Deployed %d function(s)", len(out.Functions)))
+}
+
+// firstError picks the diagnostic worth showing in a one-line status.
+func firstError(diags []string) string {
+	for _, d := range diags {
+		if strings.Contains(d, ": error [") {
+			return d
+		}
+	}
+	return "The project is invalid"
 }
 
 func (r *Runner) publish(ctx context.Context, repository *models.Repository, out pipeline.Outcome, target Target) error {

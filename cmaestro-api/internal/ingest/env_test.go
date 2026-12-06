@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -214,5 +216,55 @@ func TestRunnerDeploysToTagAndPreviewTargetsWithTheBaseEnvironment(t *testing.T)
 	r.Wait()
 	if pub.alias != "" || log.s[len(log.s)-1] != StatusFailed {
 		t.Fatalf("alias=%q status=%s", pub.alias, log.s[len(log.s)-1])
+	}
+}
+
+type notes struct {
+	mu sync.Mutex
+	l  []string
+}
+
+func (n *notes) fn(state NotifyState, d string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.l = append(n.l, string(state)+": "+d)
+}
+
+func runWith(t *testing.T, proc Processor, pub Publisher, secrets envconn.Registry) []string {
+	t.Helper()
+	n := &notes{}
+	r := &Runner{Processor: proc, Status: &statusLog{}, Catalog: pub, Secrets: secrets}
+	src, err := change.NewZipSource(bytes.NewReader(zipBytes(t)))
+	r.StartSource(&models.Repository{ID: uuid.New(), Name: "shop"}, src, err, Target{Notify: n.fn})
+	r.Wait()
+	return n.l
+}
+
+func TestRunNotifiesProgress(t *testing.T) {
+	mem := &envconn.Memory{}
+	mem.Set(envconn.Ref{Connector: envconn.DefaultConnector, Path: "shop/prod/STRIPE_KEY", Name: "STRIPE_KEY"}, "sk_live_123456")
+	ok := runWith(t, fakeProcessor{out: envOutcome(t)}, &recPublisher{}, envconn.Registry{envconn.DefaultConnector: mem})
+	if len(ok) != 2 || ok[0] != "pending: Building" || ok[1] != "success: Deployed 1 function(s)" {
+		t.Fatalf("success: %v", ok)
+	}
+
+	invalid := runWith(t, fakeProcessor{err: pipeline.ErrInvalid, out: pipeline.Outcome{Diagnostics: []string{"app.py: warning [X1] meh", "app.py: error [CFG101] unknown key"}}}, &recPublisher{}, nil)
+	if len(invalid) != 2 || invalid[1] != "failure: app.py: error [CFG101] unknown key" {
+		t.Fatalf("invalid: %v", invalid)
+	}
+
+	broken := runWith(t, fakeProcessor{err: errors.New("docker exploded at /var/run/secret")}, &recPublisher{}, nil)
+	if broken[1] != "failure: The build failed" {
+		t.Fatalf("internal errors must not leak into statuses: %v", broken)
+	}
+
+	missing := runWith(t, fakeProcessor{out: envOutcome(t)}, &recPublisher{}, envconn.Registry{envconn.DefaultConnector: &envconn.Memory{}})
+	if len(missing) != 2 || !strings.Contains(missing[1], "STRIPE_KEY") || strings.Contains(missing[1], "sk_live") {
+		t.Fatalf("missing secret: %v", missing)
+	}
+
+	pubFail := runWith(t, fakeProcessor{out: envOutcome(t)}, &recPublisher{err: errors.New("pq: password authentication failed")}, envconn.Registry{envconn.DefaultConnector: mem})
+	if pubFail[1] != "failure: The deployment failed" {
+		t.Fatalf("publish errors are generic: %v", pubFail)
 	}
 }
