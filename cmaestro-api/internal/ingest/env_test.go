@@ -270,3 +270,20 @@ func TestRunNotifiesProgress(t *testing.T) {
 		t.Fatalf("publish errors are generic: %v", pubFail)
 	}
 }
+
+func TestDeclaredGitHubConnectorMapsToTheBuiltInOne(t *testing.T) {
+	cfg := parse(t)
+	cfg.Connectors = map[string]projectconfig.Connector{"gh": {Type: "github"}, "corp": {Type: "vault"}}
+	cfg.Env = map[string]projectconfig.EnvVars{"prod": {
+		"FEATURE_X": {From: "gh", Name: "FEATURE_X"},
+		"DB_URL":    {From: "corp", Path: "shop/db", Key: "url", Secret: true},
+	}}
+	m := Manifests("p1", cfg)["prod"]
+	got := map[string]string{}
+	for _, e := range m.Entries {
+		got[e.Name] = e.Ref.Connector + " " + e.Ref.Path
+	}
+	if got["FEATURE_X"] != "github p1/prod/FEATURE_X" || got["DB_URL"] != "corp shop/db" {
+		t.Fatalf("%v", got)
+	}
+}

@@ -27,7 +27,14 @@ func Manifests(project string, cfg *projectconfig.Config) map[string]envconn.Man
 		return out
 	}
 	for env, vars := range cfg.Env {
-		out[env] = envconn.FromConfig(project, env, vars)
+		m := envconn.FromConfig(project, env, vars)
+		for _, e := range m.Entries {
+			// a connector declared with type github is the platform's GitHub connector
+			if e.Ref != nil && cfg.Connectors[e.Ref.Connector].Type == "github" {
+				e.Ref.Connector = "github"
+			}
+		}
+		out[env] = m
 	}
 	return out
 }
