@@ -22,3 +22,11 @@ portless cactus-api go run ./cmd/api
 ```
 
 The smoke script picks a free `PORT` itself so it never collides with that.
+
+## Authentication
+
+The API requires a bearer token. The smoke script starts it with
+`CMAESTRO_ADMIN_TOKEN` (the bootstrap admin token), creates a project-scoped
+token with `cactus token create`, and checks that it is confined to its project
+and stops working once revoked. For local development without tokens, start the
+API with `CMAESTRO_AUTH=disabled`.

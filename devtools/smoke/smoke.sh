@@ -13,6 +13,9 @@ API_PORT="${API_PORT:-$(python3 -c 'import socket; s=socket.socket(); s.bind(("1
 API="http://127.0.0.1:${API_PORT}"
 KEEP=0; [ "${1:-}" = "--keep" ] && KEEP=1
 API_PID=""
+ADMIN="smoke-admin-token-$$-0123456789abcdef"
+AUTHH="Authorization: Bearer $ADMIN"
+export CACTUS_TOKEN="$ADMIN"
 GH_PID=""
 
 log() { printf '\n==> %s\n' "$*"; }
@@ -58,7 +61,7 @@ log "building and starting the API"
   export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=15432 CMAESTRO_SQL_USER=smoke CMAESTRO_SQL_PASSWD=smoke
   export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:16379 CMAESTRO_KEYVAL_USERNAME=smoke CMAESTRO_KEYVAL_PASSWORD=smoke
   export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000 PORT="$API_PORT"
-  export CMAESTRO_OPENBAO_ADDR=http://127.0.0.1:18200 CMAESTRO_GITHUB_API=http://127.0.0.1:18900 CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
+  export CMAESTRO_OPENBAO_ADDR=http://127.0.0.1:18200 CMAESTRO_ADMIN_TOKEN="$ADMIN" CMAESTRO_GITHUB_API=http://127.0.0.1:18900 CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
   exec ./api >api.log 2>&1
 ) &
 API_PID=$!
@@ -66,14 +69,14 @@ wait_for api curl -sf "$API/healthz"
 
 log "uploading the sample app"
 (cd "$HERE/app" && zip -qr "$WORK/app.zip" .)
-RESP="$(curl -sf -F "platform.cactus.repository.name=smoke-$$" -F "platform.cactus.repository.source=@$WORK/app.zip" "$API/api/v1/repositories/")" || fail "upload rejected"
+RESP="$(curl -sf -H "$AUTHH" -F "platform.cactus.repository.name=smoke-$$" -F "platform.cactus.repository.source=@$WORK/app.zip" "$API/api/v1/repositories/")" || fail "upload rejected"
 REPO="$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["repository"]["id"])')"
 echo "repository $REPO"
 
 log "waiting for the build"
 STATUS=""
 for _ in $(seq 1 180); do
-  STATUS="$(curl -sf "$API/api/v1/repositories/$REPO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["status"])' || true)"
+  STATUS="$(curl -sf -H "$AUTHH" "$API/api/v1/repositories/$REPO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["status"])' || true)"
   case "$STATUS" in ready) break ;; failed) fail "ingest failed" ;; esac
   sleep 2
 done
@@ -108,7 +111,7 @@ CODE="$(curl -s -o /dev/null -w '%{http_code}' "$API/run/$REPO/prod/nope")"
 [ "$CODE" = 404 ] || fail "expected 404 for unknown route, got $CODE"
 
 log "live-tail logs"
-LOGS="$(curl -sN --max-time 3 "$API/api/v1/logs?project=$REPO&function=hello&backlog=20" || true)"
+LOGS="$(curl -sN -H "$AUTHH" --max-time 3 "$API/api/v1/logs?project=$REPO&function=hello&backlog=20" || true)"
 printf '%s\n' "$LOGS" | grep -q 'saying hello to cactus' || { printf '%s\n' "$LOGS"; fail "function output did not reach the live-tail stream"; }
 printf '%s\n' "$LOGS" | grep -q 'authenticating with \*\*\*' || { printf '%s\n' "$LOGS"; fail "the secret was not redacted in the log stream"; }
 if printf '%s' "$LOGS" | grep -q "$SECRET_VALUE"; then fail "SECRET LEAKED into the log stream"; fi
@@ -138,7 +141,7 @@ http.server.HTTPServer(("127.0.0.1", 18900), H).serve_forever()
 PY
 python3 "$WORK/fakegithub.py" "$WORK/commit.zip" "$WORK/statuses.log" & GH_PID=$!
 sleep 1
-curl -sf -X PUT -d '{"provider":"github","owner":"acme","name":"smoke"}' "$API/api/v1/bindings/$REPO" >/dev/null || fail "binding rejected"
+curl -sf -H "$AUTHH" -X PUT -d '{"provider":"github","owner":"acme","name":"smoke"}' "$API/api/v1/bindings/$REPO" >/dev/null || fail "binding rejected"
 HOOK_SECRET="whsec_$$"
 curl -sf -H "X-Vault-Token: smoke" -X POST -d '{"data":{"value":"ghp_smoke"}}' "http://127.0.0.1:18200/v1/secret/data/$REPO/sync/token" >/dev/null || fail "could not store the repository token"
 curl -sf -H "X-Vault-Token: smoke" -X POST -d "{\"data\":{\"value\":\"$HOOK_SECRET\"}}" "http://127.0.0.1:18200/v1/secret/data/$REPO/sync/webhook-secret" >/dev/null || fail "could not store the webhook secret"
@@ -181,8 +184,30 @@ echo "preview $PREVIEW deployed, answered, then torn down"
 grep -q "projectsync: project $REPO: branch \"main\" at 01234567 -> deploy \"prod\"" "$WORK/api.log" || fail "the policy did not decide a deploy of prod"
 
 
-log "the cactus command line"
+log "authentication"
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+[ "$(code "$API/api/v1/repositories/")" = 401 ] || fail "listing projects without a token must be 401"
+[ "$(code "$API/api/v1/repositories/$REPO")" = 401 ] || fail "reading a project without a token must be 401"
+[ "$(code -m 3 "$API/api/v1/logs?project=$REPO")" = 401 ] || fail "reading logs without a token must be 401"
+[ "$(code -H "Authorization: Bearer cact_forged" "$API/api/v1/repositories/")" = 401 ] || fail "a forged token must be 401"
+[ "$(code "$API/healthz")" = 200 ] || fail "healthz stays open"
+[ "$(code "$API/run/$REPO/prod/hello")" = 200 ] || fail "function endpoints stay open"
 (cd "$ROOT/cli" && go build -o "$WORK/cactus" ./cmd/cactus)
+CT="$("$WORK/cactus" --api "$API" token create --name smoke-ci --scopes deploy,logs --project "$REPO" 2>/dev/null)" || fail "token create"
+case "$CT" in cact_*) ;; *) fail "unexpected token: $CT" ;; esac
+CTH="Authorization: Bearer $CT"
+[ "$(code -H "$CTH" "$API/api/v1/repositories/$REPO")" = 200 ] || fail "a project token must read its project"
+[ "$(code -H "$CTH" "$API/api/v1/repositories/")" = 403 ] || fail "a project token must not list every project"
+[ "$(code -H "$CTH" "$API/api/v1/repositories/$(uuidgen | tr A-Z a-z)")" = 403 ] || fail "a project token must not read another project"
+[ "$(code -H "$CTH" "$API/api/v1/tokens/")" = 403 ] || fail "a project token must not manage tokens"
+[ "$(code -H "$CTH" -m 3 "$API/api/v1/logs")" = 403 ] || fail "a project token must name its project for logs"
+[ "$(code -H "$CTH" -m 3 "$API/api/v1/logs?project=$REPO")" = 200 ] || fail "a project token reads its logs"
+TID="$("$WORK/cactus" --api "$API" token list | awk '/smoke-ci/ {print $1}')"
+"$WORK/cactus" --api "$API" token revoke "$TID" >/dev/null || fail "token revoke"
+[ "$(code -H "$CTH" "$API/api/v1/repositories/$REPO")" = 401 ] || fail "a revoked token must stop working"
+echo "authentication: open without token refused, project token confined, revocation effective"
+
+log "the cactus command line"
 CACTUS="$WORK/cactus --api $API"
 cp -R "$HERE/app" "$WORK/cli-app"
 "$WORK/cactus" --api "$API" status --project "$REPO" | grep -q ready || fail "cactus status"
