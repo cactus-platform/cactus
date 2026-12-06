@@ -67,6 +67,11 @@ func (m *memCatalogRepo) SaveVersion(_ context.Context, v *models.CatalogFunctio
 	m.versions = append(m.versions, v)
 	return nil
 }
+func (m *memCatalogRepo) DeleteAlias(_ context.Context, project uuid.UUID, name string) error {
+	delete(m.aliases, project.String()+name)
+	return nil
+}
+
 func (m *memCatalogRepo) SaveRelease(_ context.Context, r *models.CatalogRelease) error {
 	m.releases[r.ID] = r
 	return nil
@@ -232,5 +237,25 @@ func TestReleaseEnvManifestRoundTripsThroughStore(t *testing.T) {
 	got, err := c.Store.Release(ctx, rel.ID)
 	if err != nil || string(got.Env) != string(raw) {
 		t.Fatalf("env must survive storage: %s %v", got.Env, err)
+	}
+}
+
+func TestRetireThroughStore(t *testing.T) {
+	ctx := context.Background()
+	c := catalog.Catalog{Store: CatalogStore{Repo: newMemRepo()}}
+	project := ProjectCRN(uuid.New())
+	rel, err := c.Publish(ctx, project, crn.New(crn.ServiceChange, "", crn.Nil, crn.TypeChange),
+		[]catalog.Build{{Spec: lookup.Spec{Name: "f"}, Image: "r/f:1", Digest: "sha256:1", ContentHash: "1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.MoveAlias(ctx, project, "acme/shop/1", catalog.AliasPreview, rel.ID, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Retire(ctx, project, "acme/shop/1", catalog.AliasPreview); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Resolve(ctx, project, "acme/shop/1"); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("the alias must be gone after retirement: %v", err)
 	}
 }
