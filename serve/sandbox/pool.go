@@ -82,17 +82,38 @@ func (p *Pool) Release(key string, inst Instance) {
 		_ = inst.Close()
 		return
 	}
+	_, ttl := p.limits()
 	p.mu.Lock()
 	if p.idle == nil {
 		p.idle = map[string][]idle{}
 	}
+	// Keys that are never used again (a rotated secret, a replaced release) would
+	// otherwise keep their idle instances forever: sweep every expired one.
+	var expired []Instance
+	for k, l := range p.idle {
+		kept := l[:0]
+		for _, e := range l {
+			if p.now().Sub(e.since) > ttl {
+				expired = append(expired, e.inst)
+			} else {
+				kept = append(kept, e)
+			}
+		}
+		if len(kept) == 0 {
+			delete(p.idle, k)
+		} else {
+			p.idle[k] = kept
+		}
+	}
 	if len(p.idle[key]) >= max {
 		p.mu.Unlock()
+		closeAll(expired)
 		_ = inst.Close()
 		return
 	}
 	p.idle[key] = append(p.idle[key], idle{inst: inst, since: p.now()})
 	p.mu.Unlock()
+	closeAll(expired)
 }
 
 // Invoke runs ev on a pooled instance and reports whether the start was cold.
@@ -128,6 +149,25 @@ func (p *Pool) Idle(key string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.idle[key])
+}
+
+// RetireMatching closes the idle instances of every key for which match is
+// true. Instances currently serving are not touched; they are closed instead of
+// pooled if the key is retired again, or age out through IdleTTL.
+func (p *Pool) RetireMatching(match func(key string) bool) {
+	p.mu.Lock()
+	var gone []Instance
+	for k, l := range p.idle {
+		if !match(k) {
+			continue
+		}
+		for _, i := range l {
+			gone = append(gone, i.inst)
+		}
+		delete(p.idle, k)
+	}
+	p.mu.Unlock()
+	closeAll(gone)
 }
 
 // Close closes every idle instance.

@@ -284,3 +284,23 @@ func TestNoLogLineIsLostOrMisattributedUnderLoad(t *testing.T) {
 		t.Fatalf("lines=%d orphans=%d", total, orphans)
 	}
 }
+
+func TestPoolRetireAndSweep(t *testing.T) {
+	now := time.Unix(0, 0)
+	pool := &Pool{Provider: ProcessProvider{}, IdleTTL: time.Minute, Now: func() time.Time { return now }}
+	defer pool.Close()
+	s := spec(t, "C.echo", nil)
+	pool.Prewarm(context.Background(), "fn@a#v1", s, 1)
+	pool.Prewarm(context.Background(), "fn@b#v1", s, 1)
+
+	pool.RetireMatching(func(k string) bool { return strings.HasSuffix(k, "@a#v1") })
+	if pool.Idle("fn@a#v1") != 0 || pool.Idle("fn@b#v1") != 1 {
+		t.Fatalf("retire: a=%d b=%d", pool.Idle("fn@a#v1"), pool.Idle("fn@b#v1"))
+	}
+
+	now = now.Add(2 * time.Minute) // fn@b#v1 is never used again; releasing elsewhere sweeps it
+	pool.Prewarm(context.Background(), "fn@c#v1", s, 1)
+	if pool.Idle("fn@b#v1") != 0 || pool.Idle("fn@c#v1") != 1 {
+		t.Fatalf("sweep: b=%d c=%d", pool.Idle("fn@b#v1"), pool.Idle("fn@c#v1"))
+	}
+}
