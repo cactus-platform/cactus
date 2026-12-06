@@ -13,11 +13,13 @@ API_PORT="${API_PORT:-$(python3 -c 'import socket; s=socket.socket(); s.bind(("1
 API="http://127.0.0.1:${API_PORT}"
 KEEP=0; [ "${1:-}" = "--keep" ] && KEEP=1
 API_PID=""
+GH_PID=""
 
 log() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nSMOKE FAILED: %s\n' "$*" >&2; [ -f "$WORK/api.log" ] && { echo '--- api log (tail) ---' >&2; tail -40 "$WORK/api.log" >&2; }; exit 1; }
 
 cleanup() {
+  if [ -n "$GH_PID" ]; then kill "$GH_PID" 2>/dev/null || true; fi
   if [ -n "$API_PID" ]; then kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; fi
   if [ "$KEEP" = 0 ]; then
     docker compose -f "$HERE/docker-compose.yaml" down -v >/dev/null 2>&1 || true
@@ -56,7 +58,7 @@ log "building and starting the API"
   export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=15432 CMAESTRO_SQL_USER=smoke CMAESTRO_SQL_PASSWD=smoke
   export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:16379 CMAESTRO_KEYVAL_USERNAME=smoke CMAESTRO_KEYVAL_PASSWORD=smoke
   export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000 PORT="$API_PORT"
-  export CMAESTRO_OPENBAO_ADDR=http://127.0.0.1:18200 CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
+  export CMAESTRO_OPENBAO_ADDR=http://127.0.0.1:18200 CMAESTRO_GITHUB_API=http://127.0.0.1:18900 CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
   exec ./api >api.log 2>&1
 ) &
 API_PID=$!
@@ -114,6 +116,23 @@ if printf '%s\n' "$LOGS" | grep '^data:' | grep -qv '"invocation":"[^"]'; then f
 printf '%s\n' "$LOGS" | grep '^data:' | head -3
 
 log "git webhooks"
+# A fake GitHub API serves the "commit": the sample app with a changed function.
+GIT_SRC="$WORK/git-src/acme-smoke-0123456789abcdef"
+mkdir -p "$GIT_SRC" && cp -R "$HERE/app/." "$GIT_SRC/"
+sed -i.bak 's/"hello": name/"hello_from_git": name/' "$GIT_SRC/app.py" && rm "$GIT_SRC/app.py.bak"
+(cd "$WORK/git-src" && zip -qr "$WORK/commit.zip" .)
+cat >"$WORK/fakegithub.py" <<PY
+import http.server, sys
+data = open(sys.argv[1], "rb").read()
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if "/zipball/" in self.path else 404); self.end_headers()
+        if "/zipball/" in self.path: self.wfile.write(data)
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", 18900), H).serve_forever()
+PY
+python3 "$WORK/fakegithub.py" "$WORK/commit.zip" & GH_PID=$!
+sleep 1
 curl -sf -X PUT -d '{"provider":"github","owner":"acme","name":"smoke"}' "$API/api/v1/bindings/$REPO" >/dev/null || fail "binding rejected"
 HOOK_SECRET="whsec_$$"
 curl -sf -H "X-Vault-Token: smoke" -X POST -d "{\"data\":{\"value\":\"$HOOK_SECRET\"}}" "http://127.0.0.1:18200/v1/secret/data/$REPO/sync/webhook-secret" >/dev/null || fail "could not store the webhook secret"
@@ -123,8 +142,18 @@ hook() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-GitHub-Event: push
 [ "$(hook d-1 "$SIG")" = 202 ] || fail "signed push was not accepted"
 [ "$(hook d-1 "$SIG")" = 200 ] || fail "the redelivery was not recognized as a duplicate"
 [ "$(hook d-2 sha256=00)" = 401 ] || fail "a forged push was not rejected"
-grep -q "projectsync: project $REPO: branch updated main@01234567" "$WORK/api.log" || fail "the push did not reach the sink"
 echo "signed push accepted, redelivery deduplicated, forgery rejected"
+
+GITOUT=""
+for _ in $(seq 1 90); do
+  GITOUT="$(curl -s "$API/run/$REPO/prod/hello?name=cactus" || true)"
+  printf '%s' "$GITOUT" | grep -q hello_from_git && break
+  sleep 2
+done
+printf '%s' "$GITOUT" | grep -q hello_from_git || fail "the pushed commit was not deployed: $GITOUT"
+echo "git push deployed -> $GITOUT"
+grep -q "projectsync: project $REPO: branch \"main\" at 01234567 -> deploy \"prod\"" "$WORK/api.log" || fail "the policy did not decide a deploy of prod"
+
 
 log "invocation log"
 grep '^.*invoke ' "$WORK/api.log" | tail -5 || true

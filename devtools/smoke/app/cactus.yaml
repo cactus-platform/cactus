@@ -1,5 +1,7 @@
 version: 1
 project: smoke
+environments:
+  prod: { branch: main }
 env:
   prod:
     GREETING: bonjour
