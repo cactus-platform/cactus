@@ -8,6 +8,7 @@ import (
 	"cmaestro-api/internal/ingest"
 	"context"
 	"errors"
+	"github.com/google/uuid"
 	"log"
 	"os"
 	"time"
@@ -76,7 +77,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	}
 
 	store := ingest.CatalogStore{Repo: repos.Catalog}
-	secrets := secretRegistry()
+	secrets := secretRegistry(repos)
 	logs := &telemetry.Memory{}
 	invoker := &invoke.Invoker{
 		Aliases:  catalog.Catalog{Store: store},
@@ -138,7 +139,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 // secretRegistry builds the env connectors. The default connector is the
 // platform OpenBao (CMAESTRO_OPENBAO_ADDR, CMAESTRO_OPENBAO_TOKEN); without it
 // only literal variables work and a secret reference blocks the deploy.
-func secretRegistry() envconn.Registry {
+func secretRegistry(repos *Repositories) envconn.Registry {
 	reg := envconn.Registry{}
 	addr := os.Getenv("CMAESTRO_OPENBAO_ADDR")
 	if addr == "" {
@@ -152,6 +153,31 @@ func secretRegistry() envconn.Registry {
 		Token:   func(context.Context) (string, error) { return token, nil },
 	}
 	log.Printf("Secrets: default connector is OpenBao at %s", addr)
+
+	// GitHub variables of the repository a project is bound to; the token is the
+	// one stored for the repository sync, in the default connector.
+	store := reg[envconn.DefaultConnector]
+	reg["github"] = &envconn.GitHub{
+		BaseURL: os.Getenv("CMAESTRO_GITHUB_API"),
+		Remote: func(ctx context.Context, project string) (string, string, error) {
+			id, err := uuid.Parse(project)
+			if err != nil {
+				return "", "", err
+			}
+			b, err := repos.Binding.BindingByProject(ctx, id)
+			if err != nil {
+				return "", "", err
+			}
+			if b.Provider != "github" {
+				return "", "", errors.New("not a github repository")
+			}
+			return b.Owner, b.Name, nil
+		},
+		Token: func(ctx context.Context, project string) (string, error) {
+			v, err := store.Resolve(ctx, envconn.Ref{Connector: envconn.DefaultConnector, Path: project + "/sync/token", Key: "value"})
+			return v.Data, err
+		},
+	}
 	return reg
 }
 

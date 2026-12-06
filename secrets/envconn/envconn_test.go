@@ -48,7 +48,7 @@ func TestFromConfig(t *testing.T) {
 	if e := by["STRIPE_KEY"]; e.Ref.Connector != DefaultConnector || e.Ref.Path != "shop/prod/STRIPE_KEY" || !e.Secret {
 		t.Fatalf("default connector convention: %+v", e.Ref)
 	}
-	if e := by["FEATURE_X"]; e.Ref.Connector != "gh" || e.Ref.Name != "FEATURE_X" || e.Ref.Path != "" {
+	if e := by["FEATURE_X"]; e.Ref.Connector != "gh" || e.Ref.Name != "FEATURE_X" || e.Ref.Path != "shop/prod/FEATURE_X" {
 		t.Fatalf("name ref: %+v", e.Ref)
 	}
 	if m.Entries[0].Name != "DB_URL" {
@@ -269,5 +269,96 @@ func TestMemoryManage(t *testing.T) {
 	m.Delete(ctx, ref("A"))
 	if _, err := m.Resolve(ctx, ref("A")); !errors.Is(err, ErrNotFound) {
 		t.Fatal("deleted")
+	}
+}
+
+func TestProjectBoundary(t *testing.T) {
+	mem := &Memory{}
+	mem.Set(Ref{Connector: DefaultConnector, Path: "mine/prod/A", Key: "value", Name: "A"}, "mine-value")
+	mem.Set(Ref{Connector: DefaultConnector, Path: "other/prod/A", Key: "value", Name: "A"}, "other-value")
+	mem.Set(Ref{Connector: "corp", Path: "other/prod/A", Key: "value", Name: "A"}, "corp-value")
+	reg := Registry{DefaultConnector: mem, "corp": mem}
+	entry := func(connector, path string) Manifest {
+		return Manifest{Project: "mine", Env: "prod", Entries: []Entry{{Name: "A", Ref: &Ref{Connector: connector, Path: path, Key: "value", Name: "A"}}}}
+	}
+	if p := Check(ctx, reg, entry(DefaultConnector, "mine/prod/A")); len(p) != 0 {
+		t.Fatalf("own path: %v", p)
+	}
+	for _, path := range []string{"other/prod/A", "mine/../other/prod/A", "/mine/prod/A", "mine//prod/A", "mine", "mine/./prod/A", "minefoo/prod/A"} {
+		p := Check(ctx, reg, entry(DefaultConnector, path))
+		if len(p) != 1 || !errors.Is(p[0].Err, ErrOutsideProject) {
+			t.Errorf("%q must be refused: %v", path, p)
+		}
+		if _, err := Resolve(ctx, reg, entry(DefaultConnector, path)); !errors.Is(err, ErrOutsideProject) {
+			t.Errorf("resolve %q: %v", path, err)
+		}
+	}
+	// the customer's own connector chooses its own paths
+	if p := Check(ctx, reg, entry("corp", "other/prod/A")); len(p) != 0 {
+		t.Fatalf("connectors that are not project scoped keep their freedom: %v", p)
+	}
+}
+
+func TestFromConfigDefaultsThePathEvenWithAName(t *testing.T) {
+	m := FromConfig("p1", "prod", projectconfig.EnvVars{"FEATURE_X": {From: "github", Name: "FEATURE_X"}})
+	if got := m.Entries[0].Ref.Path; got != "p1/prod/FEATURE_X" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestGitHubVariables(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.URL.Path+" "+r.Header.Get("Authorization"))
+		switch r.URL.Path {
+		case "/repos/acme/shop/environments/prod/variables/FEATURE_X":
+			json.NewEncoder(w).Encode(map[string]string{"name": "FEATURE_X", "value": "from-env", "updated_at": "2026-01-02T00:00:00Z"})
+		case "/repos/acme/shop/actions/variables/REGION":
+			json.NewEncoder(w).Encode(map[string]string{"name": "REGION", "value": "eu", "updated_at": "2026-01-01T00:00:00Z"})
+		case "/repos/acme/shop/environments/prod/variables/FORBIDDEN":
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	g := &GitHub{BaseURL: srv.URL,
+		Remote: func(_ context.Context, p string) (string, string, error) {
+			if p != "p1" {
+				return "", "", errors.New("unbound")
+			}
+			return "acme", "shop", nil
+		},
+		Token: func(context.Context, string) (string, error) { return "ghp_x", nil },
+	}
+	var _ Connector = g
+	v, err := g.Resolve(ctx, Ref{Path: "p1/prod/FEATURE_X", Name: "FEATURE_X"})
+	if err != nil || v.Data != "from-env" || v.Version != "2026-01-02T00:00:00Z" || !strings.HasSuffix(calls[0], "Bearer ghp_x") {
+		t.Fatalf("%+v %v %v", v, err, calls)
+	}
+	if v, err = g.Resolve(ctx, Ref{Path: "p1/prod/REGION", Name: "REGION"}); err != nil || v.Data != "eu" {
+		t.Fatalf("the environment variable falls back to the repository's: %+v %v", v, err)
+	}
+	if _, err = g.Resolve(ctx, Ref{Path: "p1/prod/NOPE", Name: "NOPE"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("%v", err)
+	}
+	if _, err = g.Resolve(ctx, Ref{Path: "p1/prod/FORBIDDEN", Name: "FORBIDDEN"}); !errors.Is(err, ErrDenied) {
+		t.Fatalf("%v", err)
+	}
+	if _, err = g.Resolve(ctx, Ref{Path: "unbound/prod/X", Name: "X"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("%v", err)
+	}
+	n := len(calls)
+	for _, bad := range []Ref{{Path: "p1"}, {Path: "p1/prod/x", Name: "../../x"}, {Path: "p1/prod/x", Name: "A B"}} {
+		if _, err := g.Resolve(ctx, bad); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+	if len(calls) != n {
+		t.Fatal("malformed references must not reach GitHub")
+	}
+	noToken := &GitHub{BaseURL: srv.URL, Remote: g.Remote, Token: func(context.Context, string) (string, error) { return "", errors.New("none") }}
+	if _, err := noToken.Resolve(ctx, Ref{Path: "p1/prod/FEATURE_X", Name: "FEATURE_X"}); !errors.Is(err, ErrDenied) {
+		t.Fatalf("%v", err)
 	}
 }
