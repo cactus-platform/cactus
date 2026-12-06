@@ -188,3 +188,30 @@ func TestPublishKeepsEnvManifest(t *testing.T) {
 		t.Fatal("env is optional")
 	}
 }
+
+func TestRetire(t *testing.T) {
+	c, p, _ := setup()
+	r, _ := c.Publish(ctx, p, newChange(p), []Build{build("f", "1")})
+	c.MoveAlias(ctx, p, "acme/shop/1", AliasPreview, r.ID, time.Hour)
+	c.MoveAlias(ctx, p, "staging", AliasEnv, r.ID, 0)
+	c.MoveAlias(ctx, p, "v1", AliasTag, r.ID, 0)
+
+	if err := c.Retire(ctx, p, "acme/shop/1", AliasPreview); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Resolve(ctx, p, "acme/shop/1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("retired alias must be gone: %v", err)
+	}
+	if err := c.Retire(ctx, p, "acme/shop/1", AliasPreview); err != nil {
+		t.Fatalf("retiring twice is fine: %v", err)
+	}
+	if err := c.Retire(ctx, p, "staging", AliasPreview); !errors.Is(err, ErrInvalidAlias) {
+		t.Fatalf("a preview teardown must never delete an environment: %v", err)
+	}
+	if err := c.Retire(ctx, p, "v1", AliasTag); !errors.Is(err, ErrTagImmutable) {
+		t.Fatalf("tags are immutable: %v", err)
+	}
+	if _, err := c.Resolve(ctx, p, "staging"); err != nil {
+		t.Fatal("untouched aliases keep working")
+	}
+}

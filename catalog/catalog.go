@@ -89,4 +89,6 @@ type Store interface {
 
 	Alias(ctx context.Context, project crn.CRN, name string) (Alias, error)
 	SaveAlias(ctx context.Context, a Alias) error
+	// DeleteAlias removes an alias; removing a missing one is not an error.
+	DeleteAlias(ctx context.Context, project crn.CRN, name string) error
 }
