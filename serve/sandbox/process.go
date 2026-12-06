@@ -63,10 +63,21 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 	}
 	cmd := exec.Command(spec.Cmd[0], spec.Cmd[1:]...)
 	cmd.Dir, cmd.Env = spec.Dir, spec.Env
-	if spec.EnvFunc != nil {
-		extra, err := spec.EnvFunc(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("sandbox: environment for %s: %w", spec.Name, err)
+	if spec.EnvFunc != nil || spec.Before != nil {
+		var extra []string
+		if spec.EnvFunc != nil {
+			var err error
+			if extra, err = spec.EnvFunc(ctx); err != nil {
+				return nil, fmt.Errorf("sandbox: environment for %s: %w", spec.Name, err)
+			}
+		}
+		if spec.Before != nil {
+			if err := spec.Before(ctx, extra); err != nil {
+				if spec.Cleanup != nil {
+					spec.Cleanup()
+				}
+				return nil, fmt.Errorf("sandbox: preparing %s: %w", spec.Name, err)
+			}
 		}
 		base := spec.Env
 		if base == nil {
@@ -87,6 +98,9 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		if spec.Cleanup != nil {
+			spec.Cleanup()
+		}
 		return nil, fmt.Errorf("sandbox: start %s: %w", spec.Name, err)
 	}
 
@@ -127,25 +141,36 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	start := time.Now()
-	select {
-	case line, ok := <-inst.lines:
-		var r response
-		if !ok || json.Unmarshal([]byte(line), &r) != nil || !r.Ready {
-			inst.kill()
-			return nil, fmt.Errorf("sandbox: %s did not become ready", spec.Name)
-		}
-		inst.init = time.Since(start)
-		if r.InitMS > 0 {
-			inst.init = time.Duration(r.InitMS * float64(time.Millisecond))
-		}
-	case <-timer.C:
-		inst.kill()
-		return nil, fmt.Errorf("sandbox: %s did not become ready within %s", spec.Name, wait)
-	case <-ctx.Done():
-		inst.kill()
-		return nil, ctx.Err()
+	var ping <-chan time.Time
+	if spec.Ping {
+		t := time.NewTicker(250 * time.Millisecond)
+		defer t.Stop()
+		ping = t.C
 	}
-	return inst, nil
+	for {
+		select {
+		case <-ping:
+			_, _ = inst.stdin.Write([]byte("{\"ping\":true}\n"))
+			continue
+		case line, ok := <-inst.lines:
+			var r response
+			if !ok || json.Unmarshal([]byte(line), &r) != nil || !r.Ready {
+				inst.kill()
+				return nil, fmt.Errorf("sandbox: %s did not become ready", spec.Name)
+			}
+			inst.init = time.Since(start)
+			if r.InitMS > 0 {
+				inst.init = time.Duration(r.InitMS * float64(time.Millisecond))
+			}
+		case <-timer.C:
+			inst.kill()
+			return nil, fmt.Errorf("sandbox: %s did not become ready within %s", spec.Name, wait)
+		case <-ctx.Done():
+			inst.kill()
+			return nil, ctx.Err()
+		}
+		return inst, nil
+	}
 }
 
 func (i *procInstance) InitTime() time.Duration { return i.init }
@@ -205,22 +230,27 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 		i.kill()
 		return endpoint.Result{}, fmt.Errorf("sandbox: write: %w", err)
 	}
-	select {
-	case line, ok := <-i.lines:
-		if !ok {
-			i.kill()
-			return endpoint.Result{}, errors.New("sandbox: instance exited")
+	for {
+		select {
+		case line, ok := <-i.lines:
+			if !ok {
+				i.kill()
+				return endpoint.Result{}, errors.New("sandbox: instance exited")
+			}
+			var r response
+			if err := json.Unmarshal([]byte(line), &r); err != nil {
+				i.kill()
+				return endpoint.Result{}, fmt.Errorf("sandbox: bad response: %w", err)
+			}
+			if r.Ready { // an answer to a late ping during startup
+				continue
+			}
+			i.drainLogs(ev.ID)
+			return endpoint.Result{ID: r.ID, Status: r.Status, Payload: r.Payload, Error: r.Error}, nil
+		case <-ctx.Done():
+			i.kill() // a late answer could be mistaken for the next call's
+			return endpoint.Result{ID: ev.ID, Status: 504, Error: &endpoint.Error{Code: "timeout", Message: "function timed out"}}, nil
 		}
-		var r response
-		if err := json.Unmarshal([]byte(line), &r); err != nil {
-			i.kill()
-			return endpoint.Result{}, fmt.Errorf("sandbox: bad response: %w", err)
-		}
-		i.drainLogs(ev.ID)
-		return endpoint.Result{ID: r.ID, Status: r.Status, Payload: r.Payload, Error: r.Error}, nil
-	case <-ctx.Done():
-		i.kill() // a late answer could be mistaken for the next call's
-		return endpoint.Result{ID: ev.ID, Status: 504, Error: &endpoint.Error{Code: "timeout", Message: "function timed out"}}, nil
 	}
 }
 

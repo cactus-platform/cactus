@@ -8,6 +8,7 @@ import (
 	"cmaestro-api/internal/ingest"
 	"context"
 	"errors"
+	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/google/uuid"
 	"log"
 	"os"
@@ -83,7 +84,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Aliases:  catalog.Catalog{Store: store},
 		Versions: invoke.CatalogTargets{Store: store},
 		Runner:   &sandbox.Pool{Provider: sandbox.ProcessProvider{}},
-		Launch:   gateway.DockerLauncher(os.Getenv("CMAESTRO_DOCKER_BIN")),
+		Launch:   launcher(),
 		Logs:     logs,
 		Env:      ingest.EnvSource{Catalog: catalog.Catalog{Store: store}, Registry: secrets},
 		// How quickly a rotated secret reaches new instances (CMAESTRO_ENV_REFRESH, default 30s).
@@ -213,4 +214,31 @@ func newGuard(repos *Repositories) (auth.Guard, error) {
 		return auth.Guard{}, errors.New("set CMAESTRO_ADMIN_TOKEN (at least 24 characters) to bootstrap API authentication, or CMAESTRO_AUTH=disabled for local development")
 	}
 	return auth.Guard{Auth: &auth.Authenticator{Tokens: repos.Token, Admin: admin}}, nil
+}
+
+// launcher picks where function instances run: CMAESTRO_SANDBOX=docker (default)
+// runs them with docker on the API host, pod runs them as Kubernetes pods
+// (CMAESTRO_KUBECTL_BIN, CMAESTRO_KUBE_CONTEXT, CMAESTRO_FUNCTIONS_NAMESPACE).
+func launcher() func(endpoint.Target, []string) (string, sandbox.LaunchSpec) {
+	switch mode := os.Getenv("CMAESTRO_SANDBOX"); mode {
+	case "pod":
+		log.Printf("Sandbox: functions run as pods in %q", firstEnv("CMAESTRO_FUNCTIONS_NAMESPACE", "cactus-functions"))
+		return gateway.PodLauncher(sandbox.PodOptions{
+			Bin:       os.Getenv("CMAESTRO_KUBECTL_BIN"),
+			Context:   os.Getenv("CMAESTRO_KUBE_CONTEXT"),
+			Namespace: os.Getenv("CMAESTRO_FUNCTIONS_NAMESPACE"),
+		})
+	case "", "docker":
+		return gateway.DockerLauncher(os.Getenv("CMAESTRO_DOCKER_BIN"))
+	default:
+		log.Fatalf("CMAESTRO_SANDBOX must be docker or pod, got %q", mode)
+		return nil
+	}
+}
+
+func firstEnv(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
 }
