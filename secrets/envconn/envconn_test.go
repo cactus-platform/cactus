@@ -201,3 +201,73 @@ func TestKV2(t *testing.T) {
 		t.Fatal("token failure must surface")
 	}
 }
+
+func TestKV2Manage(t *testing.T) {
+	type call struct{ method, uri, body, token string }
+	var calls []call
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := make([]byte, r.ContentLength)
+		r.Body.Read(b)
+		calls = append(calls, call{r.Method, r.URL.RequestURI(), string(b), r.Header.Get("X-Vault-Token")})
+		switch {
+		case r.Method == "POST" && strings.Contains(r.URL.Path, "/denied"):
+			http.Error(w, "no", http.StatusForbidden)
+		case r.Method == "POST":
+			json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"version": 4}})
+		case r.Method == "DELETE" && strings.Contains(r.URL.Path, "/missing"):
+			http.NotFound(w, r)
+		case r.Method == "DELETE":
+			w.WriteHeader(http.StatusNoContent)
+		case strings.Contains(r.URL.Path, "/empty"):
+			http.NotFound(w, r)
+		default:
+			json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"keys": []string{"B_KEY", "A_KEY", "nested/"}}})
+		}
+	}))
+	defer srv.Close()
+	k := &KV2{Address: srv.URL, Mount: "kv", Token: func(context.Context) (string, error) { return "s.t", nil }}
+	var _ Manager = k
+	var _ Manager = &Memory{}
+
+	v, err := k.Write(ctx, Ref{Path: "p1/prod/DB"}, `pa"ss`)
+	if err != nil || v != "4" {
+		t.Fatalf("%v %v", v, err)
+	}
+	if c := calls[0]; c.method != "POST" || c.uri != "/v1/kv/data/p1/prod/DB" || c.body != `{"data":{"value":"pa\"ss"}}` || c.token != "s.t" {
+		t.Fatalf("%+v", c)
+	}
+	if _, err := k.Write(ctx, Ref{Path: "denied"}, "x"); !errors.Is(err, ErrDenied) {
+		t.Fatalf("%v", err)
+	}
+	if err := k.Delete(ctx, Ref{Path: "p1/prod/DB"}); err != nil || calls[len(calls)-1].uri != "/v1/kv/metadata/p1/prod/DB" {
+		t.Fatalf("%v %+v", err, calls[len(calls)-1])
+	}
+	if err := k.Delete(ctx, Ref{Path: "missing"}); err != nil {
+		t.Fatalf("deleting a missing value is not an error: %v", err)
+	}
+	names, err := k.List(ctx, "/p1/prod/")
+	if err != nil || strings.Join(names, ",") != "A_KEY,B_KEY" || calls[len(calls)-1].uri != "/v1/kv/metadata/p1/prod?list=true" {
+		t.Fatalf("%v %v %+v", names, err, calls[len(calls)-1])
+	}
+	if names, err := k.List(ctx, "empty"); err != nil || len(names) != 0 {
+		t.Fatalf("an empty directory is not an error: %v %v", names, err)
+	}
+}
+
+func TestMemoryManage(t *testing.T) {
+	m := &Memory{}
+	ref := func(n string) Ref { return Ref{Path: "p/prod/" + n} }
+	m.Write(ctx, ref("B"), "1")
+	m.Write(ctx, ref("A"), "2")
+	m.Write(ctx, Ref{Path: "p/staging/C"}, "3")
+	if names, _ := m.List(ctx, "p/prod"); strings.Join(names, ",") != "A,B" {
+		t.Fatalf("%v", names)
+	}
+	if v, _ := m.Write(ctx, ref("A"), "again"); v != "2" {
+		t.Fatalf("version = %s", v)
+	}
+	m.Delete(ctx, ref("A"))
+	if _, err := m.Resolve(ctx, ref("A")); !errors.Is(err, ErrNotFound) {
+		t.Fatal("deleted")
+	}
+}
