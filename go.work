@@ -3,6 +3,7 @@ go 1.26.3
 use (
 	./build
 	./catalog
+	./cli
 	./cmaestro-api
 	./cmaestro-ingest
 	./cmaestro-registry
