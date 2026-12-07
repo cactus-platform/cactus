@@ -7,15 +7,19 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 WORK="$(mktemp -d)"
-# Local services are reached by portless names (https://<service>.cactus-smoke.localhost);
+# Local services are reached by portless names (https://<service>.cactus.localhost);
 # portless gives each app its $PORT, so nothing collides with a dev server. Postgres and
 # Redis are not HTTP, and the docker daemon needs the registry on localhost: those keep ports.
 command -v portless >/dev/null 2>&1 || { echo "SMOKE FAILED: portless is required (https://portless.sh)" >&2; exit 1; }
-API="$(portless get api.cactus-smoke)"
-S3="$(portless get seaweedfs.cactus-smoke)"
-BAO="$(portless get openbao.cactus-smoke)"
-GITHUB="$(portless get github.cactus-smoke)"
+API="$(portless get api.cactus)"
+S3="$(portless get seaweedfs.cactus)"
+BAO="$(portless get openbao.cactus)"
+GITHUB="$(portless get github.cactus)"
 compose() { portless compose -f "$HERE/docker-compose.yaml" "$@"; }
+# a dev server may hold the same name: stop here rather than test against it
+if portless list 2>/dev/null | grep -qF "$API "; then
+  echo "SMOKE FAILED: $API is already in use (a dev API?); stop it first" >&2; exit 1
+fi
 KEEP=0; [ "${1:-}" = "--keep" ] && KEEP=1
 API_PID=""
 ADMIN="smoke-admin-token-$$-0123456789abcdef"
@@ -69,7 +73,7 @@ log "building and starting the API"
   export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:16379 CMAESTRO_KEYVAL_USERNAME=smoke CMAESTRO_KEYVAL_PASSWORD=smoke
   export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000
   export CMAESTRO_OPENBAO_ADDR="$BAO" CMAESTRO_ADMIN_TOKEN="$ADMIN" CMAESTRO_GITHUB_API="$GITHUB" CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
-  exec portless api.cactus-smoke ./api >api.log 2>&1
+  exec portless api.cactus ./api >api.log 2>&1
 ) &
 API_PID=$!
 wait_for api curl -sf "$API/healthz"
@@ -175,7 +179,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 http.server.HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
 PY
-portless github.cactus-smoke python3 "$WORK/fakegithub.py" "$WORK/commit.zip" "$WORK/statuses.log" >"$WORK/github.log" 2>&1 & GH_PID=$!
+portless github.cactus python3 "$WORK/fakegithub.py" "$WORK/commit.zip" "$WORK/statuses.log" >"$WORK/github.log" 2>&1 & GH_PID=$!
 wait_for "fake github" curl -sf -o /dev/null "$GITHUB/zipball/ready" # -f: portless itself answers 404 before the app registers
 curl -sf -H "$AUTHH" -X PUT -d '{"provider":"github","owner":"acme","name":"smoke"}' "$API/api/v1/bindings/$REPO" >/dev/null || fail "binding rejected"
 HOOK_SECRET="whsec_$$"

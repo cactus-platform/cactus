@@ -1,7 +1,7 @@
 # Smoke test
 
 `./smoke.sh` runs the whole slice against real services: it starts throwaway
-Postgres, Redis, SeaweedFS and registry containers (own compose project, own
+Postgres, Redis, SeaweedFS and registry containers (compose project `cactus`, own
 ports, nothing shared with a dev cluster), builds and starts the API, uploads
 `app/` as a ZIP, waits for the images to be built and pushed, then calls the
 functions through `/run/{project}/{alias}/...`. Everything is removed on exit
@@ -17,10 +17,10 @@ Local services are reached by name, not by port:
 
 | Service | URL |
 |---|---|
-| API | `https://api.cactus-smoke.localhost` |
-| SeaweedFS (S3) | `https://seaweedfs.cactus-smoke.localhost` |
-| OpenBao | `https://openbao.cactus-smoke.localhost` |
-| Fake GitHub | `https://github.cactus-smoke.localhost` |
+| API | `https://api.cactus.localhost` |
+| SeaweedFS (S3) | `https://seaweedfs.cactus.localhost` |
+| OpenBao | `https://openbao.cactus.localhost` |
+| Fake GitHub | `https://github.cactus.localhost` |
 
 Postgres (15432) and Redis (16379) are not HTTP. The registry stays on
 `localhost:15000` because the docker daemon only allows plain HTTP on localhost.
@@ -31,6 +31,10 @@ To run the API by itself during development (it listens on `$PORT`):
 cd cmaestro-api
 portless api.cactus go run ./cmd/api   # https://api.cactus.localhost
 ```
+
+The smoke test uses the same names, so stop that server before running it (it
+refuses to start otherwise). It also removes the volumes of the `cactus` compose
+project on exit: do not keep data you care about under that project name.
 
 The registry it uses (`CMAESTRO_REGISTRY_ENDPOINT`, `localhost:5001` by default)
 must hold the runtime base image `cmaestro-python:3.12`, which function images are
