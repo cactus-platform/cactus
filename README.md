@@ -2,6 +2,24 @@
 
 Cactus On Kube - Maestro is a concept for turning decorated functions into Kubernetes-ready workloads. The goal is to ingest source files, validate function metadata, build an execution graph, package each function into its own container image, and expose selected functions through a scheduler-driven entrypoint.
 
+## Run it locally
+
+```sh
+portless proxy start   # once (https://portless.sh)
+./run.sh               # backing services + API at https://api.cactus.localhost
+```
+
+`./run.sh down` stops the services and keeps their data; `./run.sh reset` deletes it.
+In another terminal, the CLI uses the admin token the script generated:
+
+```sh
+export CACTUS_API=https://api.cactus.localhost CACTUS_TOKEN=$(cat .cactus-dev/admin-token)
+cd cli && go run ./cmd/cactus help
+```
+
+OpenBao runs in dev mode, so secrets set with `cactus env set` are lost when it restarts.
+The end-to-end test is `devtools/smoke/smoke.sh` (stop `run.sh` first).
+
 ## Flow
 
 ### 1. Ingest source code
