@@ -51,7 +51,9 @@ SECRET_VALUE="sk_smoke_$$_topsecret"
 # the secret is set through the API once the project exists (cactus env set)
 
 log "building the python base image"
-docker build -q -t localhost:5001/cmaestro-python:3.12 "$ROOT/cmaestro-registry/dockerfiles/python3.12/base" >/dev/null
+# function images are built FROM the base image in the registry the API is configured with
+docker build -q -t localhost:15000/cmaestro-python:3.12 "$ROOT/cmaestro-registry/dockerfiles/python3.12/base" >/dev/null
+docker push -q localhost:15000/cmaestro-python:3.12 >/dev/null || fail "could not push the base image"
 
 log "building and starting the API"
 (cd "$ROOT/cmaestro-api" && go build -o "$WORK/api" ./cmd/api)
