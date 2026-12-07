@@ -69,7 +69,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		},
 		Discovery: discovery.Runtime{Detectors: []discovery.Detector{discovery.Go{}, discovery.Python{}}},
 		Lookup:    lookup.New(pyanalyzer.Analyzer{}),
-		Factory:   factory.New(pyfactory.Adapter{}),
+		Factory:   factory.New(pyfactory.Adapter{BaseImage: baseImage(registry)}),
 		Builder:   imagebuild.Idempotent{Index: ingest.Builds{Repo: repos.FunctionBuild}, Next: imagebuild.Docker{}},
 		Repository: func(project crn.CRN, _ string, function string) string {
 			return ingest.ImageRepository(registry, project, function)
@@ -241,4 +241,10 @@ func firstEnv(name, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// baseImage names the runtime base image in the platform registry, so function
+// images are built from, and pulled next to, the registry they are pushed to.
+func baseImage(registry string) func(runtimeID, version string) string {
+	return func(_, version string) string { return registry + "/cmaestro-python:" + version }
 }
