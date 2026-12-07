@@ -1,6 +1,7 @@
 # Throwaway infrastructure for the end-to-end smoke test.
-# Separate ports and a separate project name: it never touches a dev cluster.
-name: cactus-smoke
+# Separate ports, nothing shared with a dev cluster. The project name gives the
+# https://<service>.cactus.localhost names; the smoke test removes its volumes on exit.
+name: cactus
 services:
   postgres:
     image: postgres:17-alpine
@@ -19,6 +20,9 @@ services:
   registry:
     image: registry:3
     ports: ["15000:5000"]
+    # the docker daemon pushes here and only allows plain HTTP on localhost
+    labels:
+      portless.enable: "false"
   openbao:
     image: openbao/openbao:latest
     command: server -dev -dev-root-token-id=smoke -dev-listen-address=0.0.0.0:8200
