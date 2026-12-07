@@ -35,7 +35,7 @@ cleanup() {
   if [ -n "$API_PID" ]; then kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; fi
   if [ "$KEEP" = 0 ]; then
     compose down -v >/dev/null 2>&1 || true
-    docker ps -aq --filter name=cactus- | xargs -r docker rm -f >/dev/null 2>&1 || true
+    docker ps -aq --filter "name=^cactus-[0-9a-f]{8}-" | xargs -r docker rm -f >/dev/null 2>&1 || true
     rm -rf "$WORK"
   else
     echo "kept: infrastructure up, workdir $WORK"
