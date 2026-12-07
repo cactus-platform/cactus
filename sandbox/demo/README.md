@@ -15,6 +15,8 @@ export PATH="$PWD/bin:$PATH"
 | `text-tools` | several functions, input checks, error statuses |
 | `greeter-with-secrets` | environment variables and a secret |
 | `slugify` | a dependency from `requirements.txt` |
+| `recursion` | CPU-heavy recursion: Fibonacci (naive and memoized), N-queens |
+| `stress` | memory, CPU and the 30s timeout |
 
 ## Deploy and call
 
@@ -59,8 +61,33 @@ cactus logs --function greet                  # the token shows as ***
 
 The local secret store runs in dev mode: set the secret again after restarting the services.
 
+### recursion
+
+```sh
+cd sandbox/demo/recursion
+cactus deploy . --name recursion
+cactus invoke prod "fib?n=30"          # naive: compare compute_ms with n=32
+cactus invoke prod "fib_memo?n=900"    # memoized: much larger n, far less work
+cactus invoke prod "nqueens?n=10"
+```
+
+### stress
+
+```sh
+cd sandbox/demo/stress
+cactus deploy . --name stress
+cactus invoke prod "primes?limit=5000000"
+cactus invoke prod "memory?mb=200"
+cactus invoke prod "burn?seconds=3"
+cactus invoke prod "burn?seconds=40"   # answers 504 after 30s
+```
+
 ## Limits
 
 The demos use only what the published `cactuskit` (0.2.0) offers: `cactuize`, `ApiMethod`,
 `HttpStatus` and `make_res`. Controllers, `entries=[...]` and `Resources` exist in the
 cactuskit repository but are not released, so a function using them fails to start.
+
+`resources` in `cactus.yaml` (cpu, memory, timeout, concurrency) is checked but not applied
+yet: every function gets a 30s timeout and, locally, no memory or CPU limit. That is why the
+heavy demos cap their inputs.
