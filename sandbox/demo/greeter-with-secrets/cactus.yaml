@@ -1,0 +1,8 @@
+version: 1
+project: greeter-with-secrets
+environments:
+  prod: { branch: main }
+env:
+  prod:
+    GREETING: bonjour              # plain value
+    API_TOKEN: { secret: true }    # set with: cactus env set API_TOKEN
