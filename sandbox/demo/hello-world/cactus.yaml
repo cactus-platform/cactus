@@ -1,0 +1,4 @@
+version: 1
+project: hello-world
+environments:
+  prod: { branch: main }

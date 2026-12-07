@@ -1,3 +1,6 @@
 .env
 # local development state (admin token, built API)
 .cactus-dev/
+
+# local builds
+bin/
