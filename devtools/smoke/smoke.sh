@@ -7,10 +7,15 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 WORK="$(mktemp -d)"
-# The API honors $PORT (the portless convention); pick a free one so the smoke
-# test never collides with a dev server.
-API_PORT="${API_PORT:-$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')}"
-API="http://127.0.0.1:${API_PORT}"
+# Local services are reached by portless names (https://<service>.cactus-smoke.localhost);
+# portless gives each app its $PORT, so nothing collides with a dev server. Postgres and
+# Redis are not HTTP, and the docker daemon needs the registry on localhost: those keep ports.
+command -v portless >/dev/null 2>&1 || { echo "SMOKE FAILED: portless is required (https://portless.sh)" >&2; exit 1; }
+API="$(portless get api.cactus-smoke)"
+S3="$(portless get seaweedfs.cactus-smoke)"
+BAO="$(portless get openbao.cactus-smoke)"
+GITHUB="$(portless get github.cactus-smoke)"
+compose() { portless compose -f "$HERE/docker-compose.yaml" "$@"; }
 KEEP=0; [ "${1:-}" = "--keep" ] && KEEP=1
 API_PID=""
 ADMIN="smoke-admin-token-$$-0123456789abcdef"
@@ -25,7 +30,7 @@ cleanup() {
   if [ -n "$GH_PID" ]; then kill "$GH_PID" 2>/dev/null || true; fi
   if [ -n "$API_PID" ]; then kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; fi
   if [ "$KEEP" = 0 ]; then
-    docker compose -f "$HERE/docker-compose.yaml" down -v >/dev/null 2>&1 || true
+    compose down -v >/dev/null 2>&1 || true
     docker ps -aq --filter name=cactus- | xargs -r docker rm -f >/dev/null 2>&1 || true
     rm -rf "$WORK"
   else
@@ -41,12 +46,12 @@ wait_for() { # name, command...
 }
 
 log "starting infrastructure"
-docker compose -f "$HERE/docker-compose.yaml" up -d >/dev/null
-wait_for postgres docker compose -f "$HERE/docker-compose.yaml" exec -T postgres pg_isready -U smoke
-wait_for redis docker compose -f "$HERE/docker-compose.yaml" exec -T redis redis-cli ping
-wait_for seaweedfs curl -s -o /dev/null "http://127.0.0.1:18333/"
+compose up -d >/dev/null 2>&1 || fail "could not start the infrastructure (is the portless proxy running? portless proxy start)"
+wait_for postgres compose exec -T postgres pg_isready -U smoke
+wait_for redis compose exec -T redis redis-cli ping
+wait_for seaweedfs curl -sf -o /dev/null "$S3/"
 wait_for registry curl -sf "http://127.0.0.1:15000/v2/"
-wait_for openbao curl -sf "http://127.0.0.1:18200/v1/sys/health"
+wait_for openbao curl -sf "$BAO/v1/sys/health"
 SECRET_VALUE="sk_smoke_$$_topsecret"
 # the secret is set through the API once the project exists (cactus env set)
 
@@ -59,12 +64,12 @@ log "building and starting the API"
 (cd "$ROOT/cmaestro-api" && go build -o "$WORK/api" ./cmd/api)
 (
   cd "$WORK"
-  export CMAESTRO_ARTIFACT_ENDPOINT="http://127.0.0.1:18333" CMAESTRO_ARTIFACT_ACCESS_KEY=smoke CMAESTRO_ARTIFACT_SECRET_KEY=smoke
+  export CMAESTRO_ARTIFACT_ENDPOINT="$S3" CMAESTRO_ARTIFACT_ACCESS_KEY=smoke CMAESTRO_ARTIFACT_SECRET_KEY=smoke
   export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=15432 CMAESTRO_SQL_USER=smoke CMAESTRO_SQL_PASSWD=smoke
   export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:16379 CMAESTRO_KEYVAL_USERNAME=smoke CMAESTRO_KEYVAL_PASSWORD=smoke
-  export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000 PORT="$API_PORT"
-  export CMAESTRO_OPENBAO_ADDR=http://127.0.0.1:18200 CMAESTRO_ADMIN_TOKEN="$ADMIN" CMAESTRO_GITHUB_API=http://127.0.0.1:18900 CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
-  exec ./api >api.log 2>&1
+  export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000
+  export CMAESTRO_OPENBAO_ADDR="$BAO" CMAESTRO_ADMIN_TOKEN="$ADMIN" CMAESTRO_GITHUB_API="$GITHUB" CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
+  exec portless api.cactus-smoke ./api >api.log 2>&1
 ) &
 API_PID=$!
 wait_for api curl -sf "$API/healthz"
@@ -151,7 +156,7 @@ sed -i.bak 's/^    GREETING: bonjour$/    GREETING: bonjour\n    FEATURE_X: { fr
 printf 'env_connectors:\n  gh: { type: github }\n' >>"$GIT_SRC/cactus.yaml"
 (cd "$WORK/git-src" && zip -qr "$WORK/commit.zip" .)
 cat >"$WORK/fakegithub.py" <<PY
-import http.server, sys
+import http.server, os, sys
 data = open(sys.argv[1], "rb").read()
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
@@ -168,14 +173,14 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200 if "/zipball/" in self.path else 404); self.end_headers()
         if "/zipball/" in self.path: self.wfile.write(data)
     def log_message(self, *a): pass
-http.server.HTTPServer(("127.0.0.1", 18900), H).serve_forever()
+http.server.HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
 PY
-python3 "$WORK/fakegithub.py" "$WORK/commit.zip" "$WORK/statuses.log" & GH_PID=$!
-sleep 1
+portless github.cactus-smoke python3 "$WORK/fakegithub.py" "$WORK/commit.zip" "$WORK/statuses.log" >"$WORK/github.log" 2>&1 & GH_PID=$!
+wait_for "fake github" curl -sf -o /dev/null "$GITHUB/zipball/ready" # -f: portless itself answers 404 before the app registers
 curl -sf -H "$AUTHH" -X PUT -d '{"provider":"github","owner":"acme","name":"smoke"}' "$API/api/v1/bindings/$REPO" >/dev/null || fail "binding rejected"
 HOOK_SECRET="whsec_$$"
-curl -sf -H "X-Vault-Token: smoke" -X POST -d '{"data":{"value":"ghp_smoke"}}' "http://127.0.0.1:18200/v1/secret/data/$REPO/sync/token" >/dev/null || fail "could not store the repository token"
-curl -sf -H "X-Vault-Token: smoke" -X POST -d "{\"data\":{\"value\":\"$HOOK_SECRET\"}}" "http://127.0.0.1:18200/v1/secret/data/$REPO/sync/webhook-secret" >/dev/null || fail "could not store the webhook secret"
+curl -sf -H "X-Vault-Token: smoke" -X POST -d '{"data":{"value":"ghp_smoke"}}' "$BAO/v1/secret/data/$REPO/sync/token" >/dev/null || fail "could not store the repository token"
+curl -sf -H "X-Vault-Token: smoke" -X POST -d "{\"data\":{\"value\":\"$HOOK_SECRET\"}}" "$BAO/v1/secret/data/$REPO/sync/webhook-secret" >/dev/null || fail "could not store the webhook secret"
 PUSH='{"ref":"refs/heads/main","after":"0123456789abcdef","repository":{"full_name":"acme/smoke"}}'
 SIG="sha256=$(printf '%s' "$PUSH" | openssl dgst -sha256 -hmac "$HOOK_SECRET" | awk '{print $NF}')"
 hook() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-GitHub-Event: push" -H "X-GitHub-Delivery: $1" -H "X-Hub-Signature-256: $2" -d "$PUSH" "$API/api/v1/hooks/github"; }

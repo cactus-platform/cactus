@@ -7,21 +7,34 @@ ports, nothing shared with a dev cluster), builds and starts the API, uploads
 functions through `/run/{project}/{alias}/...`. Everything is removed on exit
 (`--keep` leaves it up).
 
-Needs docker with compose, go, curl, zip and python3, plus network access for
-`pip install cactuskit` during the image build.
+Needs docker with compose, go, curl, zip, python3 and
+[portless](https://portless.sh) with its proxy running (`portless proxy start`),
+plus network access for `pip install cactuskit` during the image build.
 
 ## Local development with portless
 
-The API listens on `$PORT` (8080 when unset), so it runs behind
-[portless](https://portless.sh) with a stable named URL instead of a port:
+Local services are reached by name, not by port:
+
+| Service | URL |
+|---|---|
+| API | `https://api.cactus-smoke.localhost` |
+| SeaweedFS (S3) | `https://seaweedfs.cactus-smoke.localhost` |
+| OpenBao | `https://openbao.cactus-smoke.localhost` |
+| Fake GitHub | `https://github.cactus-smoke.localhost` |
+
+Postgres (15432) and Redis (16379) are not HTTP. The registry stays on
+`localhost:15000` because the docker daemon only allows plain HTTP on localhost.
+
+To run the API by itself during development (it listens on `$PORT`):
 
 ```sh
 cd cmaestro-api
-portless cactus-api go run ./cmd/api
-# then e.g. http://cactus-api.localhost/healthz, see `portless list` for the exact URL
+portless api.cactus go run ./cmd/api   # https://api.cactus.localhost
 ```
 
-The smoke script picks a free `PORT` itself so it never collides with that.
+The registry it uses (`CMAESTRO_REGISTRY_ENDPOINT`, `localhost:5001` by default)
+must hold the runtime base image `cmaestro-python:3.12`, which function images are
+built from.
 
 ## Authentication
 
