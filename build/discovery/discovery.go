@@ -4,6 +4,7 @@ package discovery
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"path"
 	"strings"
@@ -33,13 +34,21 @@ type Runtime struct {
 	Detectors []Detector
 }
 
-// Discover finds the runtime of fsys. A non-empty hint ("python3.12") overrides
-// the detected version/id but not the language.
+// Discover finds the runtime of fsys. A non-empty hint ("python3.12") chooses
+// the language, so a tree holding several is not decided by detector order, and
+// overrides the detected version/id.
 func (r Runtime) Discover(fsys fs.FS, root, hint string) (RuntimeSpec, error) {
 	if root == "" {
 		root = "."
 	}
+	lang, version := splitHint(hint)
+	if hint != "" && !r.knows(lang) {
+		return RuntimeSpec{}, fmt.Errorf("%w: runtime %q is not supported", ErrUnknownRuntime, hint)
+	}
 	for _, d := range r.Detectors {
+		if hint != "" && d.Language() != lang {
+			continue
+		}
 		spec, ok, err := d.Detect(fsys, root)
 		if err != nil {
 			return RuntimeSpec{}, err
@@ -48,14 +57,21 @@ func (r Runtime) Discover(fsys fs.FS, root, hint string) (RuntimeSpec, error) {
 			continue
 		}
 		spec.Root = root
-		if hint != "" {
-			if lang, ver := splitHint(hint); lang == spec.Language {
-				spec.Version, spec.ID = ver, hint
-			}
+		if version != "" {
+			spec.Version, spec.ID = version, hint
 		}
 		return spec, nil
 	}
 	return RuntimeSpec{}, ErrUnknownRuntime
+}
+
+func (r Runtime) knows(language string) bool {
+	for _, d := range r.Detectors {
+		if d.Language() == language {
+			return true
+		}
+	}
+	return false
 }
 
 func splitHint(h string) (lang, version string) {

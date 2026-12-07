@@ -24,6 +24,8 @@ Usage:
 Commands:
   deploy [dir]            zip a directory, upload it and follow the build (--name for a new project)
   status                  show the build status of the project
+  list                    show the environments of the project and their functions
+  project list|create|edit|delete  manage projects (delete needs an admin token)
   logs                    show function logs (-f to follow live)
   invoke <alias> <path>   call a function (alias: prod, a tag, or preview/<owner>/<name>/<pr>)
   bind <owner>/<repo>     bind the project to a GitHub repository, so pushes deploy it
@@ -73,6 +75,10 @@ func (a *app) run(ctx context.Context, args []string) int {
 	switch cmd {
 	case "deploy":
 		err = a.deploy(ctx, cl, rest)
+	case "list":
+		err = a.list(ctx, cl, rest)
+	case "project":
+		err = a.projectCmd(ctx, cl, rest)
 	case "status":
 		err = a.status(ctx, cl, rest)
 	case "logs":

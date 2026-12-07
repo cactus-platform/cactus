@@ -17,6 +17,10 @@ export CACTUS_API=https://api.cactus.localhost CACTUS_TOKEN=$(cat .cactus-dev/ad
 cd cli && go run ./cmd/cactus help
 ```
 
+Manage projects with `cactus project list|create|edit|delete` and see what one serves with
+`cactus list`. The API docs are at <https://api.cactus.localhost/docs>; paste a token in
+**Authorize** to try the calls.
+
 OpenBao runs in dev mode, so secrets set with `cactus env set` are lost when it restarts.
 The end-to-end test is `devtools/smoke/smoke.sh` (stop `run.sh` first).
 

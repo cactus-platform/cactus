@@ -304,3 +304,17 @@ func TestPoolRetireAndSweep(t *testing.T) {
 		t.Fatalf("sweep: b=%d c=%d", pool.Idle("fn@b#v1"), pool.Idle("fn@c#v1"))
 	}
 }
+
+func TestPathParamsReachTheFunction(t *testing.T) {
+	inst, err := ProcessProvider{}.Launch(context.Background(), spec(t, "C.echo", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Close()
+	ev := event("p", `{"x":"from-payload"}`, false)
+	ev.Params = map[string]string{"x": "from-path"} // the path wins over the payload
+	res, err := inst.Invoke(context.Background(), ev)
+	if err != nil || !strings.Contains(string(res.Payload), "from-path") {
+		t.Fatalf("res = %s %+v, %v", res.Payload, res.Error, err)
+	}
+}

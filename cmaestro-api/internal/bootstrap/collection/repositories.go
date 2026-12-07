@@ -14,6 +14,7 @@ type Repositories struct {
 	Catalog       coreRepositories.CatalogRepository
 	Binding       coreRepositories.BindingRepository
 	Token         coreRepositories.TokenRepository
+	Project       coreRepositories.ProjectRepository
 }
 
 func NewRepositories(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns *Connections) (*Repositories, error) {
@@ -24,5 +25,6 @@ func NewRepositories(ctx context.Context, runtimeConfig *config.RuntimeConfig, c
 		Catalog:       coreRepositories.NewCatalogRepository(conns.SQL),
 		Binding:       coreRepositories.NewBindingRepository(conns.SQL),
 		Token:         coreRepositories.NewTokenRepository(conns.SQL),
+		Project:       coreRepositories.NewProjectRepository(conns.SQL),
 	}, nil
 }

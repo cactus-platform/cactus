@@ -1,0 +1,293 @@
+package repositories
+
+import (
+	"cmaestro-api/internal/api/transport/http/response"
+	"cmaestro-api/internal/auth"
+	"cmaestro-api/internal/bootstrap"
+	"cmaestro-api/internal/ingest"
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/cactus-platform/cactus/catalog"
+	"github.com/cactus-platform/cactus/id/crn"
+	"github.com/cactus-platform/cactus/secrets/envconn"
+	"github.com/cactus-platform/cactus/serve/endpoint"
+	"github.com/cactus-platform/cactus/serve/invoke"
+	"github.com/cactus-platform/cmaestro-core/models"
+	coreRepositories "github.com/cactus-platform/cmaestro-core/repositories"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+)
+
+// StatusEmpty is the status of a project that has no code yet.
+const StatusEmpty = "empty"
+
+const maxProjectName = 100
+
+// Projects serves the project lifecycle: create without code, rename, delete,
+// and the listing of what a project currently serves.
+type Projects struct {
+	Repositories interface {
+		Create(ctx context.Context, repository *models.Repository) error
+		Get(ctx context.Context, id uuid.UUID) (*models.Repository, error)
+	}
+	Records coreRepositories.ProjectRepository
+	Ingest  interface {
+		Delete(ctx context.Context, repository *models.Repository) error
+	}
+	Catalog catalog.Store
+	// Secrets, Archives and Instances are what a deletion cleans up besides the records.
+	Secrets  envconn.Registry
+	Archives interface {
+		DeletePrefix(ctx context.Context, prefix string) (int, error)
+	}
+	Instances interface{ RetireProject(project crn.CRN) }
+}
+
+func newProjects(app *bootstrap.App) *Projects {
+	return &Projects{
+		Repositories: app.Services.Repository,
+		Records:      app.Repositories.Project,
+		Ingest:       app.Services.Ingest,
+		Catalog:      app.Services.Catalog.Store,
+		Secrets:      app.Services.Secrets,
+		Archives:     app.Connections.ArtifactStore,
+		Instances:    app.Services.Invoker,
+	}
+}
+
+func fail(w http.ResponseWriter, status int, code, msg string) {
+	response.Fail(w, response.APIError{Status: status, Code: code, Message: msg})
+}
+
+func internal(w http.ResponseWriter, what string, err error) {
+	log.Printf("projects: %s: %v", what, err)
+	response.Fail(w, response.ErrInternalServer)
+}
+
+func caller(r *http.Request) string {
+	if p := auth.From(r.Context()); p != nil {
+		return p.Name
+	}
+	return "?"
+}
+
+// readName decodes {"name": "..."} and checks it is free for project except.
+func (h *Projects) readName(w http.ResponseWriter, r *http.Request, except uuid.UUID) (string, bool) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+		fail(w, http.StatusBadRequest, "invalid_body", `Send {"name": "..."}`)
+		return "", false
+	}
+	name := strings.TrimSpace(in.Name)
+	// A name shaped like an id would be ambiguous wherever either is accepted.
+	if _, err := uuid.Parse(name); err == nil || name == "" || len(name) > maxProjectName || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		fail(w, http.StatusBadRequest, "invalid_name", "Names are 1 to 100 printable characters and are not a UUID")
+		return "", false
+	}
+	taken, err := h.Records.NameTaken(r.Context(), name, except)
+	if err != nil {
+		internal(w, "checking the name", err)
+		return "", false
+	}
+	if taken {
+		fail(w, http.StatusConflict, "name_taken", "Another project already has that name")
+		return "", false
+	}
+	return name, true
+}
+
+// project loads the project named by the {id} path parameter.
+func (h *Projects) project(w http.ResponseWriter, r *http.Request) (*models.Repository, bool) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, "invalid_repository_id", "Invalid repository ID")
+		return nil, false
+	}
+	repository, err := h.Repositories.Get(r.Context(), id)
+	if errors.Is(err, coreRepositories.ErrRepositoryNotFound) {
+		fail(w, http.StatusNotFound, "repository_not_found", "Repository not found")
+		return nil, false
+	}
+	if err != nil {
+		internal(w, "lookup", err)
+		return nil, false
+	}
+	return repository, true
+}
+
+// CreateEmpty handles POST / with {"name": "..."}: a project without code yet,
+// so that it can be configured (secrets, git binding) before the first deploy.
+func (h *Projects) CreateEmpty(w http.ResponseWriter, r *http.Request) {
+	if p := auth.From(r.Context()); p != nil && p.Restricted() {
+		fail(w, http.StatusForbidden, "forbidden", "A token restricted to one project cannot create another")
+		return
+	}
+	name, ok := h.readName(w, r, uuid.Nil)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	repository := &models.Repository{ID: uuid.New(), Name: name, Status: StatusEmpty, CreatedAt: now, UpdatedAt: now}
+	if err := h.Repositories.Create(r.Context(), repository); err != nil {
+		internal(w, "create", err)
+		return
+	}
+	log.Printf("projects: %s created %s (%q)", caller(r), repository.ID, name)
+	response.Created(w, map[string]any{"status": repository.Status, "repository": repository})
+}
+
+// Rename handles PATCH /{id} with {"name": "..."}.
+func (h *Projects) Rename(w http.ResponseWriter, r *http.Request) {
+	repository, ok := h.project(w, r)
+	if !ok {
+		return
+	}
+	name, ok := h.readName(w, r, repository.ID)
+	if !ok {
+		return
+	}
+	err := h.Records.Rename(r.Context(), repository.ID, name)
+	if errors.Is(err, coreRepositories.ErrRepositoryNameTaken) {
+		fail(w, http.StatusConflict, "name_taken", "Another project already has that name")
+		return
+	}
+	if err != nil {
+		internal(w, "rename", err)
+		return
+	}
+	log.Printf("projects: %s renamed %s from %q to %q", caller(r), repository.ID, repository.Name, name)
+	repository.Name = name
+	response.OK(w, repository)
+}
+
+// Delete handles DELETE /{id}. Secrets and archives go first and the records
+// last, so a deletion that fails half way can simply be run again. A project
+// being built is refused unless ?force=true (a build that died with the API
+// would otherwise block deletion forever).
+func (h *Projects) Delete(w http.ResponseWriter, r *http.Request) {
+	repository, ok := h.project(w, r)
+	if !ok {
+		return
+	}
+	building := repository.Status == string(models.IngestStatusPending) || repository.Status == string(ingest.StatusBuilding)
+	if building && r.URL.Query().Get("force") != "true" {
+		fail(w, http.StatusConflict, "build_in_progress", "A build is running: wait for it to finish, or force the deletion")
+		return
+	}
+	id := repository.ID
+	project := ingest.ProjectCRN(id)
+
+	secrets := 0
+	if c, err := h.Secrets.Get(envconn.DefaultConnector); err == nil {
+		if purger, ok := c.(envconn.Purger); ok {
+			if secrets, err = purger.Purge(r.Context(), id.String()); err != nil {
+				internal(w, "deleting secrets", err)
+				return
+			}
+		}
+	}
+	for _, prefix := range []string{
+		"uploads/repositories/" + id.String(),
+		"changes/" + project.Tenant.String() + "/" + id.String(),
+	} {
+		if _, err := h.Archives.DeletePrefix(r.Context(), prefix); err != nil {
+			internal(w, "deleting archives", err)
+			return
+		}
+	}
+	if err := h.Records.Delete(r.Context(), id); err != nil {
+		internal(w, "deleting records", err)
+		return
+	}
+	// The project is gone from here on: what is left cannot fail the request.
+	if err := h.Ingest.Delete(r.Context(), repository); err != nil {
+		log.Printf("projects: %s: forgetting the build status: %v", id, err)
+	}
+	h.Instances.RetireProject(project)
+	log.Printf("projects: %s deleted %s (%q, secrets removed: %d)", caller(r), id, repository.Name, secrets)
+	response.OK(w, map[string]any{"id": id, "name": repository.Name, "secrets_removed": secrets})
+}
+
+type environmentView struct {
+	Name      string         `json:"name"`
+	Kind      string         `json:"kind"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	ExpiresAt *time.Time     `json:"expires_at,omitempty"`
+	Functions []functionView `json:"functions"`
+}
+
+type functionView struct {
+	Name   string   `json:"name"`
+	Routes []string `json:"routes"` // "GET /orders/{id}", relative to the environment
+}
+
+// Environments handles GET /{id}/environments: the environments, tags and
+// previews of a project and the functions each one serves.
+func (h *Projects) Environments(w http.ResponseWriter, r *http.Request) {
+	repository, ok := h.project(w, r)
+	if !ok {
+		return
+	}
+	aliases, err := h.Records.ListAliases(r.Context(), repository.ID)
+	if err != nil {
+		internal(w, "listing environments", err)
+		return
+	}
+	project := ingest.ProjectCRN(repository.ID)
+	out := make([]environmentView, 0, len(aliases))
+	for _, a := range aliases {
+		view := environmentView{Name: a.Name, Kind: a.Kind, UpdatedAt: a.UpdatedAt, ExpiresAt: a.ExpiresAt}
+		view.Functions, err = h.functions(r.Context(), project, a.Name)
+		if err != nil {
+			internal(w, "reading environment "+a.Name, err)
+			return
+		}
+		out = append(out, view)
+	}
+	response.OK(w, out)
+}
+
+func (h *Projects) functions(ctx context.Context, project crn.CRN, name string) ([]functionView, error) {
+	alias, err := h.Catalog.Alias(ctx, project, name)
+	if err != nil {
+		return nil, err
+	}
+	release, err := h.Catalog.Release(ctx, alias.Release)
+	if err != nil {
+		return nil, err
+	}
+	targets, err := invoke.CatalogTargets{Store: h.Catalog}.Targets(ctx, release)
+	if err != nil {
+		return nil, err
+	}
+	table, err := endpoint.Compile(targets)
+	if err != nil {
+		return nil, err
+	}
+	routes := map[string][]string{}
+	for _, route := range table.Routes() {
+		fn := route.Target.Spec.Name
+		routes[fn] = append(routes[fn], route.Method+" "+route.Pattern)
+	}
+	out := make([]functionView, 0, len(targets))
+	for _, t := range targets {
+		found := routes[t.Spec.Name]
+		sort.Strings(found)
+		if found == nil {
+			found = []string{}
+		}
+		out = append(out, functionView{Name: t.Spec.Name, Routes: found})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}

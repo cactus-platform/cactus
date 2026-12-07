@@ -13,11 +13,26 @@ import (
 )
 
 type document struct {
-	OpenAPI string                           `json:"openapi"`
-	Info    info                             `json:"info"`
-	Servers []server                         `json:"servers"`
-	Paths   map[string]map[string]*operation `json:"paths"`
+	OpenAPI    string                           `json:"openapi"`
+	Info       info                             `json:"info"`
+	Servers    []server                         `json:"servers"`
+	Components components                       `json:"components"`
+	Security   []map[string][]string            `json:"security"`
+	Paths      map[string]map[string]*operation `json:"paths"`
 }
+
+type components struct {
+	SecuritySchemes map[string]securityScheme `json:"securitySchemes"`
+}
+
+type securityScheme struct {
+	Type        string `json:"type"`
+	Scheme      string `json:"scheme"`
+	Description string `json:"description"`
+}
+
+// tokenScheme names the bearer token scheme every operation uses.
+const tokenScheme = "apiToken"
 
 type info struct {
 	Title       string `json:"title"`
@@ -179,7 +194,11 @@ func buildDocument(router chi.Routes) (document, error) {
 			Description: "OpenAPI specification for the Cmaestro API.",
 		},
 		Servers: []server{{URL: "/"}},
-		Paths:   resultPaths,
+		Components: components{SecuritySchemes: map[string]securityScheme{
+			tokenScheme: {Type: "http", Scheme: "bearer", Description: "A Cactus API token (cact_...) or the bootstrap admin token. Paste the token only, without \"Bearer\"."},
+		}},
+		Security: []map[string][]string{{tokenScheme: {}}},
+		Paths:    resultPaths,
 	}, nil
 }
 
@@ -288,7 +307,10 @@ func JSON(router chi.Routes) http.HandlerFunc {
 	}
 }
 
-// UI serves a minimal Swagger UI page backed by the local OpenAPI document.
+// UI serves a minimal Swagger UI page backed by the local OpenAPI document. Its
+// Authorize button takes the API token that "Try it out" then sends. The token is
+// kept in memory only, and the scripts that can read it are pinned by version and
+// integrity hash.
 func UI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -298,7 +320,8 @@ func UI(w http.ResponseWriter, r *http.Request) {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Cmaestro API Docs</title>
-    <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+    <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.36.0/swagger-ui.css"
+      integrity="sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc" crossorigin="anonymous" />
     <style>
       body { margin: 0; background: #0f172a; }
       #swagger-ui { background: white; }
@@ -306,7 +329,8 @@ func UI(w http.ResponseWriter, r *http.Request) {
   </head>
   <body>
     <div id="swagger-ui"></div>
-    <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+    <script src="https://unpkg.com/swagger-ui-dist@5.36.0/swagger-ui-bundle.js"
+      integrity="sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+" crossorigin="anonymous"></script>
     <script>
       window.onload = () => {
         window.ui = SwaggerUIBundle({

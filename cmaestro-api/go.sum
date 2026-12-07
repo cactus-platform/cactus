@@ -64,6 +64,8 @@ github.com/cactus-platform/cmaestro-core v1.14.0 h1:MHzblLMY7BCimebT2lx3oHItu/nc
 github.com/cactus-platform/cmaestro-core v1.14.0/go.mod h1:bVxqC5Sz2Zgve8dARJQklybaeBWh3TOD3DmTFxUlVj8=
 github.com/cactus-platform/cmaestro-core v1.15.0 h1:9PSKl4+WDZxFfzmdDQF0vFba6KNeYVf7pBPUXvDEUao=
 github.com/cactus-platform/cmaestro-core v1.15.0/go.mod h1:bVxqC5Sz2Zgve8dARJQklybaeBWh3TOD3DmTFxUlVj8=
+github.com/cactus-platform/cmaestro-core v1.16.0 h1:evlJvcQugFSxw9lI2+CeBJ/hdfZRCsSGCgy5RCyrwug=
+github.com/cactus-platform/cmaestro-core v1.16.0/go.mod h1:bVxqC5Sz2Zgve8dARJQklybaeBWh3TOD3DmTFxUlVj8=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/creack/pty v1.1.9/go.mod h1:oKZEueFk5CKHvIhNR5MUki03XCEU+Q6VDXinZuGJ33E=

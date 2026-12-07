@@ -272,6 +272,43 @@ OUT="$($CACTUS invoke --project "$REPO" prod "hello?name=zip" 2>/dev/null)"
 printf '%s' "$OUT" | grep -q '"hello": "zip"' || fail "the zip revision is not serving: $OUT"
 echo "cactus: status, invoke, logs and deploy work -> $OUT"
 
+log "project lifecycle"
+PNAME="smoke-life-$$"
+PID_="$($CACTUS project create "$PNAME" 2>/dev/null)" || fail "project create"
+$CACTUS project list | grep -q "$PID_.*$PNAME.*empty" || fail "a new project must be listed as empty: $($CACTUS project list)"
+[ "$(code -H "$AUTHH" -H 'Content-Type: application/json' -d "{\"name\":\"$PNAME\"}" "$API/api/v1/repositories/")" = 409 ] || fail "a duplicate name must be 409"
+# an empty project can be given its secret first, so the first deploy succeeds
+printf 'life-secret' | $CACTUS env set --project "$PID_" --env prod API_KEY >/dev/null || fail "env set on an empty project"
+cp -R "$HERE/app" "$WORK/life-app"
+$CACTUS deploy "$WORK/life-app" --project "$PID_" >"$WORK/life.out" 2>&1 || { cat "$WORK/life.out"; fail "deploy to a created project"; }
+LISTED="$($CACTUS list --project "$PID_")" || fail "cactus list"
+echo "$LISTED"
+printf '%s\n' "$LISTED" | grep -q 'prod .*hello .*GET /hello' || fail "cactus list must show the routes of prod"
+$CACTUS project edit "$PNAME" --name "$PNAME-renamed" >/dev/null || fail "project edit"
+[ "$(code "$API/run/$PID_/prod/hello")" = 200 ] || fail "a renamed project must keep serving"
+LT="$($CACTUS token create --name smoke-life --scopes deploy --project "$PID_" 2>/dev/null)" || fail "token create"
+[ "$(code -X DELETE -H "Authorization: Bearer $LT" "$API/api/v1/repositories/$PID_")" = 403 ] || fail "deleting needs an admin token"
+echo "wrong" | $CACTUS project delete "$PID_" >/dev/null 2>&1 && fail "a wrong confirmation must not delete"
+[ "$(code "$API/run/$PID_/prod/hello")" = 200 ] || fail "the project must survive a wrong confirmation"
+echo "$PNAME-renamed" | $CACTUS project delete "$PID_" 2>/dev/null || fail "project delete"
+[ "$(code "$API/run/$PID_/prod/hello")" = 404 ] || fail "a deleted project must stop answering"
+[ "$(code -H "$AUTHH" "$API/api/v1/repositories/$PID_")" = 404 ] || fail "a deleted project must be gone"
+[ "$(code -H "Authorization: Bearer $LT" "$API/api/v1/repositories/$PID_")" = 401 ] || fail "its tokens must be revoked"
+[ "$(code -H 'X-Vault-Token: smoke' "$BAO/v1/secret/metadata/$PID_?list=true")" = 404 ] || fail "its secrets must be gone"
+sql() { compose exec -T postgres psql -U smoke -d platform.cmaestro -tAc "$1" | tr -d '[:space:]'; }
+LEFT="$(sql "select (select count(*) from repositories where id='$PID_') + (select count(*) from artifacts where repository_id='$PID_') + (select count(*) from changes where project_id='$PID_') + (select count(*) from catalog_functions where project_id='$PID_') + (select count(*) from catalog_releases where project_id='$PID_') + (select count(*) from catalog_aliases where project_id='$PID_') + (select count(*) from function_builds where repository like '%/$PID_/%')")"
+[ "$LEFT" = 0 ] || fail "records left after deletion: $LEFT"
+[ "$(sql "select count(*) from catalog_aliases where project_id='$REPO'")" != 0 ] || fail "another project must be untouched"
+KEYS="$(for B in $(curl -sf "$S3/" | grep -o '<Name>[^<]*' | sed 's/<Name>//'); do curl -sf "$S3/$B?list-type=2" | grep -o '<Key>[^<]*'; done || true)"
+# the other project's archives prove that the listing sees archives at all
+printf '%s' "$KEYS" | grep -q "$REPO" || fail "could not list the archives: $KEYS"
+if printf '%s' "$KEYS" | grep -q "$PID_"; then fail "archives left after deletion: $KEYS"; fi
+echo "project: create, configure, deploy, list, rename and delete work; nothing left behind"
+
+log "api docs"
+curl -sf "$API/openapi.json" | grep -q '"securitySchemes":{"apiToken"' || fail "the docs must offer a token input"
+echo "openapi.json declares the API token"
+
 log "invocation log"
 grep '^.*invoke ' "$WORK/api.log" | tail -5 || true
 echo
