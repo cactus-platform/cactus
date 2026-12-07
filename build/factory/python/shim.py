@@ -2,7 +2,9 @@
 
 Protocol (newline-delimited JSON on stdin/stdout, logs on stderr; user stdout is
 redirected to stderr so print() shows up as logs):
-  in : {"id": "...", "payload": {...}, "headers": {...}, "debug": false}
+  in : {"id": "...", "payload": {...}, "headers": {...}, "params": {...}, "debug": false}
+       params are the path parameters of the route; they are passed to the function
+       as arguments and win over a payload key of the same name.
   out: {"id": "...", "status": 200, "payload": ..., "error": null, "handler_ms": 1.2}
 A first line {"ready": true, "init_ms": 12.3} is written once the function is loaded.
 A line {"ping": true} is answered with the same ready line again: a client that
@@ -62,7 +64,8 @@ def main():
         start = time.perf_counter()
         try:
             payload = ev.get("payload")
-            kwargs = payload if isinstance(payload, dict) else {}
+            kwargs = dict(payload) if isinstance(payload, dict) else {}
+            kwargs.update(ev.get("params") or {})
             status, body = unwrap(fn(**kwargs))
             res = {"id": ev.get("id"), "status": status, "payload": body, "error": None}
         except Exception as e:  # sanitized unless debug is on

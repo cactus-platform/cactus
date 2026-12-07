@@ -45,10 +45,22 @@ func TestDiscoverUnknown(t *testing.T) {
 	}
 }
 
-func TestHintOfOtherLanguageIgnored(t *testing.T) {
-	fsys := fstest.MapFS{"app.py": {}}
-	got, _ := rt().Discover(fsys, "", "go1.23")
-	if got.ID != "python3.12" {
-		t.Fatalf("hint for another language must be ignored: %+v", got)
+func TestHintChoosesTheLanguage(t *testing.T) {
+	fsys := fstest.MapFS{"go.mod": {Data: []byte("module x\n\ngo 1.23\n")}, "app.py": {}}
+	got, err := rt().Discover(fsys, "", "python3.12")
+	if err != nil || got.Language != "python" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	// a bare language keeps the detected version
+	if got, err = rt().Discover(fsys, "", "go"); err != nil || got.ID != "go1.23" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+func TestHintWithoutMatchingSourceOrSupport(t *testing.T) {
+	for _, hint := range []string{"go1.23", "ruby3.3"} {
+		if _, err := rt().Discover(fstest.MapFS{"app.py": {}}, "", hint); !errors.Is(err, ErrUnknownRuntime) {
+			t.Fatalf("hint %q: err = %v", hint, err)
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"cmaestro-api/internal/api/transport/http/docs"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
+	"mime"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -11,6 +12,7 @@ import (
 
 func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 	h := NewHandler(app)
+	p := newProjects(app)
 	g := app.Services.Guard
 
 	docs.Register("GET", basePath, docs.RouteMeta{
@@ -26,10 +28,11 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 	})
 
 	docs.Register("POST", basePath, docs.RouteMeta{
-		Summary: "Create a repository artifact upload",
+		Summary: "Create a project: upload code (multipart), or create it empty (JSON)",
 		RequestBody: &docs.RequestBody{
 			Required: true,
 			Content: map[string]docs.Content{
+				"application/json": {Schema: nameSchema},
 				"multipart/form-data": {
 					Schema: docs.Schema{
 						AnyOf: []docs.Schema{
@@ -69,9 +72,52 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 		},
 	})
 
+	docs.Register("PATCH", basePath+"/{id}", docs.RouteMeta{
+		Summary:     "Rename a project",
+		RequestBody: &docs.RequestBody{Required: true, Content: map[string]docs.Content{"application/json": {Schema: nameSchema}}},
+		Responses: map[string]docs.Response{
+			"200": {Description: "Project renamed"},
+			"404": {Description: "Repository not found"},
+			"409": {Description: "Name already taken"},
+		},
+	})
+
+	docs.Register("DELETE", basePath+"/{id}", docs.RouteMeta{
+		Summary: "Delete a project and everything it owns (admin; ?force=true during a build)",
+		Responses: map[string]docs.Response{
+			"200": {Description: "Project deleted"},
+			"404": {Description: "Repository not found"},
+			"409": {Description: "A build is running"},
+		},
+	})
+
+	docs.Register("GET", basePath+"/{id}/environments", docs.RouteMeta{
+		Summary: "List the environments of a project and their functions",
+		Responses: map[string]docs.Response{
+			"200": {Description: "Environments, tags and previews"},
+			"404": {Description: "Repository not found"},
+		},
+	})
+
 	r.With(g.Require(auth.ScopeDeploy)).Get("/", h.List)
 	r.With(g.RequireProject(auth.ScopeDeploy, idParam)).Get("/{id}", h.Get)
-	r.With(g.RequireScope(auth.ScopeDeploy)).Post("/", h.Create) // the handler checks the project
+	r.With(g.RequireScope(auth.ScopeDeploy)).Post("/", byContentType(p.CreateEmpty, h.Create)) // the handlers check the project
+	r.With(g.RequireProject(auth.ScopeDeploy, idParam)).Patch("/{id}", p.Rename)
+	r.With(g.RequireProject(auth.ScopeAdmin, idParam)).Delete("/{id}", p.Delete)
+	r.With(g.RequireProject(auth.ScopeDeploy, idParam)).Get("/{id}/environments", p.Environments)
+}
+
+var nameSchema = docs.Schema{Type: "object", Required: []string{"name"}, Properties: map[string]docs.Schema{"name": {Type: "string"}}}
+
+// byContentType sends JSON bodies to onJSON and everything else (uploads) to other.
+func byContentType(onJSON, other http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); kind == "application/json" {
+			onJSON(w, r)
+			return
+		}
+		other(w, r)
+	}
 }
 
 func idParam(r *http.Request) string { return chi.URLParam(r, "id") }

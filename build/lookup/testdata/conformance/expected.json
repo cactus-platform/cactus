@@ -1,0 +1,9 @@
+[
+  {"name": "hello", "args": [{"name": "name", "type": "string", "required": false}],
+   "entries": [{"kind": "http", "params": {"method": "GET", "path": "/"}}], "resources": {}},
+  {"name": "create", "args": [{"name": "order", "type": "object", "required": true}],
+   "entries": [{"kind": "http", "params": {"method": "POST", "path": "/"}}], "resources": {}},
+  {"name": "item", "args": [{"name": "id", "type": "string", "required": true}],
+   "entries": [{"kind": "http", "params": {"method": "GET", "path": "/{id}"}}],
+   "resources": {"memory": "512Mi", "timeout": "10s"}}
+]

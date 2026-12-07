@@ -24,7 +24,7 @@ type Event struct {
 	Alias    string            `json:"alias"`
 	Payload  json.RawMessage   `json:"payload,omitempty"`
 	Headers  map[string]string `json:"headers,omitempty"`
-	Params   map[string]string `json:"params,omitempty"` // path parameters, query values
+	Params   map[string]string `json:"params,omitempty"` // path parameters
 	Identity string            `json:"identity,omitempty"`
 	TraceID  string            `json:"trace_id,omitempty"`
 	Debug    bool              `json:"debug,omitempty"`
