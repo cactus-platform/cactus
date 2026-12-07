@@ -1,0 +1,37 @@
+# In-cluster name, used by the builder's proxy.
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry
+  namespace: cactus-registry
+  labels:
+    app.kubernetes.io/name: registry
+spec:
+  selector:
+    app.kubernetes.io/name: registry
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+---
+# The nodes' container runtime cannot resolve cluster DNS names, so images are named
+# localhost:30500/... and pulled through this NodePort (localhost registries are
+# allowed over plain HTTP). The builder reaches the same name through a sidecar proxy.
+# SECURITY: the registry has no authentication and this port is open on every node:
+# restrict it at your firewall to the cluster's own nodes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry-nodeport
+  namespace: cactus-registry
+  labels:
+    app.kubernetes.io/name: registry
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: registry
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+      nodePort: 30500

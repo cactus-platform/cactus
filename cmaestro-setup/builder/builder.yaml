@@ -41,6 +41,24 @@ spec:
           volumeMounts:
             - name: docker-data
               mountPath: /var/lib/docker
+        # Same name as on the nodes: images are called localhost:30500/..., and in this
+        # pod localhost:30500 is a proxy to the in-cluster registry (see ../registry).
+        - name: registry-proxy
+          image: alpine/socat:1.8.0.0
+          args: ["TCP-LISTEN:30500,fork,reuseaddr", "TCP:registry.cactus-registry.svc:5000"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
   volumeClaimTemplates:
     - metadata:
         name: docker-data

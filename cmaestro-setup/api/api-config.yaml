@@ -15,10 +15,9 @@ data:
   CMAESTRO_FUNCTIONS_NAMESPACE: cactus-functions
   DOCKER_HOST: tcp://builder.cactus-build.svc:2375
 
-  # REQUIRED, depends on your cluster: the registry the builder pushes to and the
-  # nodes pull from. The default (localhost:5001) only exists on a developer machine,
-  # so builds fail until this is set. Uncomment and set it:
-  # CMAESTRO_REGISTRY_ENDPOINT: registry.example.com
-  #
+  # The platform registry (../registry): nodes pull it through its NodePort and the builder
+  # reaches it through a local proxy, both as localhost:30500.
+  CMAESTRO_REGISTRY_ENDPOINT: localhost:30500
+
   # Public base URL, used in commit statuses and previews:
   # CMAESTRO_PUBLIC_URL: https://cactus.example.com

@@ -21,8 +21,18 @@ spec:
   # A build runs the project's own install steps (pip install ...): that is
   # untrusted code with network access. It gets the internet and DNS, never the
   # cluster's private ranges (databases, the API server, other tenants).
-  # Add a rule for your registry here if it lives inside the cluster.
+  # The one exception is the platform registry.
   egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cactus-registry
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: registry
+      ports:
+        - port: 5000
+          protocol: TCP
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
