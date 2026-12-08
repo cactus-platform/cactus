@@ -1,0 +1,187 @@
+package golang_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/cactus-platform/cactus/build/discovery"
+	"github.com/cactus-platform/cactus/build/factory"
+	"github.com/cactus-platform/cactus/build/factory/golang"
+	"github.com/cactus-platform/cactus/build/lookup"
+	"github.com/cactus-platform/cactus/build/lookup/goanalyzer"
+)
+
+const app = `package shop
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+)
+
+var logger = log.New(os.Stdout, "", 0)
+
+func init() { fmt.Println("init noise") }
+
+type In struct {
+	Name string ` + "`json:\"name\"`" + `
+}
+
+type Created struct {
+	ID string ` + "`json:\"id\"`" + `
+}
+
+func (Created) StatusCode() int { return 201 }
+
+//cactus:function method=POST
+func Create(_ context.Context, in In) (Created, error) {
+	fmt.Println("printed")
+	logger.Println("logged")
+	switch in.Name {
+	case "boom":
+		panic("secret panic")
+	case "fail":
+		return Created{}, errors.New("secret error")
+	}
+	return Created{ID: in.Name}, nil
+}
+
+//cactus:function
+func Ping(context.Context) (string, error) { return "pong", nil }
+`
+
+func source() fs.FS {
+	return fstest.MapFS{
+		"go.mod":       {Data: []byte("module example.com/app\n\ngo 1.25\n")},
+		"shop/shop.go": {Data: []byte(app)},
+	}
+}
+
+func render(t *testing.T, name string) factory.BuildContext {
+	t.Helper()
+	res, err := goanalyzer.Analyzer{}.Analyze(context.Background(), source(), ".")
+	if err != nil || lookup.HasErrors(res.Diagnostics) {
+		t.Fatal(err, res.Diagnostics)
+	}
+	rt, err := discovery.Runtime{Detectors: []discovery.Detector{discovery.Go{}}}.Discover(source(), ".", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range res.Functions() {
+		if spec.Name == name {
+			bc, err := golang.Adapter{}.Render(factory.Input{Source: source(), Runtime: rt, Spec: spec})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return bc
+		}
+	}
+	t.Fatalf("no function %s", name)
+	return factory.BuildContext{}
+}
+
+// run compiles the rendered context with the local toolchain, feeds it the
+// input lines and returns the protocol lines and the log output.
+func run(t *testing.T, name string, input ...string) ([]map[string]any, string) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, f := range render(t, name).Files {
+		p := filepath.Join(dir, filepath.FromSlash(f.Path))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, f.Data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := filepath.Join(dir, "fn")
+	build := exec.Command("go", "build", "-o", bin, "./"+golang.MainDir)
+	build.Dir = filepath.Join(dir, "app")
+	build.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(bin)
+	cmd.Stdin = strings.NewReader(strings.Join(input, "\n") + "\n")
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run: %v\n%s", err, stderr.String())
+	}
+	var lines []map[string]any
+	sc := bufio.NewScanner(&stdout)
+	for sc.Scan() {
+		var m map[string]any
+		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+			t.Fatalf("protocol stream has %q", sc.Text())
+		}
+		lines = append(lines, m)
+	}
+	return lines, stderr.String()
+}
+
+func TestProtocol(t *testing.T) {
+	lines, logs := run(t, "Create",
+		`{"id":"1","payload":{"name":"a"}}`,
+		`{"ping":true}`,
+		`{"id":"2","payload":{"name":"a"},"params":{"name":"from-path"}}`,
+		`{"id":"3","payload":{"name":7}}`,
+		`{"id":"4","payload":{"name":"fail"}}`,
+		`{"id":"5","payload":{"name":"boom"}}`,
+		`{"id":"6","payload":{"name":"fail"},"debug":true}`,
+	)
+	if len(lines) != 8 || lines[0]["ready"] != true || lines[2]["ready"] != true {
+		t.Fatalf("lines: %v", lines)
+	}
+	check := func(i int, status float64, want string) {
+		t.Helper()
+		b, _ := json.Marshal(lines[i])
+		if lines[i]["status"] != status || !strings.Contains(string(b), want) {
+			t.Errorf("line %d: %s", i, b)
+		}
+	}
+	check(1, 201, `"id":"a"`)
+	check(3, 201, `"id":"from-path"`)
+	check(4, 400, "bad_request")
+	check(5, 500, "function returned an error")
+	check(6, 500, "function panicked")
+	check(7, 500, "secret error")
+	for i := 5; i <= 6; i++ {
+		if b, _ := json.Marshal(lines[i]); strings.Contains(string(b), "secret") {
+			t.Errorf("error details leaked: %s", b)
+		}
+	}
+	for _, want := range []string{"init noise", "printed", "logged", "\x1fcactus-done 1\n"} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("logs lack %q", want)
+		}
+	}
+}
+
+func TestWithoutInput(t *testing.T) {
+	lines, _ := run(t, "Ping", `{"id":"1","params":{"x":"y"}}`)
+	if len(lines) != 2 || lines[1]["payload"] != "pong" {
+		t.Fatalf("lines: %v", lines)
+	}
+}
+
+func TestRenderIsDeterministic(t *testing.T) {
+	a, b := render(t, "Create"), render(t, "Create")
+	if a.Hash != b.Hash || a.Hash == render(t, "Ping").Hash {
+		t.Fatal("hash does not identify the function")
+	}
+	if !strings.Contains(a.Dockerfile, "FROM golang:1.25-alpine AS build") {
+		t.Fatal(a.Dockerfile)
+	}
+}

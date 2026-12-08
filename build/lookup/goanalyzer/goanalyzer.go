@@ -1,0 +1,247 @@
+// Package goanalyzer is the Go lookup.Analyzer. It parses the source with
+// go/parser; user code is never compiled or run.
+//
+// A function is declared with a directive in its doc comment:
+//
+//	//cactus:function method=POST path=/{id} memory=128Mi
+//	func Create(ctx context.Context, in Order) (Receipt, error)
+//
+// The signature is func(context.Context[, In]) (Out, error).
+package goanalyzer
+
+import (
+	"context"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/cactus-platform/cactus/build/lookup"
+)
+
+// Directive marks a function in Go source.
+const Directive = "//cactus:function"
+
+// Analyzer implements lookup.Analyzer for Go.
+type Analyzer struct{}
+
+var _ lookup.Analyzer = Analyzer{}
+
+// Language implements lookup.Analyzer.
+func (Analyzer) Language() string { return "go" }
+
+var methods = []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
+
+// Analyze implements lookup.Analyzer. Spec.File is relative to root.
+func (Analyzer) Analyze(ctx context.Context, fsys fs.FS, root string) (lookup.Result, error) {
+	if root == "" {
+		root = "."
+	}
+	var res lookup.Result
+	seen := map[string]string{}
+	err := fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != root && ignored(fsys, p, d.Name()) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if path.Ext(name) != ".go" || strings.HasSuffix(name, "_test.go") ||
+			strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".") {
+			return nil
+		}
+		src, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return err
+		}
+		analyzeFile(strings.TrimPrefix(strings.TrimPrefix(p, root), "/"), src, seen, &res)
+		return nil
+	})
+	return res, err
+}
+
+// ignored mirrors the directories the go tool does not build, plus nested modules.
+func ignored(fsys fs.FS, p, name string) bool {
+	if name == "vendor" || name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+		return true
+	}
+	_, err := fs.Stat(fsys, path.Join(p, "go.mod"))
+	return err == nil
+}
+
+func analyzeFile(rel string, src []byte, seen map[string]string, res *lookup.Result) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, rel, src, parser.ParseComments)
+	if err != nil {
+		res.Diagnostics = append(res.Diagnostics, diagnostic("GO001", "syntax error: "+err.Error(), rel, 0))
+		return
+	}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		options, ok := directive(fn.Doc)
+		if !ok {
+			continue
+		}
+		line := fset.Position(fn.Pos()).Line
+		fail := func(code, format string, args ...any) {
+			res.Diagnostics = append(res.Diagnostics, diagnostic(code, fmt.Sprintf(format, args...), rel, line))
+		}
+		name := fn.Name.Name
+		switch {
+		case file.Name.Name == "main":
+			fail("GO002", "%s is in package main, which cannot be imported; move it to another package", name)
+		case !importable(path.Dir(rel)):
+			fail("GO003", "%s is in an internal package that is not visible from the module root", name)
+		case fn.Recv != nil:
+			fail("GO004", "%s is a method; only functions are supported", name)
+		case !fn.Name.IsExported():
+			fail("GO005", "%s must be exported", name)
+		case fn.Type.TypeParams != nil:
+			fail("GO006", "%s must not be generic", name)
+		case !validSignature(file, fn.Type):
+			fail("GO007", "%s must be func(context.Context[, In]) (Out, error)", name)
+		case seen[strings.ToLower(name)] != "":
+			fail("GO008", "function %s is also declared in %s", name, seen[strings.ToLower(name)])
+		default:
+			spec, err := buildSpec(options)
+			if err != nil {
+				fail("GO009", "%s: %v", name, err)
+				continue
+			}
+			seen[strings.ToLower(name)] = rel
+			spec.Name, spec.File, spec.Line = name, rel, line
+			res.Controllers = append(res.Controllers, lookup.Controller{Children: []lookup.Spec{spec}})
+		}
+	}
+}
+
+func diagnostic(code, message, file string, line int) lookup.Diagnostic {
+	return lookup.Diagnostic{Severity: lookup.SeverityError, Code: code, Message: message, File: file, Line: line}
+}
+
+func directive(doc *ast.CommentGroup) (string, bool) {
+	if doc == nil {
+		return "", false
+	}
+	for _, c := range doc.List {
+		rest, ok := strings.CutPrefix(c.Text, Directive)
+		if ok && (rest == "" || rest[0] == ' ' || rest[0] == '\t') {
+			return rest, true
+		}
+	}
+	return "", false
+}
+
+func importable(dir string) bool {
+	parts := strings.Split(dir, "/")
+	return !slices.Contains(parts[min(1, len(parts)):], "internal")
+}
+
+func validSignature(file *ast.File, t *ast.FuncType) bool {
+	params, results := types(t.Params), types(t.Results)
+	if len(params) < 1 || len(params) > 2 || len(results) != 2 {
+		return false
+	}
+	if ident, ok := results[1].(*ast.Ident); !ok || ident.Name != "error" {
+		return false
+	}
+	if len(params) == 2 {
+		if _, variadic := params[1].(*ast.Ellipsis); variadic {
+			return false
+		}
+	}
+	sel, ok := params[0].(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Context" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == contextName(file)
+}
+
+// contextName is the identifier under which the file imports "context".
+func contextName(file *ast.File) string {
+	for _, imp := range file.Imports {
+		if imp.Path.Value == `"context"` {
+			if imp.Name != nil {
+				return imp.Name.Name
+			}
+			return "context"
+		}
+	}
+	return ""
+}
+
+// types lists one type per parameter, expanding grouped names.
+func types(fields *ast.FieldList) []ast.Expr {
+	var out []ast.Expr
+	if fields == nil {
+		return out
+	}
+	for _, f := range fields.List {
+		for range max(1, len(f.Names)) {
+			out = append(out, f.Type)
+		}
+	}
+	return out
+}
+
+func buildSpec(options string) (lookup.Spec, error) {
+	var spec lookup.Spec
+	method, route := "GET", "/"
+	for _, field := range strings.Fields(options) {
+		key, value, ok := strings.Cut(field, "=")
+		if !ok || value == "" {
+			return spec, fmt.Errorf("option %q is not key=value", field)
+		}
+		var err error
+		switch key {
+		case "method":
+			method = strings.ToUpper(value)
+			if !slices.Contains(methods, method) {
+				return spec, fmt.Errorf("unknown method %q", value)
+			}
+		case "path":
+			route = value
+		case "memory":
+			spec.Resources.Memory = value
+		case "cpu":
+			spec.Resources.CPU = value
+		case "timeout":
+			spec.Resources.Timeout = value
+		case "max_concurrency":
+			spec.Resources.MaxConcurrency, err = strconv.Atoi(value)
+		case "warm":
+			spec.Warm, err = strconv.Atoi(value)
+		case "network":
+			spec.Network = value
+		case "isolation":
+			spec.Isolation = value
+		case "id":
+			spec.ID = value
+		case "renamed_from":
+			spec.RenamedFrom = value
+		default:
+			return spec, fmt.Errorf("unknown option %q", key)
+		}
+		if err != nil {
+			return spec, fmt.Errorf("option %q needs a number", key)
+		}
+	}
+	spec.Entries = []lookup.Binding{{Kind: "http", Params: map[string]string{"method": method, "path": route}}}
+	return spec, nil
+}

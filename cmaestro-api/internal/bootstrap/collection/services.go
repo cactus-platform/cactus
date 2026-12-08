@@ -16,9 +16,11 @@ import (
 
 	"github.com/cactus-platform/cactus/build/discovery"
 	"github.com/cactus-platform/cactus/build/factory"
+	gofactory "github.com/cactus-platform/cactus/build/factory/golang"
 	pyfactory "github.com/cactus-platform/cactus/build/factory/python"
 	"github.com/cactus-platform/cactus/build/imagebuild"
 	"github.com/cactus-platform/cactus/build/lookup"
+	"github.com/cactus-platform/cactus/build/lookup/goanalyzer"
 	"github.com/cactus-platform/cactus/build/lookup/pyanalyzer"
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
@@ -68,8 +70,8 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 			Index: ingest.Changes{Repo: repos.Change},
 		},
 		Discovery: discovery.Runtime{Detectors: []discovery.Detector{discovery.Go{}, discovery.Python{}}},
-		Lookup:    lookup.New(pyanalyzer.Analyzer{}),
-		Factory:   factory.New(pyfactory.Adapter{BaseImage: baseImage(registry)}),
+		Lookup:    lookup.New(goanalyzer.Analyzer{}, pyanalyzer.Analyzer{}),
+		Factory:   factory.New(gofactory.Adapter{}, pyfactory.Adapter{BaseImage: baseImage(registry)}),
 		Builder:   imagebuild.Idempotent{Index: ingest.Builds{Repo: repos.FunctionBuild}, Next: imagebuild.Docker{}},
 		Repository: func(project crn.CRN, _ string, function string) string {
 			return ingest.ImageRepository(registry, project, function)
