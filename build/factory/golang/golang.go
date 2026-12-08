@@ -21,7 +21,7 @@ import (
 var shim embed.FS
 
 // ShimVersion is part of every content hash, so shim changes rebuild images.
-const ShimVersion = "1"
+const ShimVersion = "2"
 
 // MainDir holds the generated main package, relative to the module root. The
 // leading digit makes its packages initialise before the user's.
@@ -74,7 +74,9 @@ package main
 import (
 	"context"
 
-	redirect "{{.Module}}/{{.MainDir}}/redirect"
+{{if .Handler}}	"net/http"
+
+{{end}}	redirect "{{.Module}}/{{.MainDir}}/redirect"
 	target "{{.Import}}"
 )
 
@@ -85,7 +87,13 @@ func invoke(ctx context.Context, req request) (any, error) {
 }
 `))
 
-// callWithInput and callWithout adapt the two accepted signatures. Only the one
+const callHandler = `
+func call(ctx context.Context, req request, fn http.HandlerFunc) (any, error) {
+	return serveHTTP(ctx, req, fn)
+}
+`
+
+// callWithInput, callWithout and callHandler adapt the accepted signatures. Only the one
 // matching the function is generated, so the compiler infers the types.
 const callWithInput = `
 func call[In, Out any](ctx context.Context, req request, fn func(context.Context, In) (Out, error)) (any, error) {
@@ -132,7 +140,7 @@ func (a Adapter) Render(in factory.Input) (factory.BuildContext, error) {
 	if err != nil {
 		return none, fmt.Errorf("go: read %s: %w", spec.File, err)
 	}
-	takesInput, err := hasInput(spec, source)
+	kind, err := shapeOf(spec, source)
 	if err != nil {
 		return none, err
 	}
@@ -166,6 +174,10 @@ func (a Adapter) Render(in factory.Input) (factory.BuildContext, error) {
 	values := map[string]string{
 		"Base": a.base(in.Runtime.Version), "Function": spec.Name, "Runtime": in.Runtime.ID,
 		"ShimVersion": ShimVersion, "MainDir": MainDir, "Module": module, "Import": path.Join(module, dir),
+		"Handler": "",
+	}
+	if kind == shapeHandler {
+		values["Handler"] = "yes"
 	}
 	var dockerfile, main bytes.Buffer
 	if err := dockerfileTmpl.Execute(&dockerfile, values); err != nil {
@@ -174,10 +186,13 @@ func (a Adapter) Render(in factory.Input) (factory.BuildContext, error) {
 	if err := mainTmpl.Execute(&main, values); err != nil {
 		return none, err
 	}
-	if takesInput {
+	switch kind {
+	case shapeInput:
 		main.WriteString(callWithInput)
-	} else {
+	case shapeNoInput:
 		main.WriteString(callWithout)
+	case shapeHandler:
+		main.WriteString(callHandler)
 	}
 	formatted, err := format.Source(main.Bytes())
 	if err != nil {
@@ -188,12 +203,17 @@ func (a Adapter) Render(in factory.Input) (factory.BuildContext, error) {
 		factory.File{Path: "Dockerfile", Mode: 0o644, Data: dockerfile.Bytes()},
 		factory.File{Path: path.Join("app", MainDir, "main.go"), Mode: 0o644, Data: formatted},
 	)
-	for src, dst := range map[string]string{
+	shims := map[string]string{
 		"shim.go.txt":      "shim.go",
 		"redirect.go.txt":  "redirect/redirect.go",
 		"dup_linux.go.txt": "redirect/dup_linux.go",
 		"dup_other.go.txt": "redirect/dup_other.go",
-	} {
+	}
+	if kind == shapeHandler {
+		// net/http is only linked into functions that need it.
+		shims["http.go.txt"] = "http.go"
+	}
+	for src, dst := range shims {
 		data, err := shim.ReadFile("shim/" + src)
 		if err != nil {
 			return none, err

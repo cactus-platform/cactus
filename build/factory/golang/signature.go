@@ -7,24 +7,39 @@ import (
 	"go/token"
 
 	"github.com/cactus-platform/cactus/build/lookup"
+	"github.com/cactus-platform/cactus/build/lookup/goanalyzer"
 )
 
-// hasInput reports whether the function takes an argument besides the context.
-func hasInput(spec lookup.Spec, source []byte) (bool, error) {
+type shape int
+
+const (
+	shapeNoInput shape = iota // func(context.Context) (Out, error)
+	shapeInput                // func(context.Context, In) (Out, error)
+	shapeHandler              // func(http.ResponseWriter, *http.Request)
+)
+
+// shapeOf finds which accepted signature the function has.
+func shapeOf(spec lookup.Spec, source []byte) (shape, error) {
 	file, err := parser.ParseFile(token.NewFileSet(), spec.File, source, 0)
 	if err != nil {
-		return false, fmt.Errorf("go: parse %s: %w", spec.File, err)
+		return 0, fmt.Errorf("go: parse %s: %w", spec.File, err)
 	}
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Recv != nil || fn.Name.Name != spec.Name {
 			continue
 		}
+		if goanalyzer.IsHandler(file, fn.Type) {
+			return shapeHandler, nil
+		}
 		n := 0
 		for _, f := range fn.Type.Params.List {
 			n += max(1, len(f.Names))
 		}
-		return n > 1, nil
+		if n > 1 {
+			return shapeInput, nil
+		}
+		return shapeNoInput, nil
 	}
-	return false, fmt.Errorf("go: %s does not declare %s", spec.File, spec.Name)
+	return 0, fmt.Errorf("go: %s does not declare %s", spec.File, spec.Name)
 }

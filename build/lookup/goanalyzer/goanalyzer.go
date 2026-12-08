@@ -6,7 +6,12 @@
 //	//cactus:function method=POST path=/{id} memory=128Mi
 //	func Create(ctx context.Context, in Order) (Receipt, error)
 //
-// The signature is func(context.Context[, In]) (Out, error).
+// The signature is func(context.Context[, In]) (Out, error), or that of an
+// http.HandlerFunc, which receives the request itself and by default serves
+// every method and path below the function's name:
+//
+//	//cactus:function
+//	func API(w http.ResponseWriter, r *http.Request)
 package goanalyzer
 
 import (
@@ -35,7 +40,7 @@ var _ lookup.Analyzer = Analyzer{}
 // Language implements lookup.Analyzer.
 func (Analyzer) Language() string { return "go" }
 
-var methods = []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
+var methods = []string{"ANY", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 
 // Analyze implements lookup.Analyzer. Spec.File is relative to root.
 func (Analyzer) Analyze(ctx context.Context, fsys fs.FS, root string) (lookup.Result, error) {
@@ -113,12 +118,12 @@ func analyzeFile(rel string, src []byte, seen map[string]string, res *lookup.Res
 			fail("GO005", "%s must be exported", name)
 		case fn.Type.TypeParams != nil:
 			fail("GO006", "%s must not be generic", name)
-		case !validSignature(file, fn.Type):
-			fail("GO007", "%s must be func(context.Context[, In]) (Out, error)", name)
+		case !IsHandler(file, fn.Type) && !validSignature(file, fn.Type):
+			fail("GO007", "%s must be func(context.Context[, In]) (Out, error) or func(http.ResponseWriter, *http.Request)", name)
 		case seen[strings.ToLower(name)] != "":
 			fail("GO008", "function %s is also declared in %s", name, seen[strings.ToLower(name)])
 		default:
-			spec, err := buildSpec(options)
+			spec, err := buildSpec(options, IsHandler(file, fn.Type))
 			if err != nil {
 				fail("GO009", "%s: %v", name, err)
 				continue
@@ -170,17 +175,36 @@ func validSignature(file *ast.File, t *ast.FuncType) bool {
 		return false
 	}
 	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == contextName(file)
+	return ok && pkg.Name == importName(file, "context", "context")
 }
 
-// contextName is the identifier under which the file imports "context".
-func contextName(file *ast.File) string {
+// IsHandler reports whether t is the signature of an http.HandlerFunc.
+func IsHandler(file *ast.File, t *ast.FuncType) bool {
+	params := types(t.Params)
+	if len(params) != 2 || len(types(t.Results)) != 0 {
+		return false
+	}
+	pkg := importName(file, "net/http", "http")
+	is := func(e ast.Expr, name string) bool {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != name {
+			return false
+		}
+		x, ok := sel.X.(*ast.Ident)
+		return ok && x.Name == pkg
+	}
+	star, ok := params[1].(*ast.StarExpr)
+	return ok && is(params[0], "ResponseWriter") && is(star.X, "Request")
+}
+
+// importName is the identifier under which the file imports a package.
+func importName(file *ast.File, importPath, base string) string {
 	for _, imp := range file.Imports {
-		if imp.Path.Value == `"context"` {
+		if imp.Path.Value == strconv.Quote(importPath) {
 			if imp.Name != nil {
 				return imp.Name.Name
 			}
-			return "context"
+			return base
 		}
 	}
 	return ""
@@ -200,9 +224,12 @@ func types(fields *ast.FieldList) []ast.Expr {
 	return out
 }
 
-func buildSpec(options string) (lookup.Spec, error) {
+func buildSpec(options string, raw bool) (lookup.Spec, error) {
 	var spec lookup.Spec
 	method, route := "GET", "/"
+	if raw {
+		method, route = "ANY", "/{path...}"
+	}
 	for _, field := range strings.Fields(options) {
 		key, value, ok := strings.Cut(field, "=")
 		if !ok || value == "" {
@@ -242,6 +269,10 @@ func buildSpec(options string) (lookup.Spec, error) {
 			return spec, fmt.Errorf("option %q needs a number", key)
 		}
 	}
-	spec.Entries = []lookup.Binding{{Kind: "http", Params: map[string]string{"method": method, "path": route}}}
+	params := map[string]string{"method": method, "path": route}
+	if raw {
+		params["request"] = "raw"
+	}
+	spec.Entries = []lookup.Binding{{Kind: "http", Params: params}}
 	return spec, nil
 }

@@ -82,7 +82,7 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	payload, status, code, msg := h.payload(w, r)
+	body, payload, status, code, msg := h.payload(w, r)
 	if status != 0 {
 		writeError(w, status, code, msg)
 		return
@@ -101,6 +101,7 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 		Path:    "/" + chi.URLParam(r, "*"),
 		Event: endpoint.Event{
 			Payload: payload,
+			HTTP:    &endpoint.HTTPRequest{Query: r.URL.RawQuery, Header: rawHeader(r), Body: body},
 			Headers: headers,
 			Debug:   r.Header.Get("X-Cactus-Debug") == "1",
 		},
@@ -125,18 +126,61 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, st, errorBody{Error: res.Error})
 		return
 	}
-	body := res.Payload
-	if len(body) == 0 {
-		body = json.RawMessage("null")
+	if res.HTTP != nil {
+		writeRaw(w, st, res.HTTP)
+		return
+	}
+	out := res.Payload
+	if len(out) == 0 {
+		out = json.RawMessage("null")
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(st)
-	_, _ = w.Write(body)
+	_, _ = w.Write(out)
 }
 
-// payload builds the event payload: the JSON body, or the query string as an
-// object when there is no body. A non-zero status means the request is rejected.
-func (h *Handler) payload(w http.ResponseWriter, r *http.Request) (json.RawMessage, int, string, string) {
+// rawHeader is the request header as functions taking the raw request see it.
+func rawHeader(r *http.Request) map[string][]string {
+	h := r.Header.Clone()
+	h.Set("Host", r.Host)
+	return h
+}
+
+// blockedHeaders are never taken from a function: connection management, and
+// cookies, which would be set on the origin shared with the platform API.
+var blockedHeaders = map[string]bool{
+	"Connection": true, "Content-Length": true, "Keep-Alive": true, "Proxy-Authenticate": true,
+	"Proxy-Connection": true, "Set-Cookie": true, "Strict-Transport-Security": true, "Te": true,
+	"Trailer": true, "Transfer-Encoding": true, "Upgrade": true,
+}
+
+// writeRaw sends a response the function chose. Functions share an origin with
+// the platform, so documents are sandboxed away from it and never sniffed.
+func writeRaw(w http.ResponseWriter, status int, res *endpoint.HTTPResponse) {
+	if status < 200 || status > 599 {
+		writeError(w, http.StatusBadGateway, "bad_response", "function returned an invalid status")
+		return
+	}
+	for k, values := range res.Header {
+		k = http.CanonicalHeaderKey(k)
+		if blockedHeaders[k] || strings.HasPrefix(k, "X-Cactus-") {
+			continue
+		}
+		for _, v := range values {
+			w.Header().Add(k, v)
+		}
+	}
+	w.Header().Add("Content-Security-Policy", "sandbox allow-scripts allow-forms")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_, _ = w.Write(res.Body)
+}
+
+// payload reads the body and builds the event payload: the body, or the query
+// string as an object when there is no body. Whether the payload must be JSON
+// depends on the function, so the invoker checks it after routing. A non-zero
+// status means the request is rejected.
+func (h *Handler) payload(w http.ResponseWriter, r *http.Request) ([]byte, json.RawMessage, int, string, string) {
 	max := h.MaxBody
 	if max == 0 {
 		max = DefaultMaxBody
@@ -145,15 +189,12 @@ func (h *Handler) payload(w http.ResponseWriter, r *http.Request) (json.RawMessa
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			return nil, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large"
+			return nil, nil, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large"
 		}
-		return nil, http.StatusBadRequest, "bad_request", "cannot read request body"
+		return nil, nil, http.StatusBadRequest, "bad_request", "cannot read request body"
 	}
 	if len(strings.TrimSpace(string(body))) > 0 {
-		if !json.Valid(body) {
-			return nil, http.StatusBadRequest, "invalid_json", "request body must be valid JSON"
-		}
-		return json.RawMessage(body), 0, "", ""
+		return body, json.RawMessage(body), 0, "", ""
 	}
 	q := map[string]string{}
 	for k, v := range r.URL.Query() {
@@ -162,5 +203,5 @@ func (h *Handler) payload(w http.ResponseWriter, r *http.Request) (json.RawMessa
 		}
 	}
 	b, _ := json.Marshal(q)
-	return b, 0, "", ""
+	return body, b, 0, "", ""
 }

@@ -70,17 +70,22 @@ func source() fs.FS {
 
 func render(t *testing.T, name string) factory.BuildContext {
 	t.Helper()
-	res, err := goanalyzer.Analyzer{}.Analyze(context.Background(), source(), ".")
+	return renderSource(t, source(), name)
+}
+
+func renderSource(t *testing.T, files fs.FS, name string) factory.BuildContext {
+	t.Helper()
+	res, err := goanalyzer.Analyzer{}.Analyze(context.Background(), files, ".")
 	if err != nil || lookup.HasErrors(res.Diagnostics) {
 		t.Fatal(err, res.Diagnostics)
 	}
-	rt, err := discovery.Runtime{Detectors: []discovery.Detector{discovery.Go{}}}.Discover(source(), ".", "")
+	rt, err := discovery.Runtime{Detectors: []discovery.Detector{discovery.Go{}}}.Discover(files, ".", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, spec := range res.Functions() {
 		if spec.Name == name {
-			bc, err := golang.Adapter{}.Render(factory.Input{Source: source(), Runtime: rt, Spec: spec})
+			bc, err := golang.Adapter{}.Render(factory.Input{Source: files, Runtime: rt, Spec: spec})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -95,8 +100,13 @@ func render(t *testing.T, name string) factory.BuildContext {
 // input lines and returns the protocol lines and the log output.
 func run(t *testing.T, name string, input ...string) ([]map[string]any, string) {
 	t.Helper()
+	return runSource(t, source(), name, input...)
+}
+
+func runSource(t *testing.T, files fs.FS, name string, input ...string) ([]map[string]any, string) {
+	t.Helper()
 	dir := t.TempDir()
-	for _, f := range render(t, name).Files {
+	for _, f := range renderSource(t, files, name).Files {
 		p := filepath.Join(dir, filepath.FromSlash(f.Path))
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -183,5 +193,43 @@ func TestRenderIsDeterministic(t *testing.T) {
 	}
 	if !strings.Contains(a.Dockerfile, "FROM golang:1.25-alpine AS build") {
 		t.Fatal(a.Dockerfile)
+	}
+}
+
+func TestHTTPHandler(t *testing.T) {
+	files := fstest.MapFS{
+		"go.mod": {Data: []byte("module example.com/app\n\ngo 1.25\n")},
+		"web/web.go": {Data: []byte(`package web
+
+import (
+	"io"
+	"net/http"
+)
+
+//cactus:function
+func Web(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	w.Header().Set("X-Seen", r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery+" "+r.Host+" "+r.PathValue("path"))
+	w.WriteHeader(http.StatusTeapot)
+	w.Write(body)
+}
+`)},
+	}
+	res, err := goanalyzer.Analyzer{}.Analyze(context.Background(), files, ".")
+	if err != nil || lookup.HasErrors(res.Diagnostics) {
+		t.Fatal(err, res.Diagnostics)
+	}
+	params := res.Functions()[0].Entries[0].Params
+	if params["method"] != "ANY" || params["path"] != "/{path...}" || params["request"] != "raw" {
+		t.Fatalf("entry: %v", params)
+	}
+	// body "ping" is base64 cGluZw==
+	lines, _ := runSource(t, files, "Web",
+		`{"id":"1","params":{"path":"a b"},"http":{"method":"PUT","path":"/a b","query":"x=1","raw":true,"header":{"Host":["h.test"]},"body":"cGluZw=="}}`)
+	got, _ := json.Marshal(lines[1])
+	for _, want := range []string{`"status":418`, `"PUT /a b?x=1 h.test a b"`, `"body":"cGluZw=="`} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("response %s lacks %s", got, want)
+		}
 	}
 }

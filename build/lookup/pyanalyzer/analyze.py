@@ -145,18 +145,37 @@ def type_name(ann):
             "dict": "object", "Dict": "object", "list": "array", "List": "array"}.get(n, "object" if n != "any" else "any")
 
 
+def request_parameter(fn):
+    """Name of the parameter annotated Request (cactuskit.Request), or None."""
+    for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs:
+        ann = a.annotation
+        if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
+            label = ann.value
+        else:
+            label = getattr(ann, "id", None) or getattr(ann, "attr", None) or ""
+        if label.split(".")[-1] == "Request":
+            return a.arg
+    return None
+
+
 def build_spec(fn, cdec, path, diags, controller=None):
     kw = kwargs_of(cdec, diags, path)
+    raw = request_parameter(fn)
     entries = bindings(kw.get("entries"))
     if not entries:
         m = kw.get("method")
-        method = ref_name(m) if m else "GET"
-        entries = [{"kind": "http", "params": {"method": method.upper(), "path": "/"}}]
+        # A function taking the request serves every method and path by default.
+        method = ref_name(m) if m else ("ANY" if raw else "GET")
+        entries = [{"kind": "http", "params": {"method": method.upper(), "path": "/{path...}" if raw else "/"}}]
+    if raw:
+        for e in entries:
+            if e["kind"] == "http":
+                e["params"]["request"] = "raw"
     ctl = controller["name"] if controller else ""
     spec = {
         "name": f"{ctl}.{fn.name}" if ctl else fn.name,
         "controller": ctl, "prefix": controller["prefix"] if controller else "", "file": path, "line": fn.lineno,
-        "args": params_of(fn, bool(controller)),
+        "args": [p for p in params_of(fn, bool(controller)) if p["name"] != raw],
         "return": type_name(fn.returns) if fn.returns else "",
         "entries": entries,
         "exits": bindings(kw.get("exits")),

@@ -30,6 +30,8 @@ type request struct {
 	Headers map[string]string `json:"headers,omitempty"`
 	Params  map[string]string `json:"params,omitempty"` // path parameters
 	Debug   bool              `json:"debug,omitempty"`
+
+	HTTP *endpoint.HTTPRequest `json:"http,omitempty"`
 }
 
 type response struct {
@@ -40,6 +42,8 @@ type response struct {
 	Payload   json.RawMessage `json:"payload"`
 	Error     *endpoint.Error `json:"error"`
 	HandlerMS float64         `json:"handler_ms"`
+
+	HTTP *endpoint.HTTPResponse `json:"http"`
 }
 
 type procInstance struct {
@@ -223,7 +227,7 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 	}
 	i.current.Store(ev.ID)
 	defer i.current.Store("")
-	b, err := json.Marshal(request{ID: ev.ID, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Debug: ev.Debug})
+	b, err := json.Marshal(request{ID: ev.ID, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Debug: ev.Debug, HTTP: ev.HTTP})
 	if err != nil {
 		return endpoint.Result{}, err
 	}
@@ -247,7 +251,7 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 				continue
 			}
 			i.drainLogs(ev.ID)
-			return endpoint.Result{ID: r.ID, Status: r.Status, Payload: r.Payload, Error: r.Error}, nil
+			return endpoint.Result{ID: r.ID, Status: r.Status, Payload: r.Payload, Error: r.Error, HTTP: r.HTTP}, nil
 		case <-ctx.Done():
 			i.kill() // a late answer could be mistaken for the next call's
 			return endpoint.Result{ID: ev.ID, Status: 504, Error: &endpoint.Error{Code: "timeout", Message: "function timed out"}}, nil

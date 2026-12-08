@@ -7,10 +7,15 @@ redirected to stderr so print() shows up as logs):
        as arguments and win over a payload key of the same name.
   out: {"id": "...", "status": 200, "payload": ..., "error": null, "handler_ms": 1.2}
 A first line {"ready": true, "init_ms": 12.3} is written once the function is loaded.
+HTTP events also carry "http": {"method", "path", "query", ...}. When "raw" is
+set, the function's parameter annotated Request receives a cactuskit.Request.
+A returned cactuskit.Response becomes "http": {"header", "body"} in the output.
 A line {"ping": true} is answered with the same ready line again: a client that
 attaches late (kubectl attach) would otherwise miss the first one.
 """
+import base64
 import importlib
+import inspect
 import json
 import os
 import sys
@@ -40,6 +45,45 @@ def unwrap(result):
     return 200, result
 
 
+def request_parameter(fn):
+    """Name of the parameter annotated Request, or None."""
+    for name, p in inspect.signature(fn).parameters.items():
+        ann = p.annotation
+        label = ann if isinstance(ann, str) else getattr(ann, "__name__", "")
+        if label.split(".")[-1] == "Request":
+            return name
+    return None
+
+
+def raw_arguments(fn, ev):
+    from cactuskit import Request  # needs cactuskit 0.3 or later
+
+    http = ev["http"]
+    params = ev.get("params") or {}
+    request = Request(
+        method=http.get("method", "GET"),
+        path=http.get("path", "/"),
+        query_string=http.get("query", ""),
+        headers={k.lower(): ", ".join(v) for k, v in (http.get("header") or {}).items()},
+        body=base64.b64decode(http.get("body") or ""),
+        path_params=dict(params),
+    )
+    name = request_parameter(fn)
+    if name is None:
+        raise TypeError("function has no parameter annotated Request")
+    accepted = inspect.signature(fn).parameters
+    kwargs = {k: v for k, v in params.items() if k in accepted}
+    kwargs[name] = request
+    return kwargs
+
+
+def encode_raw(response):
+    """The wire form of a cactuskit.Response."""
+    status, headers, body = response.encode()
+    return status, {"header": {k: [v] for k, v in headers.items()},
+                    "body": base64.b64encode(body).decode("ascii")}
+
+
 def main():
     # The protocol owns the real stdout. Duplicate it, then point fd 1 (and so
     # print() and C-level writes) at stderr: user output becomes log lines and can
@@ -63,11 +107,19 @@ def main():
             continue
         start = time.perf_counter()
         try:
-            payload = ev.get("payload")
-            kwargs = dict(payload) if isinstance(payload, dict) else {}
-            kwargs.update(ev.get("params") or {})
-            status, body = unwrap(fn(**kwargs))
-            res = {"id": ev.get("id"), "status": status, "payload": body, "error": None}
+            if (ev.get("http") or {}).get("raw"):
+                kwargs = raw_arguments(fn, ev)
+            else:
+                payload = ev.get("payload")
+                kwargs = dict(payload) if isinstance(payload, dict) else {}
+                kwargs.update(ev.get("params") or {})
+            result = fn(**kwargs)
+            if getattr(result, "_cactus_raw", False):
+                status, raw = encode_raw(result)
+                res = {"id": ev.get("id"), "status": status, "payload": None, "http": raw, "error": None}
+            else:
+                status, body = unwrap(result)
+                res = {"id": ev.get("id"), "status": status, "payload": body, "error": None}
         except Exception as e:  # sanitized unless debug is on
             err = {"code": "handler_error", "message": "function raised an exception"}
             if DEBUG or ev.get("debug"):

@@ -3,6 +3,7 @@ package invoke
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -158,6 +159,20 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 		ev.ID = crn.NewUUID().String()
 	}
 	ev.Entry, ev.Alias, ev.Params = endpoint.EntryHTTP, req.Alias, m.Params
+	var line endpoint.HTTPRequest
+	if ev.HTTP != nil {
+		line = *ev.HTTP
+	}
+	line.Method, line.Path, line.Raw = strings.ToUpper(req.Method), m.Path, m.Route.Raw
+	if m.Route.Raw {
+		ev.Payload = nil
+	} else {
+		if len(ev.Payload) > 0 && !json.Valid(ev.Payload) {
+			return fail(400, "invalid_json", "request body must be valid JSON"), nil
+		}
+		line.Header, line.Body = nil, nil
+	}
+	ev.HTTP = &line
 	ev.Debug = ev.Debug && i.AllowDebug != nil && i.AllowDebug(req.Alias)
 
 	var envNames []string

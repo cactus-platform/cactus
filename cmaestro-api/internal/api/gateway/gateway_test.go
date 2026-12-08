@@ -78,9 +78,6 @@ func TestRejections(t *testing.T) {
 	if w := serve(t, inv, "GET", "/run/not-a-uuid/prod/x", "", nil); w.Code != 404 {
 		t.Fatalf("bad project: %d", w.Code)
 	}
-	if w := serve(t, inv, "POST", base()+"/x", "{nope", nil); w.Code != 400 || !strings.Contains(w.Body.String(), "invalid_json") {
-		t.Fatalf("bad json: %d %s", w.Code, w.Body)
-	}
 	if w := serve(t, inv, "POST", base()+"/x", `{"k":"`+strings.Repeat("a", 100)+`"}`, nil); w.Code != 413 {
 		t.Fatalf("too large: %d", w.Code)
 	}
@@ -156,5 +153,30 @@ func TestPreviewRoutes(t *testing.T) {
 	}
 	if w := serve(t, inv, "GET", base()+"/x", "", nil); w.Code != 200 || inv.got.Alias != "prod" {
 		t.Fatalf("plain aliases still work: %d %+v", w.Code, inv.got)
+	}
+}
+
+func TestRawRequestAndResponse(t *testing.T) {
+	inv := &fakeInvoker{resp: invoke.Response{Result: endpoint.Result{Status: 202, HTTP: &endpoint.HTTPResponse{
+		Header: map[string][]string{
+			"content-type": {"text/html"}, "Set-Cookie": {"a=b"}, "X-Cactus-Invocation-Id": {"forged"},
+			"X-Thing": {"1", "2"}, "Content-Security-Policy": {"default-src 'self'"},
+		},
+		Body: []byte("<p>hi</p>"),
+	}}}}
+	w := serve(t, inv, "PUT", base()+"/web/a?x=1&x=2", "not json", map[string]string{"Content-Type": "text/plain"})
+	h := w.Header()
+	if w.Code != 202 || w.Body.String() != "<p>hi</p>" || h.Get("Content-Type") != "text/html" || len(h.Values("X-Thing")) != 2 {
+		t.Fatalf("response: %d %q %v", w.Code, w.Body, h)
+	}
+	if h.Get("Set-Cookie") != "" || h.Get("X-Cactus-Invocation-Id") != "" || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("unsafe headers: %v", h)
+	}
+	if csp := h.Values("Content-Security-Policy"); len(csp) != 2 || !strings.HasPrefix(csp[1], "sandbox") {
+		t.Fatalf("not sandboxed: %v", csp)
+	}
+	req := inv.got.Event.HTTP
+	if req == nil || req.Query != "x=1&x=2" || string(req.Body) != "not json" || req.Header["Content-Type"][0] != "text/plain" {
+		t.Fatalf("request: %+v", req)
 	}
 }

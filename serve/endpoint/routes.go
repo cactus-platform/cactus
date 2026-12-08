@@ -21,7 +21,9 @@ type Route struct {
 	Method   string
 	Pattern  string // normalized, e.g. "/orders/{id}"
 	segments []string
+	mount    int // number of segments of the function's route prefix
 	Target   Target
+	Raw      bool // the function takes the raw request
 }
 
 // Table is an immutable route table for one release.
@@ -59,16 +61,25 @@ func Compile(targets []Target) (*Table, error) {
 				prefix = t.Spec.Name
 			}
 			pattern := normalize("/" + prefix + "/" + e.Params["path"])
+			segments := split(pattern)
+			for i, s := range segments {
+				if isCatchAll(s) && i != len(segments)-1 {
+					return nil, fmt.Errorf("endpoint: %s of %s: %s must be the last segment", pattern, t.Spec.Name, s)
+				}
+			}
 			key := method + " " + shape(pattern)
 			if other, dup := shapes[key]; dup {
 				return nil, Conflict{Method: method, Pattern: pattern, A: other, B: t.Spec.Name}
 			}
 			shapes[key] = t.Spec.Name
-			routes = append(routes, Route{Method: method, Pattern: pattern, segments: split(pattern), Target: t})
+			routes = append(routes, Route{
+				Method: method, Pattern: pattern, segments: segments, Target: t,
+				Raw: e.Params[ParamRequest] == RequestRaw, mount: len(split(prefix)),
+			})
 		}
 	}
-	// Literal segments win over parameters: sort by specificity, stable otherwise.
-	sort.SliceStable(routes, func(i, j int) bool { return specificity(routes[i]) > specificity(routes[j]) })
+	// The most specific route wins, stable otherwise.
+	sort.SliceStable(routes, func(i, j int) bool { return moreSpecific(routes[i], routes[j]) })
 	return &Table{routes: routes}, nil
 }
 
@@ -79,6 +90,7 @@ func (t *Table) Routes() []Route { return append([]Route(nil), t.routes...) }
 type MatchResult struct {
 	Route   *Route
 	Params  map[string]string
+	Path    string   // the request path below the function's route prefix
 	Allowed []string // methods that would match the path, set when Route is nil
 }
 
@@ -93,8 +105,12 @@ func (t *Table) Match(method, path string) MatchResult {
 		if !ok {
 			continue
 		}
-		if r.Method == strings.ToUpper(method) {
-			return MatchResult{Route: r, Params: params}
+		if r.Method == MethodAny || r.Method == strings.ToUpper(method) {
+			rest := "/" + strings.Join(segs[min(r.mount, len(segs)):], "/")
+			if rest != "/" && strings.HasSuffix(path, "/") {
+				rest += "/"
+			}
+			return MatchResult{Route: r, Params: params, Path: rest}
 		}
 		allowed[r.Method] = true
 	}
@@ -107,7 +123,12 @@ func (t *Table) Match(method, path string) MatchResult {
 }
 
 func matchSegments(pattern, path []string) (map[string]string, bool) {
-	if len(pattern) != len(path) {
+	catchAll := len(pattern) > 0 && isCatchAll(pattern[len(pattern)-1])
+	if catchAll {
+		if len(path) < len(pattern)-1 {
+			return nil, false
+		}
+	} else if len(pattern) != len(path) {
 		return nil, false
 	}
 	var params map[string]string
@@ -115,6 +136,10 @@ func matchSegments(pattern, path []string) (map[string]string, bool) {
 		if isParam(p) {
 			if params == nil {
 				params = map[string]string{}
+			}
+			if isCatchAll(p) {
+				params[strings.TrimSuffix(p[1:len(p)-1], "...")] = strings.Join(path[i:], "/")
+				break
 			}
 			params[p[1:len(p)-1]] = path[i]
 			continue
@@ -147,19 +172,37 @@ func normalize(p string) string {
 func shape(pattern string) string {
 	segs := split(pattern)
 	for i, s := range segs {
-		if isParam(s) {
+		switch {
+		case isCatchAll(s):
+			segs[i] = "{...}"
+		case isParam(s):
 			segs[i] = "{}"
 		}
 	}
 	return "/" + strings.Join(segs, "/")
 }
 
-func specificity(r Route) int {
-	n := 0
-	for _, s := range r.segments {
-		if !isParam(s) {
-			n++
+func isCatchAll(s string) bool { return isParam(s) && strings.HasSuffix(s, "...}") }
+
+// moreSpecific orders routes: segment by segment a literal beats a parameter,
+// which beats a catch-all; then the longer route and the named method win.
+func moreSpecific(a, b Route) bool {
+	rank := func(s string) int {
+		switch {
+		case isCatchAll(s):
+			return 0
+		case isParam(s):
+			return 1
+		}
+		return 2
+	}
+	for i := range min(len(a.segments), len(b.segments)) {
+		if x, y := rank(a.segments[i]), rank(b.segments[i]); x != y {
+			return x > y
 		}
 	}
-	return n
+	if len(a.segments) != len(b.segments) {
+		return len(a.segments) > len(b.segments)
+	}
+	return a.Method != MethodAny && b.Method == MethodAny
 }

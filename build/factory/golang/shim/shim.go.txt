@@ -21,6 +21,26 @@ type request struct {
 	Params  map[string]string `json:"params"`
 	Debug   bool              `json:"debug"`
 	Ping    bool              `json:"ping"`
+	HTTP    *httpRequest      `json:"http"`
+}
+
+type httpRequest struct {
+	Method string              `json:"method"`
+	Path   string              `json:"path"`
+	Query  string              `json:"query"`
+	Header map[string][]string `json:"header"`
+	Body   []byte              `json:"body"`
+}
+
+type httpResponse struct {
+	Header map[string][]string `json:"header,omitempty"`
+	Body   []byte              `json:"body,omitempty"`
+}
+
+// rawResult is a response whose status, headers and body the function chose.
+type rawResult struct {
+	status int
+	http   httpResponse
 }
 
 type failure struct {
@@ -35,6 +55,7 @@ type response struct {
 	Payload   json.RawMessage `json:"payload"`
 	Error     *failure        `json:"error"`
 	HandlerMS float64         `json:"handler_ms"`
+	HTTP      *httpResponse   `json:"http,omitempty"`
 }
 
 // statusCoder lets a result or an error choose the response status.
@@ -89,6 +110,10 @@ func handle(req request, forceDebug bool) (res response) {
 	defer cancel()
 
 	out, err := invoke(ctx, req)
+	if raw, ok := out.(*rawResult); ok && err == nil {
+		res.Status, res.HTTP = raw.status, &raw.http
+		return res
+	}
 	if err == nil {
 		var coder statusCoder
 		if c, ok := out.(statusCoder); ok {

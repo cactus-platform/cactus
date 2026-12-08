@@ -12,7 +12,7 @@ export PATH="$PWD/bin:$PATH"
 | Project | Shows |
 |---|---|
 | `hello-world` | one GET and one POST function, logs |
-| `hello-go` | the same in Go, declared with `//cactus:function` (no SDK) |
+| `hello-go` | the same in Go, declared with `//cactus:function` (no SDK), plus a `net/http` app serving every method and path |
 | `text-tools` | several functions, input checks, error statuses |
 | `greeter-with-secrets` | environment variables and a secret |
 | `slugify` | a dependency from `requirements.txt` |
