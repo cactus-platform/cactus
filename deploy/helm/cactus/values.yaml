@@ -1,0 +1,142 @@
+# Default values of the cactus chart.
+#
+# Everything the platform needs is bundled and switched on: `helm install` gives a
+# working platform. Each backing service can be replaced by one you already run:
+# set `<service>.enabled: false` and fill in `<service>.external`.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Public base URL of the API (commit statuses, previews). Defaults to
+# https://<ingress.host> when an ingress host is set.
+publicUrl: ""
+
+# Credentials are generated on first install and kept across upgrades. To bring your own,
+# create a Secret with the keys admin-token, postgres-password, s3-access-key and
+# s3-secret-key, and name it here.
+credentials:
+  existingSecret: ""
+
+persistence:
+  storageClass: "" # "" = the cluster default
+
+api:
+  # The API image needs the private cmaestro-core module to build: see cmaestro-api/Dockerfile
+  # and deploy/quickstart.sh. Publish it to a registry your nodes can pull from.
+  image:
+    repository: cmaestro-api
+    tag: latest
+    pullPolicy: IfNotPresent
+  imagePullSecrets: []
+  # One replica only: live logs and the warm instance pool are in memory.
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  extraEnv: []
+
+# How the API (function endpoints /run/... and the webhook included) is reached.
+# Private by default: nothing is exposed outside the cluster.
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  host: "" # empty matches any host
+  annotations: {}
+  tls:
+    enabled: false
+    secretName: ""
+
+postgres:
+  enabled: true
+  image: postgres:16
+  database: cmaestro
+  user: cmaestrodbusr
+  persistence: { size: 20Gi }
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  external: # used when enabled: false
+    host: ""
+    port: 5432
+    existingSecret: "" # Secret holding the password
+    passwordKey: password
+
+redis:
+  enabled: true
+  image: redis:8.6.3-alpine3.23
+  maxmemory: 256mb
+  persistence: { size: 1Gi }
+  external:
+    endpoint: "" # host:port
+
+seaweedfs: # S3 storage for source archives and for the registry
+  enabled: true
+  image: chrislusf/seaweedfs:4.35
+  volumeSizeLimitMB: 30000
+  persistence: { size: 100Gi }
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "2", memory: 2Gi }
+  external:
+    endpoint: "" # http(s)://host:port
+    existingSecret: ""
+    accessKeyKey: accessKey
+    secretKeyKey: secretKey
+
+openbao: # project secrets
+  enabled: true
+  image: openbao/openbao:2.1.0
+  persistence: { size: 1Gi }
+  # Keep the unseal key in a Secret and unseal automatically after a restart. Convenient,
+  # and weaker than a manual or cloud auto-unseal: turn it off for production.
+  autoUnseal: true
+  external:
+    # Secret with CMAESTRO_OPENBAO_ADDR, CMAESTRO_OPENBAO_TOKEN and CMAESTRO_OPENBAO_MOUNT
+    existingSecret: ""
+
+registry: # stores the images built for functions, in SeaweedFS
+  enabled: true
+  image: registry:3.0.0
+  # Nodes pull images as localhost:<nodePort>/..., because their container runtime cannot
+  # resolve cluster DNS and only allows plain HTTP on localhost. The registry has no
+  # authentication: restrict this port to the cluster's nodes at your firewall.
+  nodePort: 30500
+  bucket: cactus-registry
+  baseImage: # runtime base image of the functions, pushed once by a Job
+    push: true
+    name: cmaestro-python
+    tag: "3.12"
+  external:
+    endpoint: "" # host:port, as nodes and the builder see it
+
+# Image builds. Docker-in-docker, PRIVILEGED, and it runs the projects' own build steps:
+# read cmaestro-setup/builder/README.md before enabling it on a shared node pool.
+builder:
+  enabled: true
+  namespace: cactus-build
+  image: docker:27.3.1-dind
+  cliImage: docker:27.3.1-cli
+  persistence: { size: 20Gi }
+  nodeSelector: {}
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits: { memory: 4Gi }
+  external:
+    dockerHost: "" # tcp://host:2375, used when enabled: false
+
+functions: # where function pods run
+  namespace: cactus-functions
+  quota:
+    pods: "200"
+    secrets: "400"
+    limitsMemory: 64Gi
+    limitsCpu: "64"
+
+# Jobs of the install: OpenBao init, runtime base image.
+bootstrap:
+  kubectlImage: alpine/k8s:1.31.2
+  curlImage: curlimages/curl:8.11.1

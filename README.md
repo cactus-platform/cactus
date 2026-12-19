@@ -24,6 +24,18 @@ Manage projects with `cactus project list|create|edit|delete` and see what one s
 OpenBao runs in dev mode, so secrets set with `cactus env set` are lost when it restarts.
 The end-to-end test is `devtools/smoke/smoke.sh` (stop `run.sh` first).
 
+## Run it on Kubernetes
+
+```sh
+export GH_TOKEN=...            # reads github.com/cactus-platform/cmaestro-core (private)
+./deploy/quickstart.sh         # k3d cluster + the whole platform at https://api.cactus-k8s.localhost
+./deploy/quickstart.sh down    # removes it
+```
+
+On any other cluster, install the Helm chart in `deploy/helm/cactus`; see its
+[README](deploy/helm/cactus/README.md) for the values, exposing the API and using your own
+Postgres, Redis, S3 or OpenBao.
+
 ## Flow
 
 ### 1. Ingest source code

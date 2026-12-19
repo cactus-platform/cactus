@@ -1,0 +1,188 @@
+{{- $fn := include "cactus.fullname" . }}
+{{- $cred := include "cactus.credentials" . }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fn }}-api
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "api") | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-api
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "api") | nindent 4 }}
+spec:
+  # One replica: live logs and the warm instance pool are in memory.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cactus.selector" (dict "root" . "component" "api") | nindent 8 }}
+        cactus.dev/builder-client: "true"
+        cactus.dev/platform-client: "true"
+    spec:
+      serviceAccountName: {{ $fn }}-api
+      {{- with .Values.api.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: "{{ .Values.api.image.repository }}:{{ .Values.api.image.tag }}"
+          imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            {{- if or .Values.openbao.enabled .Values.openbao.external.existingSecret }}
+            # With the bundled OpenBao this Secret appears when the bootstrap Job has initialized it:
+            # the pod waits for it (CreateContainerConfigError) instead of starting without secrets.
+            - secretRef:
+                name: {{ include "cactus.openbao.apiSecret" . }}
+            {{- end }}
+          env:
+            - name: CMAESTRO_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ $cred }}, key: admin-token }
+            - name: CMAESTRO_SQL_ENDPOINT
+              value: {{ include "cactus.sql.host" . | quote }}
+            - name: CMAESTRO_SQL_PORT
+              value: {{ include "cactus.sql.port" . | quote }}
+            - name: CMAESTRO_SQL_DATABASE
+              value: {{ .Values.postgres.database | quote }}
+            - name: CMAESTRO_SQL_USER
+              value: {{ .Values.postgres.user | quote }}
+            - name: CMAESTRO_SQL_PASSWD
+              valueFrom:
+                {{- if .Values.postgres.enabled }}
+                secretKeyRef: { name: {{ $cred }}, key: postgres-password }
+                {{- else }}
+                secretKeyRef:
+                  name: {{ required "postgres.external.existingSecret is required when postgres.enabled=false" .Values.postgres.external.existingSecret }}
+                  key: {{ .Values.postgres.external.passwordKey }}
+                {{- end }}
+            - name: CMAESTRO_KEYVAL_ENDPOINT
+              value: {{ include "cactus.keyval.endpoint" . | quote }}
+            # The bundled Redis has no authentication; the API still requires the variables.
+            - name: CMAESTRO_KEYVAL_USERNAME
+              value: default
+            - name: CMAESTRO_KEYVAL_PASSWORD
+              value: unused
+            - name: CMAESTRO_ARTIFACT_ENDPOINT
+              value: {{ include "cactus.s3.endpoint" . | quote }}
+            - name: CMAESTRO_ARTIFACT_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: {{ include "cactus.s3.secret" . }}, key: {{ include "cactus.s3.accessKey" . }} }
+            - name: CMAESTRO_ARTIFACT_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: {{ include "cactus.s3.secret" . }}, key: {{ include "cactus.s3.secretKey" . }} }
+            - name: CMAESTRO_REGISTRY_ENDPOINT
+              value: {{ include "cactus.registry.endpoint" . | quote }}
+            # Function instances run as pods in their own namespace; images are built by the builder.
+            - name: CMAESTRO_SANDBOX
+              value: pod
+            - name: CMAESTRO_FUNCTIONS_NAMESPACE
+              value: {{ .Values.functions.namespace | quote }}
+            {{- with include "cactus.docker.host" . }}
+            - name: DOCKER_HOST
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with include "cactus.publicUrl" . }}
+            - name: CMAESTRO_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.api.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp # build contexts, kubectl cache
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-api
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "api") | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "cactus.selector" (dict "root" . "component" "api") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fn }}-api
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "api") | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - {{- with .Values.ingress.host }}
+      hosts: [{{ . | quote }}]
+      {{- end }}
+      {{- with .Values.ingress.tls.secretName }}
+      secretName: {{ . }}
+      {{- end }}
+  {{- end }}
+  rules:
+    - {{- with .Values.ingress.host }}
+      host: {{ . | quote }}
+      {{- end }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fn }}-api
+                port:
+                  name: http
+{{- end }}

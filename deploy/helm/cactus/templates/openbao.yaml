@@ -1,0 +1,176 @@
+{{- if .Values.openbao.enabled }}
+{{- $fn := include "cactus.fullname" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fn }}-openbao
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "openbao") | nindent 4 }}
+data:
+  openbao.hcl: |
+    ui            = false
+    disable_mlock = true
+
+    storage "file" {
+      path = "/openbao/data"
+    }
+
+    listener "tcp" {
+      address     = "0.0.0.0:8200"
+      tls_disable = true # in-cluster only: put a mesh or TLS in front before exposing it
+    }
+
+    api_addr = "http://{{ $fn }}-openbao.{{ .Release.Namespace }}.svc:8200"
+  # What the cactus API may do: manage and read secrets of its projects, nothing else.
+  # Project secrets live at <project id>/<environment>/<NAME> and sync credentials at <project id>/sync/*.
+  openbao-policy.hcl: |
+    path "secret/data/*"     { capabilities = ["create", "update", "read"] }
+    path "secret/metadata/*" { capabilities = ["read", "list", "delete"] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-openbao
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "openbao") | nindent 4 }}
+spec:
+  selector:
+    {{- include "cactus.selector" (dict "root" . "component" "openbao") | nindent 4 }}
+  ports:
+    - name: api
+      port: 8200
+      targetPort: api
+---
+# Only the API and the bootstrap Job (pods labelled cactus.dev/platform-client) may reach OpenBao.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fn }}-openbao
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "openbao") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "openbao") | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              cactus.dev/platform-client: "true"
+      ports:
+        - port: 8200
+          protocol: TCP
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fn }}-openbao
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "openbao") | nindent 4 }}
+spec:
+  serviceName: {{ $fn }}-openbao
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "openbao") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cactus.selector" (dict "root" . "component" "openbao") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: openbao
+          image: {{ .Values.openbao.image }}
+          # call bao directly: the image entrypoint would add its own -config and load the file twice
+          command: ["bao", "server", "-config=/openbao/config/openbao.hcl"]
+          env:
+            - name: BAO_ADDR
+              value: http://127.0.0.1:8200
+          ports:
+            - name: api
+              containerPort: 8200
+          # Sealed or uninitialized is still "alive"; it is only ready once unsealed.
+          readinessProbe:
+            httpGet: { path: /v1/sys/health, port: api }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: "/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200", port: api }
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - name: config
+              mountPath: /openbao/config
+              readOnly: true
+            - name: data
+              mountPath: /openbao/data
+        {{- if .Values.openbao.autoUnseal }}
+        # Unseals after a restart, from the key the bootstrap Job stored in {{ $fn }}-openbao-keys.
+        - name: unsealer
+          image: {{ .Values.openbao.image }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              while true; do
+                if [ -s /keys/unseal-key ]; then
+                  st="$(bao status -format=json 2>/dev/null || true)"
+                  case "$st" in
+                    *'"sealed": true'*) bao operator unseal "$(cat /keys/unseal-key)" >/dev/null 2>&1 || true ;;
+                  esac
+                fi
+                sleep 10
+              done
+          env:
+            - name: BAO_ADDR
+              value: http://127.0.0.1:8200
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - name: keys
+              mountPath: /keys
+              readOnly: true
+        {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fn }}-openbao
+            items:
+              - { key: openbao.hcl, path: openbao.hcl }
+        {{- if .Values.openbao.autoUnseal }}
+        - name: keys
+          secret:
+            secretName: {{ $fn }}-openbao-keys
+            optional: true
+            items: # the unseal key only, never the root token
+              - { key: unseal-key, path: unseal-key }
+        {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- include "cactus.storageClass" . | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ .Values.openbao.persistence.size }}
+{{- end }}

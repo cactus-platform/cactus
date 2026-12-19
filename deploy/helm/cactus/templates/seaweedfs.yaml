@@ -1,0 +1,88 @@
+{{- if .Values.seaweedfs.enabled }}
+{{- $fn := include "cactus.fullname" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-seaweedfs-s3
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "seaweedfs") | nindent 4 }}
+spec:
+  selector:
+    {{- include "cactus.selector" (dict "root" . "component" "seaweedfs") | nindent 4 }}
+  ports:
+    - name: s3
+      port: 8333
+      targetPort: s3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fn }}-seaweedfs
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "seaweedfs") | nindent 4 }}
+spec:
+  serviceName: {{ $fn }}-seaweedfs-s3
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "seaweedfs") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cactus.selector" (dict "root" . "component" "seaweedfs") | nindent 8 }}
+    spec:
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: seaweedfs
+          image: {{ .Values.seaweedfs.image }}
+          command: ["weed"]
+          args:
+            - mini
+            - -dir=/data
+            - -ip.bind=0.0.0.0
+            - -master.volumeSizeLimitMB={{ .Values.seaweedfs.volumeSizeLimitMB }}
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: {{ include "cactus.credentials" . }}, key: s3-access-key }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: {{ include "cactus.credentials" . }}, key: s3-secret-key }
+          ports:
+            - name: s3
+              containerPort: 8333
+            - name: master
+              containerPort: 9333
+            - name: filer
+              containerPort: 8888
+            - name: volume
+              containerPort: 9340
+          startupProbe:
+            tcpSocket: { port: master }
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket: { port: s3 }
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket: { port: master }
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.seaweedfs.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- include "cactus.storageClass" . | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ .Values.seaweedfs.persistence.size }}
+{{- end }}

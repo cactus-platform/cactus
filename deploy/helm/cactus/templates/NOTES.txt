@@ -1,0 +1,30 @@
+Cactus is installed as "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+Wait for it:
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "cactus.fullname" . }}-api
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+Admin token (it is how you create the first API tokens):
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "cactus.credentials" . }} -o jsonpath='{.data.admin-token}' | base64 -d
+
+Reach the API:
+{{- if .Values.ingress.enabled }}
+  {{ include "cactus.publicUrl" . | default "through your ingress" }}   (Ingress {{ include "cactus.fullname" . }}-api)
+{{- else if eq .Values.service.type "ClusterIP" }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "cactus.fullname" . }}-api 8080:{{ .Values.service.port }}
+  then http://localhost:8080 (nothing is exposed outside the cluster: see ingress.* and service.type)
+{{- else }}
+  Service {{ include "cactus.fullname" . }}-api ({{ .Values.service.type }})
+{{- end }}
+
+Then, with the CLI:
+  export CACTUS_API=<the URL above> CACTUS_TOKEN=<the admin token>
+  cactus project list
+{{- if .Values.builder.enabled }}
+
+Warning: the image builder is privileged (docker-in-docker) and runs your projects' build steps.
+Keep it on nodes you can afford to lose, or set builder.enabled=false.
+{{- end }}
+{{- if .Values.registry.enabled }}
+The registry has no authentication and listens on NodePort {{ .Values.registry.nodePort }}: keep it off the internet.
+{{- end }}

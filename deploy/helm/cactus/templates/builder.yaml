@@ -1,0 +1,160 @@
+{{- if .Values.builder.enabled }}
+{{- $fn := include "cactus.fullname" . }}
+{{- $ns := .Values.builder.namespace }}
+# Image builds run here and nowhere else. The builder is privileged (docker-in-docker),
+# so it lives alone in its namespace, holds no secrets and is reachable only by the API.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    pod-security.kubernetes.io/enforce: privileged
+---
+# Docker's TCP socket is root on the builder: only pods labelled cactus.dev/builder-client
+# in the release namespace (the API and the base-image Job) may reach it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: builder
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              cactus.dev/builder-client: "true"
+      ports:
+        - port: 2375
+          protocol: TCP
+  # A build runs the project's own install steps (pip install ...): that is
+  # untrusted code with network access. It gets the internet and DNS, never the
+  # cluster's private ranges (databases, the API server, other tenants).
+  # The one exception is the platform registry.
+  egress:
+    {{- if .Values.registry.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "cactus.selector" (dict "root" . "component" "registry") | nindent 14 }}
+      ports:
+        - port: 5000
+          protocol: TCP
+    {{- end }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-builder
+  namespace: {{ $ns }}
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "builder") | nindent 4 }}
+spec:
+  selector:
+    {{- include "cactus.selector" (dict "root" . "component" "builder") | nindent 4 }}
+  ports:
+    - name: docker
+      port: 2375
+      targetPort: docker
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fn }}-builder
+  namespace: {{ $ns }}
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "builder") | nindent 4 }}
+spec:
+  serviceName: {{ $fn }}-builder
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "builder") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cactus.selector" (dict "root" . "component" "builder") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.builder.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: dockerd
+          image: {{ .Values.builder.image }}
+          args: ["--host=tcp://0.0.0.0:2375"]
+          env:
+            - name: DOCKER_TLS_CERTDIR
+              value: "" # plain TCP, protected by the NetworkPolicy
+          ports:
+            - name: docker
+              containerPort: 2375
+          securityContext:
+            privileged: true
+          readinessProbe:
+            tcpSocket: { port: docker }
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.builder.resources | nindent 12 }}
+          volumeMounts:
+            - name: docker-data
+              mountPath: /var/lib/docker
+        {{- if .Values.registry.enabled }}
+        # Same name as on the nodes: images are called localhost:{{ .Values.registry.nodePort }}/..., and in this
+        # pod that name is a proxy to the in-cluster registry.
+        - name: registry-proxy
+          image: alpine/socat:1.8.0.0
+          args:
+            - "TCP-LISTEN:{{ .Values.registry.nodePort }},fork,reuseaddr"
+            - "TCP:{{ $fn }}-registry.{{ .Release.Namespace }}.svc:5000"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+        {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: docker-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- include "cactus.storageClass" . | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ .Values.builder.persistence.size }}
+{{- end }}

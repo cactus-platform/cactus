@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cactus
+description: Cactus platform - API, data services, image registry, builder and function sandbox
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

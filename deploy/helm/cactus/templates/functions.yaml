@@ -1,0 +1,116 @@
+{{- $fn := include "cactus.fullname" . }}
+{{- $ns := .Values.functions.namespace }}
+# Where function pods run (CMAESTRO_SANDBOX=pod). The restricted Pod Security
+# profile is enforced: the pods the API creates already satisfy it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+# Default: nothing in or out. A function reaches the platform only through the
+# kubectl attach stream, which goes through the API server, not the pod network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+# network: full (cactus.dev/network=full): the internet, never the cluster's own
+# address ranges (other tenants, platform services, the API server).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-internet-for-full
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      cactus.dev/network: full
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+# Bounds for the whole namespace, and defaults for functions that declare nothing.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: functions
+  namespace: {{ $ns }}
+spec:
+  hard:
+    pods: {{ .Values.functions.quota.pods | quote }}
+    secrets: {{ .Values.functions.quota.secrets | quote }}
+    limits.memory: {{ .Values.functions.quota.limitsMemory }}
+    limits.cpu: {{ .Values.functions.quota.limitsCpu | quote }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: function-defaults
+  namespace: {{ $ns }}
+spec:
+  limits:
+    - type: Container
+      default:
+        memory: 256Mi
+        cpu: 500m
+      defaultRequest:
+        memory: 128Mi
+        cpu: 100m
+      max:
+        memory: 2Gi
+        cpu: "2"
+---
+# What the API may do in the functions namespace, and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cactus-function-runner
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "secrets"]
+    verbs: ["create", "get", "list", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/attach"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cactus-function-runner
+  namespace: {{ $ns }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fn }}-api
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cactus-function-runner

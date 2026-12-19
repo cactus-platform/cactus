@@ -4,3 +4,6 @@
 
 # local builds
 bin/
+
+# local Kubernetes quickstart state (admin token)
+.cactus-k8s/

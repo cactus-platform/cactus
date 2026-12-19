@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "cactus.fullname" . }}-test-api
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  containers:
+    - name: healthz
+      image: {{ .Values.bootstrap.curlImage }}
+      command: ["curl", "-fsS", "--retry", "10", "--retry-all-errors", "--retry-delay", "3", "http://{{ include "cactus.fullname" . }}-api:{{ .Values.service.port }}/healthz"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]

@@ -1,0 +1,224 @@
+{{- $fn := include "cactus.fullname" . }}
+{{- $needsBaoJob := .Values.openbao.enabled }}
+{{- $needsBaseJob := and .Values.builder.enabled .Values.registry.enabled .Values.registry.baseImage.push }}
+{{- if or $needsBaoJob $needsBaseJob }}
+# Jobs are named after the revision: a finished Job is immutable, so each install or upgrade
+# gets its own. They are plain resources, not hooks, so `helm install --wait` does not
+# deadlock (the API pod waits for the Secret that the OpenBao Job creates).
+{{- end }}
+{{- if $needsBaoJob }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fn }}-bootstrap
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "bootstrap") | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fn }}-bootstrap
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "bootstrap") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fn }}-bootstrap
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "bootstrap") | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fn }}-bootstrap
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fn }}-bootstrap
+---
+# One-time OpenBao setup: init, unseal, KV v2 at secret/, the cactus policy and a token for the
+# API. Safe to run again: it only fills in what is missing. The unseal key and the root token
+# are kept in the Secret {{ $fn }}-openbao-keys (see the README before using this in production).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fn }}-openbao-bootstrap-{{ .Release.Revision }}
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "bootstrap") | nindent 4 }}
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "cactus.selector" (dict "root" . "component" "bootstrap") | nindent 8 }}
+        cactus.dev/platform-client: "true"
+    spec:
+      serviceAccountName: {{ $fn }}-bootstrap
+      restartPolicy: OnFailure
+      initContainers:
+        - name: openbao-init
+          image: {{ .Values.openbao.image }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              export BAO_ADDR="http://{{ $fn }}-openbao:8200"
+              out=""
+              for i in $(seq 1 120); do
+                out="$(bao status -format=json 2>/dev/null || true)"
+                [ -n "$out" ] && break
+                sleep 2
+              done
+              [ -n "$out" ] || { echo "OpenBao is not reachable at $BAO_ADDR" >&2; exit 1; }
+
+              if printf '%s' "$out" | grep -q '"initialized": false'; then
+                echo "initializing OpenBao"
+                init="$(bao operator init -key-shares=1 -key-threshold=1 -format=json | tr -d ' \n')"
+                printf '%s' "$init" | sed -n 's/.*"unseal_keys_b64":\["\([^"]*\)".*/\1/p' | tr -d '\n' > /out/unseal-key
+                printf '%s' "$init" | sed -n 's/.*"root_token":"\([^"]*\)".*/\1/p' | tr -d '\n' > /out/root-token
+                [ -s /out/unseal-key ] && [ -s /out/root-token ] || { echo "could not read the init output" >&2; exit 1; }
+                UNSEAL="$(cat /out/unseal-key)"; ROOT="$(cat /out/root-token)"
+              else
+                if [ ! -s /keys/unseal-key ] || [ ! -s /keys/root-token ]; then
+                  echo "OpenBao is initialized but the Secret {{ $fn }}-openbao-keys is missing: see the README, Recovery" >&2
+                  exit 1
+                fi
+                UNSEAL="$(cat /keys/unseal-key)"; ROOT="$(cat /keys/root-token)"
+              fi
+
+              if printf '%s' "$(bao status -format=json 2>/dev/null || true)" | grep -q '"sealed": true'; then
+                bao operator unseal "$UNSEAL" >/dev/null
+              fi
+
+              export BAO_TOKEN="$ROOT"
+              for i in $(seq 1 30); do bao secrets list >/dev/null 2>&1 && break; sleep 2; done
+              bao secrets list -format=json | grep -q '"secret/"' || bao secrets enable -path=secret -version=2 kv >/dev/null
+              bao policy write cactus-api /policy/openbao-policy.hcl >/dev/null
+
+              if [ ! -s /api/CMAESTRO_OPENBAO_TOKEN ]; then
+                bao token create -policy=cactus-api -period=768h -display-name=cactus-api -format=json \
+                  | tr -d ' \n' | sed -n 's/.*"client_token":"\([^"]*\)".*/\1/p' | tr -d '\n' > /out/api-token
+                [ -s /out/api-token ] || { echo "could not create the API token" >&2; exit 1; }
+              fi
+              echo "OpenBao is ready"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - { name: out, mountPath: /out }
+            - { name: keys, mountPath: /keys, readOnly: true }
+            - { name: api, mountPath: /api, readOnly: true }
+            - { name: policy, mountPath: /policy, readOnly: true }
+      containers:
+        - name: store-secrets
+          image: {{ .Values.bootstrap.kubectlImage }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              if [ -s /out/unseal-key ]; then
+                kubectl create secret generic {{ $fn }}-openbao-keys \
+                  --from-file=unseal-key=/out/unseal-key --from-file=root-token=/out/root-token \
+                  --dry-run=client -o yaml | kubectl apply -f -
+              fi
+              if [ -s /out/api-token ]; then
+                kubectl create secret generic {{ $fn }}-openbao-api \
+                  --from-literal=CMAESTRO_OPENBAO_ADDR=http://{{ $fn }}-openbao.{{ .Release.Namespace }}.svc:8200 \
+                  --from-literal=CMAESTRO_OPENBAO_TOKEN="$(cat /out/api-token)" \
+                  --from-literal=CMAESTRO_OPENBAO_MOUNT=secret \
+                  --dry-run=client -o yaml | kubectl apply -f -
+              fi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - { name: out, mountPath: /out }
+      volumes:
+        - name: out
+          emptyDir: {}
+        - name: keys
+          secret: { secretName: {{ $fn }}-openbao-keys, optional: true }
+        - name: api
+          secret: { secretName: {{ $fn }}-openbao-api, optional: true }
+        - name: policy
+          configMap: { name: {{ $fn }}-openbao }
+{{- end }}
+{{- if $needsBaseJob }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fn }}-base-image
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "bootstrap") | nindent 4 }}
+data:
+  # mirrors cmaestro-registry/dockerfiles/python3.12/base/Dockerfile
+  Dockerfile: |
+    FROM python:3.12-alpine
+
+    LABEL AUTHORS="Cactus Maestro (c) https://github.com/qerdinger/cactus-maestro - MIT License"
+    LABEL IMG_LICENSE="MIT"
+    LABEL VERSION="1.0.0"
+
+    ENV CACTUIZED="true"
+    ENV BUILD_ON="Cactus Maestro"
+    ENV INTERPRETER="python3.12"
+
+    ENTRYPOINT [ "python3.12" ]
+---
+# Builds the runtime base image the functions are built FROM and pushes it to the platform
+# registry, through the builder. Function images need it before the first deploy.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fn }}-base-image-{{ .Release.Revision }}
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "bootstrap") | nindent 4 }}
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "cactus.selector" (dict "root" . "component" "bootstrap") | nindent 8 }}
+        cactus.dev/builder-client: "true"
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      containers:
+        - name: push
+          image: {{ .Values.builder.cliImage }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              IMG="{{ include "cactus.registry.endpoint" . }}/{{ .Values.registry.baseImage.name }}:{{ .Values.registry.baseImage.tag }}"
+              for i in $(seq 1 90); do docker info >/dev/null 2>&1 && break; sleep 2; done
+              docker info >/dev/null
+              docker build -q -t "$IMG" /build
+              for i in $(seq 1 30); do docker push -q "$IMG" && exit 0; sleep 5; done
+              echo "could not push $IMG" >&2
+              exit 1
+          env:
+            - name: DOCKER_HOST
+              value: {{ include "cactus.docker.host" . | quote }}
+            - name: HOME
+              value: /tmp
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - { name: build, mountPath: /build, readOnly: true }
+      volumes:
+        - name: build
+          configMap: { name: {{ $fn }}-base-image }
+{{- end }}

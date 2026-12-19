@@ -1,0 +1,164 @@
+{{- if .Values.registry.enabled }}
+{{- $fn := include "cactus.fullname" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fn }}-registry
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "registry") | nindent 4 }}
+data:
+  config.yml: |
+    version: 0.1
+    log:
+      level: info
+    storage:
+      s3:
+        # credentials come from REGISTRY_STORAGE_S3_ACCESSKEY / _SECRETKEY
+        regionendpoint: {{ include "cactus.s3.endpoint" . }}
+        region: us-east-1
+        bucket: {{ .Values.registry.bucket }}
+        forcepathstyle: true
+        secure: false
+      delete:
+        enabled: true
+      # Serve blobs through the registry. By default it redirects clients to a presigned
+      # SeaweedFS URL, a cluster-internal name that nodes and builders cannot resolve.
+      redirect:
+        disable: true
+      cache:
+        blobdescriptor: inmemory
+    http:
+      addr: :5000
+      headers:
+        X-Content-Type-Options: [nosniff]
+    health:
+      storagedriver:
+        enabled: true
+        interval: 10s
+        threshold: 3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-registry
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "registry") | nindent 4 }}
+spec:
+  # Stateless: the layers live in SeaweedFS.
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "registry") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cactus.selector" (dict "root" . "component" "registry") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # SeaweedFS' S3 API creates a bucket on PUT; an existing one is not an error.
+        - name: create-bucket
+          image: {{ .Values.bootstrap.curlImage }}
+          command: ["sh", "-c"]
+          args:
+            - |
+              for i in $(seq 1 60); do
+                code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT \
+                  --aws-sigv4 "aws:amz:us-east-1:s3" --user "$ACCESSKEY:$SECRETKEY" \
+                  {{ include "cactus.s3.endpoint" . }}/{{ .Values.registry.bucket }})
+                echo "bucket request: $code"
+                case "$code" in 200|409) exit 0 ;; esac
+                sleep 3
+              done
+              exit 1
+          env:
+            - name: ACCESSKEY
+              valueFrom:
+                secretKeyRef: { name: {{ include "cactus.s3.secret" . }}, key: {{ include "cactus.s3.accessKey" . }} }
+            - name: SECRETKEY
+              valueFrom:
+                secretKeyRef: { name: {{ include "cactus.s3.secret" . }}, key: {{ include "cactus.s3.secretKey" . }} }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: registry
+          image: {{ .Values.registry.image }}
+          args: ["/etc/distribution/config.yml"]
+          ports:
+            - name: http
+              containerPort: 5000
+          env:
+            - name: REGISTRY_STORAGE_S3_ACCESSKEY
+              valueFrom:
+                secretKeyRef: { name: {{ include "cactus.s3.secret" . }}, key: {{ include "cactus.s3.accessKey" . }} }
+            - name: REGISTRY_STORAGE_S3_SECRETKEY
+              valueFrom:
+                secretKeyRef: { name: {{ include "cactus.s3.secret" . }}, key: {{ include "cactus.s3.secretKey" . }} }
+          readinessProbe:
+            httpGet: { path: /v2/, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /v2/, port: http }
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - name: config
+              mountPath: /etc/distribution
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fn }}-registry
+---
+# In-cluster name, used by the builder's proxy.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-registry
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "registry") | nindent 4 }}
+spec:
+  selector:
+    {{- include "cactus.selector" (dict "root" . "component" "registry") | nindent 4 }}
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+---
+# The nodes' container runtime cannot resolve cluster DNS names, so images are named
+# localhost:{{ .Values.registry.nodePort }}/... and pulled through this NodePort (localhost registries are allowed
+# over plain HTTP). The builder reaches the same name through a sidecar proxy.
+# SECURITY: the registry has no authentication and this port is open on every node:
+# restrict it at your firewall to the cluster's own nodes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-registry-nodeport
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "registry") | nindent 4 }}
+spec:
+  type: NodePort
+  selector:
+    {{- include "cactus.selector" (dict "root" . "component" "registry") | nindent 4 }}
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+      nodePort: {{ .Values.registry.nodePort }}
+{{- end }}

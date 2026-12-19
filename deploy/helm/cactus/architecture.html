@@ -1,0 +1,210 @@
+<title>Cactus on Kubernetes</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+  /* Layout: one runtime figure (who talks to whom, across three namespaces), one install-order figure. */
+  :root {
+    --bg: #f6f7f4;
+    --fg: #1d2a24;
+    --muted: #5d6b64;
+    --surface: #ffffff;
+    --line: #b9c4bd;
+    --ns: #8fa397;
+    --accent: #1f7a4d;
+    --warn: #b4540a;
+    --sans: "Inter", system-ui, sans-serif;
+    --display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #121815; --fg: #e4ece7; --muted: #9bafa5; --surface: #1a231f; --line: #3d4b44;
+      --ns: #5f7569; --accent: #4cc189; --warn: #f0a25a; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #121815; --fg: #e4ece7; --muted: #9bafa5; --surface: #1a231f; --line: #3d4b44;
+    --ns: #5f7569; --accent: #4cc189; --warn: #f0a25a; color-scheme: dark;
+  }
+  body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; line-height: 1.55; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding-block: 32px 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  h1 { font-family: var(--display); font-size: clamp(1.6rem, 4vw, 2.2rem); margin: 0 0 6px; text-wrap: balance; }
+  .lede { color: var(--muted); margin: 0 0 28px; max-width: 65ch; }
+  figure { margin: 0 0 36px; }
+  .scroll { overflow-x: auto; }
+  svg { display: block; width: 100%; min-width: 640px; height: auto; color: var(--fg); }
+  figcaption { margin-top: 10px; color: var(--muted); max-width: 75ch; font-size: 14px; }
+  figcaption b { color: var(--fg); font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 22px; height: 0; border-top: 2px solid var(--fg); vertical-align: middle; margin-right: 7px; }
+  .legend .l-pull::before { border-top-style: dashed; }
+  .legend .l-warn::before { border-top-color: var(--warn); }
+  .legend .l-acc::before { border-top-color: var(--accent); }
+
+  .ns { fill: none; stroke: var(--ns); stroke-width: 1.2; stroke-dasharray: 6 4; }
+  .box { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
+  .box.api { stroke: var(--accent); stroke-width: 1.8; }
+  .box.priv { stroke: var(--warn); stroke-width: 1.8; }
+  .t { font: 600 12px var(--sans); fill: var(--fg); }
+  .s { font: 400 10.5px var(--sans); fill: var(--muted); }
+  .l { font: 500 10.5px var(--sans); fill: var(--muted); }
+  .nsl { font: 600 10.5px var(--sans); fill: var(--ns); letter-spacing: .06em; text-transform: uppercase; }
+  .w { fill: var(--warn); font: 600 10.5px var(--sans); }
+  .a { fill: none; stroke: var(--fg); stroke-width: 1.3; }
+  .a.acc { stroke: var(--accent); stroke-width: 1.6; }
+  .a.pull { stroke-dasharray: 5 4; }
+  .a.warn { stroke: var(--warn); }
+  .bar { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
+  .bar.acc { fill: var(--accent); stroke: var(--accent); }
+  .bar.acc + text { fill: var(--bg); }
+  .bar.wait { fill: url(#hatch); }
+</style>
+
+<div class="wrap">
+  <h1>Cactus on Kubernetes</h1>
+  <p class="lede">What one <code>helm install</code> puts in the cluster, who talks to whom, and the order things come up in.</p>
+
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 970 480" role="img" aria-label="Runtime architecture: the ingress reaches the API in the release namespace; the API uses Postgres, Redis, OpenBao and SeaweedFS there, sends docker builds to the privileged builder in cactus-build, which pushes images to the registry, and creates function pods in cactus-functions, which pull from the registry.">
+      <defs>
+        <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+
+      <!-- namespaces -->
+      <rect class="ns" x="280" y="40" width="450" height="390" rx="8"/>
+      <text class="nsl" x="720" y="58" text-anchor="end">release namespace</text>
+      <rect class="ns" x="760" y="40" width="190" height="150" rx="8"/>
+      <text class="nsl" x="940" y="58" text-anchor="end">cactus-functions</text>
+      <rect class="ns" x="760" y="250" width="190" height="180" rx="8"/>
+      <text class="nsl" x="940" y="268" text-anchor="end">cactus-build</text>
+
+      <!-- outside -->
+      <rect class="box" x="20" y="110" width="100" height="44" rx="6"/>
+      <text class="t" x="70" y="129" text-anchor="middle">CLI · browser</text>
+      <text class="s" x="70" y="144" text-anchor="middle">admin token</text>
+      <rect class="box" x="20" y="215" width="100" height="44" rx="6"/>
+      <text class="t" x="70" y="234" text-anchor="middle">GitHub</text>
+      <text class="s" x="70" y="249" text-anchor="middle">webhook</text>
+      <rect class="box" x="165" y="150" width="85" height="64" rx="6"/>
+      <text class="t" x="207" y="176" text-anchor="middle">Ingress</text>
+      <text class="s" x="207" y="191" text-anchor="middle">optional</text>
+      <text class="s" x="207" y="204" text-anchor="middle">off by default</text>
+      <path class="a" d="M120 132L165 168" marker-end="url(#m)"/>
+      <path class="a" d="M120 237L165 196" marker-end="url(#m)"/>
+      <text class="l" x="146" y="141">HTTPS</text>
+      <text class="l" x="146" y="228">HTTPS</text>
+      <path class="a acc" d="M250 182H300" marker-end="url(#m)"/>
+
+      <!-- API -->
+      <rect class="box api" x="300" y="150" width="110" height="64" rx="6"/>
+      <text class="t" x="355" y="176" text-anchor="middle">cmaestro-api</text>
+      <text class="s" x="355" y="191" text-anchor="middle">1 replica</text>
+      <text class="s" x="355" y="204" text-anchor="middle">/run · webhook</text>
+
+      <!-- data bus -->
+      <path class="a" d="M410 182H455M455 97V267"/>
+      <path class="a" d="M455 97H520" marker-end="url(#m)"/>
+      <path class="a" d="M455 147H520" marker-end="url(#m)"/>
+      <path class="a" d="M455 197H520" marker-end="url(#m)"/>
+      <path class="a" d="M455 267H520" marker-end="url(#m)"/>
+      <text class="l" x="462" y="92">sql</text>
+      <text class="l" x="462" y="142">keyval</text>
+      <text class="l" x="462" y="192">secrets</text>
+      <text class="l" x="462" y="262">S3</text>
+
+      <rect class="box" x="520" y="79" width="140" height="36" rx="6"/>
+      <text class="t" x="590" y="94" text-anchor="middle">Postgres</text>
+      <text class="s" x="590" y="108" text-anchor="middle">StatefulSet + volume</text>
+      <rect class="box" x="520" y="129" width="140" height="36" rx="6"/>
+      <text class="t" x="590" y="144" text-anchor="middle">Redis</text>
+      <text class="s" x="590" y="158" text-anchor="middle">StatefulSet + volume</text>
+      <rect class="box" x="520" y="179" width="140" height="36" rx="6"/>
+      <text class="t" x="590" y="194" text-anchor="middle">OpenBao</text>
+      <text class="s" x="590" y="208" text-anchor="middle">project secrets · auto-unseal</text>
+      <rect class="box" x="520" y="249" width="140" height="36" rx="6"/>
+      <text class="t" x="590" y="264" text-anchor="middle">SeaweedFS</text>
+      <text class="s" x="590" y="278" text-anchor="middle">S3 · source archives</text>
+
+      <!-- registry -->
+      <rect class="box" x="520" y="345" width="140" height="40" rx="6"/>
+      <text class="t" x="590" y="362" text-anchor="middle">registry</text>
+      <text class="s" x="590" y="376" text-anchor="middle">NodePort 30500</text>
+      <path class="a" d="M590 345V285" marker-end="url(#m)"/>
+      <text class="l" x="598" y="320">layers (S3)</text>
+
+      <!-- functions -->
+      <rect class="box" x="780" y="80" width="150" height="70" rx="6"/>
+      <text class="t" x="855" y="106" text-anchor="middle">function pods</text>
+      <text class="s" x="855" y="122" text-anchor="middle">restricted · default-deny</text>
+      <text class="s" x="855" y="136" text-anchor="middle">quota + limits</text>
+      <path class="a acc" d="M355 150V24H855V80" marker-end="url(#m)"/>
+      <text class="l" x="605" y="18" text-anchor="middle">create pod · attach (kube-apiserver, RBAC)</text>
+      <path class="a pull" d="M780 130H745V352H660" marker-end="url(#m)"/>
+      <text class="l" x="703" y="346" text-anchor="middle">image pull</text>
+
+      <!-- builder -->
+      <text class="s" x="770" y="288">egress: internet + registry only</text>
+      <rect class="box priv" x="780" y="300" width="150" height="85" rx="6"/>
+      <text class="t" x="855" y="324" text-anchor="middle">builder</text>
+      <text class="s" x="855" y="340" text-anchor="middle">docker-in-docker</text>
+      <text class="w" x="855" y="356" text-anchor="middle">PRIVILEGED</text>
+      <text class="s" x="855" y="372" text-anchor="middle">localhost:30500 → registry</text>
+      <path class="a warn" d="M355 214V458H800V385" marker-end="url(#m)"/>
+      <text class="l" x="578" y="452" text-anchor="middle">docker build · tcp :2375</text>
+      <path class="a" d="M780 370H660" marker-end="url(#m)"/>
+      <text class="l" x="703" y="388" text-anchor="middle">push</text>
+    </svg>
+    </div>
+    <figcaption><b>One entry point, three namespaces.</b> Only the API is reachable from outside, and only when the ingress or service type is switched on. The builder is the one privileged component, so it sits alone in <code>cactus-build</code> with ingress from the API and egress to the internet and the registry. Nodes and the builder both name the registry <code>localhost:30500</code>: nodes through the NodePort, the builder through a proxy sidecar.</figcaption>
+    <div class="legend">
+      <span class="l-acc">API requests and function control</span>
+      <span>data and image traffic</span>
+      <span class="l-pull">image pull by nodes</span>
+      <span class="l-warn">build requests to the privileged builder</span>
+    </div>
+  </figure>
+
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 960 290" role="img" aria-label="Install order: data services start first, the OpenBao Job initializes it and writes a Secret, only then does the waiting API pod start; the base-image Job pushes the runtime image in parallel; helm install returns once the API is ready, then helm test runs.">
+      <defs>
+        <marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+        <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="8" height="8" fill="none"/>
+          <line x1="0" y1="0" x2="0" y2="8" stroke="currentColor" stroke-opacity=".25" stroke-width="2"/>
+        </pattern>
+      </defs>
+      <text class="nsl" x="160" y="14">order, not durations →</text>
+
+      <text class="t" x="150" y="54" text-anchor="end">helm</text>
+      <rect class="bar" x="160" y="36" width="640" height="28" rx="5"/>
+      <text class="s" x="172" y="54">helm install --wait</text>
+      <rect class="bar" x="800" y="36" width="130" height="28" rx="5"/>
+      <text class="s" x="812" y="54">helm test /healthz</text>
+
+      <text class="t" x="150" y="104" text-anchor="end">data services</text>
+      <rect class="bar" x="160" y="86" width="320" height="28" rx="5"/>
+      <text class="s" x="172" y="104">postgres · redis · seaweedfs · openbao start</text>
+
+      <text class="t" x="150" y="154" text-anchor="end">OpenBao Job</text>
+      <rect class="bar" x="330" y="136" width="320" height="28" rx="5"/>
+      <text class="s" x="342" y="154">init · unseal · KV · policy · API token</text>
+
+      <text class="t" x="150" y="204" text-anchor="end">API pod</text>
+      <rect class="bar wait" x="160" y="186" width="490" height="28" rx="5" stroke-dasharray="4 3"/>
+      <text class="s" x="172" y="204">waits: Secret openbao-api does not exist yet</text>
+      <rect class="bar acc" x="650" y="186" width="150" height="28" rx="5"/>
+      <text class="s" x="662" y="204">starts, ready</text>
+
+      <text class="t" x="150" y="254" text-anchor="end">base-image Job</text>
+      <rect class="bar" x="480" y="236" width="320" height="28" rx="5"/>
+      <text class="s" x="492" y="254">docker build → push to registry</text>
+
+      <path class="a acc" d="M650 164V184" marker-end="url(#m2)"/>
+      <text class="l" x="660" y="178">writes Secret</text>
+    </svg>
+    </div>
+    <figcaption><b>Why the Jobs are not hooks.</b> The API pod cannot start until the OpenBao Job has written its Secret. A post-install hook would only run after <code>--wait</code> sees the API ready, so each would wait on the other. Plain Jobs named after the release revision avoid that, and an upgrade gets a fresh Job instead of editing a finished one.</figcaption>
+  </figure>
+</div>

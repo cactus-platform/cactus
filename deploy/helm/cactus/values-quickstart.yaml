@@ -1,0 +1,12 @@
+# Small footprint for a local k3d cluster (see deploy/quickstart.sh).
+ingress:
+  enabled: true
+  className: traefik # bundled with k3s
+
+postgres:
+  persistence: { size: 2Gi }
+seaweedfs:
+  volumeSizeLimitMB: 1024
+  persistence: { size: 10Gi }
+builder:
+  persistence: { size: 10Gi }
