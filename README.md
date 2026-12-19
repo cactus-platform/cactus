@@ -115,21 +115,49 @@ Scheduler workers consume those events and handle execution:
 4. Wait for the pod to finish.
 5. Return the output as the response body.
 
-## Core Components
+## Repositories
 
-### Cactus
+| Repository | Role |
+| --- | --- |
+| **cactus** | This repository: API, CLI, build pipeline, deployment |
+| [core](https://github.com/cactus-platform/core) | Shared models, repositories, services and storage clients (`cmaestro-core`, private) |
+| [scheduler](https://github.com/cactus-platform/scheduler) | Consumes invocation events and runs functions as pods (early foundation) |
+| [cactuskit](https://github.com/qerdinger/cactuskit) | Python SDK: the `@cactuize` decorator and response helpers |
+| [website](https://github.com/cactus-platform/website) | Marketing site (Next.js) |
 
-This [Repository](https://github.com/cactus-platform/cactus)
+## Modules in this repository
 
-### Cactus Core
+This is a Go workspace (`go.work`), one module per directory.
 
-Core components [Repository](https://github.com/cactus-platform/cmaestro-core) contains shared libs:
+| Module | Purpose |
+| --- | --- |
+| `cmaestro-api` | HTTP API, auth and ingest hooks |
+| `cli` | The `cactus` command line |
+| `cmaestro-ingest` | Parses source files and validates `cactuize` declarations |
+| `cmaestro-registry` | Image registry and per-language Dockerfiles |
+| `build` | Discovery, lookup and image building for each function |
+| `pipeline` | Orchestrates ingest to build |
+| `catalog` | Catalog of published functions |
+| `serve` | Entrypoint exposure and invocation |
+| `source` | Project config, sync and change tracking |
+| `secrets` | Environment/secret connector (OpenBao) |
+| `id` | Resource identifiers (`crn`) |
+| `insight` | Telemetry |
+| `cmaestro-setup` | Kubernetes manifests for the backing services |
+| `deploy` | Helm chart and the k3d quickstart |
+| `devtools` | Local dev tooling and the end-to-end smoke test |
 
-- Database Connections (/storage)
-- Database Helpers (/dbutil)
-- Models (/models)
-- Repositories (/repositories)
+## Development
 
-### Cactus Scheduler
+```sh
+go test ./...                 # run inside a module directory, e.g. cd cli
+devtools/smoke/smoke.sh       # end-to-end test (stop run.sh first)
+```
 
-Scheduler API [Repository](https://github.com/cactus-platform/cmaestro-scheduler)  
+Copy `.env.template` to `.env` to configure the services. Modules depend on
+`github.com/cactus-platform/cmaestro-core`, which is private: set
+`GOPRIVATE=github.com/cactus-platform/*` and make sure Git can authenticate.
+
+## License
+
+[MIT](LICENSE)
