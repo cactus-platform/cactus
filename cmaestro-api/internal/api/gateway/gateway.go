@@ -3,12 +3,15 @@
 package gateway
 
 import (
+	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/ingest"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -29,11 +32,23 @@ type Invoker interface {
 // Handler turns HTTP requests into Events and Results back into responses.
 type Handler struct {
 	Invoker Invoker
-	MaxBody int64
+	// Guard says who is calling.
+	Guard auth.Guard
+	// ProjectID finds a project by its name. It returns ErrNoProject for an
+	// unknown one. Needed for calls by name.
+	ProjectID func(ctx context.Context, name string) (string, error)
+	MaxBody   int64
 }
+
+// ErrNoProject means that no project has a name.
+var ErrNoProject = errors.New("gateway: no such project")
 
 // Register mounts the gateway under /run.
 func (h *Handler) Register(r chi.Router) {
+	r = r.With(h.Guard.CallFunctions)
+	// By name, for functions that call others: the body is the function's input.
+	r.Post("/call/{project}/preview/{owner}/{name}/{pr}/{function}", h.Call)
+	r.Post("/call/{project}/{alias}/{function}", h.Call)
 	// Pull request previews are named <owner>/<project>/<number>, which a single
 	// path segment cannot hold. "preview" is therefore a reserved alias name.
 	r.HandleFunc("/run/{project}/preview/{owner}/{name}/{pr}", h.Serve)
@@ -82,6 +97,65 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.invoke(w, r, invoke.Request{
+		Project: ingest.ProjectCRN(project), Alias: alias, Method: r.Method, Path: "/" + chi.URLParam(r, "*"),
+	})
+}
+
+// Call handles a call of a function by its name. Whatever is missing, the answer
+// is the same: it must not tell which projects and functions exist.
+func (h *Handler) Call(w http.ResponseWriter, r *http.Request) {
+	fn := chi.URLParam(r, "function")
+	if chi.URLParam(r, "project") == own && chi.URLParam(r, "alias") == own {
+		h.callOwn(w, r, fn)
+		return
+	}
+	missing := func() { writeError(w, http.StatusNotFound, "route_not_found", "no such route") }
+	alias, ok := aliasOf(r)
+	if !ok || h.ProjectID == nil {
+		missing()
+		return
+	}
+	name, err := url.PathUnescape(chi.URLParam(r, "project"))
+	if err != nil {
+		missing()
+		return
+	}
+	id, err := h.ProjectID(r.Context(), name)
+	if errors.Is(err, ErrNoProject) {
+		missing()
+		return
+	}
+	project, perr := uuid.Parse(id)
+	if err != nil || perr != nil {
+		log.Printf("gateway: finding a project: %v", errors.Join(err, perr))
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the project cannot be looked up")
+		return
+	}
+	h.invoke(w, r, invoke.Request{Project: ingest.ProjectCRN(project), Alias: alias, Function: fn})
+}
+
+// own stands for the project and the environment of the calling function.
+const own = "-"
+
+// callOwn calls a function next to the one that asks, so that code does not have
+// to name the environment it runs in.
+func (h *Handler) callOwn(w http.ResponseWriter, r *http.Request, function string) {
+	from := auth.From(r.Context()).Caller().Subject.Function
+	if from == nil {
+		writeError(w, http.StatusNotFound, "route_not_found", "no such route")
+		return
+	}
+	project, err := uuid.Parse(from.ID.Project)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "internal error")
+		return
+	}
+	h.invoke(w, r, invoke.Request{Project: ingest.ProjectCRN(project), Alias: from.ID.Environment, Function: function})
+}
+
+// invoke completes a request, runs it and writes the answer.
+func (h *Handler) invoke(w http.ResponseWriter, r *http.Request, req invoke.Request) {
 	body, payload, status, code, msg := h.payload(w, r)
 	if status != 0 {
 		writeError(w, status, code, msg)
@@ -94,24 +168,23 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	resp, err := h.Invoker.Invoke(r.Context(), invoke.Request{
-		Project: ingest.ProjectCRN(project),
-		Alias:   alias,
-		Method:  r.Method,
-		Path:    "/" + chi.URLParam(r, "*"),
-		Event: endpoint.Event{
-			Payload: payload,
-			HTTP:    &endpoint.HTTPRequest{Query: r.URL.RawQuery, Header: rawHeader(r), Body: body},
-			Headers: headers,
-			Debug:   r.Header.Get("X-Cactus-Debug") == "1",
-		},
-	})
+	req.Caller = auth.From(r.Context()).Caller()
+	req.Event = endpoint.Event{
+		Payload: payload,
+		HTTP:    &endpoint.HTTPRequest{Query: r.URL.RawQuery, Header: rawHeader(r), Body: body},
+		Headers: headers,
+		Debug:   r.Header.Get("X-Cactus-Debug") == "1",
+	}
+	resp, err := h.Invoker.Invoke(r.Context(), req)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "internal error")
 		return
 	}
 
 	res := resp.Result
+	if req.Function != "" && res.Error != nil && res.Error.Code == "alias_not_found" {
+		res.Error = &endpoint.Error{Code: "route_not_found", Message: "no such route"}
+	}
 	if len(resp.Allowed) > 0 {
 		w.Header().Set("Allow", strings.Join(resp.Allowed, ", "))
 	}

@@ -48,7 +48,11 @@ func (g Guard) check(next http.Handler, decide func(p *Principal, r *http.Reques
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, adminPrincipal)))
 			return
 		}
-		p, err := g.Auth.Authenticate(r.Context(), bearer(r))
+		secret := r.Header.Get(TokenHeader)
+		if secret == "" {
+			secret = bearer(r)
+		}
+		p, err := g.Auth.Authenticate(r.Context(), secret)
 		switch {
 		case err == ErrUnauthenticated:
 			deny(w, http.StatusUnauthorized, "unauthorized", "A valid API token is required")

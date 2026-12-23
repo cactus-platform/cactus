@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cactus-platform/cactus/access"
+	"github.com/cactus-platform/cactus/access/pass"
 	"github.com/cactus-platform/cmaestro-core/models"
 	coreRepositories "github.com/cactus-platform/cmaestro-core/repositories"
 	"github.com/google/uuid"
@@ -101,6 +102,7 @@ type Principal struct {
 	Name    string
 	Project uuid.UUID // zero: not restricted to one project
 	Subject access.Subject
+	User    string // how a pass refers to the person, empty without one
 }
 
 func person(name string, grants ...access.Grant) access.Subject {
@@ -149,7 +151,11 @@ type Authenticator struct {
 	Tokens Tokens
 	// Admin is the static bootstrap token. Empty disables it.
 	Admin string
-	Now   func() time.Time
+	// Passes, Functions and TokenByID let functions act with the pass of a call.
+	Passes    pass.Keys
+	Functions Functions
+	TokenByID TokenByID
+	Now       func() time.Time
 }
 
 func (a *Authenticator) now() time.Time {
@@ -161,7 +167,7 @@ func (a *Authenticator) now() time.Time {
 
 const adminName = "bootstrap admin"
 
-var adminPrincipal = &Principal{Name: adminName, Subject: person(adminName, grant(ScopeAdmin, access.Anywhere))}
+var adminPrincipal = &Principal{Name: adminName, User: adminRef, Subject: person(adminName, grant(ScopeAdmin, access.Anywhere))}
 
 // Authenticate returns the caller behind a bearer secret.
 func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Principal, error) {
@@ -170,6 +176,9 @@ func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Princ
 	}
 	if a.Admin != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(a.Admin)) == 1 {
 		return adminPrincipal, nil
+	}
+	if strings.HasPrefix(secret, pass.Prefix) {
+		return a.byPass(ctx, secret)
 	}
 	if !strings.HasPrefix(secret, Prefix) {
 		return nil, ErrUnauthenticated
@@ -181,6 +190,11 @@ func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Princ
 	if err != nil {
 		return nil, err
 	}
+	return a.holder(ctx, t)
+}
+
+// holder returns the caller that a token stands for, if it is still valid.
+func (a *Authenticator) holder(ctx context.Context, t *models.APIToken) (*Principal, error) {
 	now := a.now()
 	if t.RevokedAt != nil || (t.ExpiresAt != nil && !now.Before(*t.ExpiresAt)) {
 		return nil, ErrUnauthenticated
@@ -198,5 +212,5 @@ func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Princ
 			grants = append(grants, grant(Scope(s), on))
 		}
 	}
-	return &Principal{TokenID: t.ID, Name: t.Name, Project: t.ProjectID, Subject: person(t.Name, grants...)}, nil
+	return &Principal{TokenID: t.ID, Name: t.Name, Project: t.ProjectID, Subject: person(t.Name, grants...), User: tokenRef + t.ID.String()}, nil
 }

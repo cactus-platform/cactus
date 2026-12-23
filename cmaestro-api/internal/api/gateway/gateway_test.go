@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"bytes"
+	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/ingest"
 	"context"
 	"encoding/json"
@@ -9,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cactus-platform/cactus/access"
+	"github.com/cactus-platform/cactus/access/pass"
 	"github.com/cactus-platform/cactus/build/lookup"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/serve/endpoint"
@@ -112,7 +116,7 @@ func TestErrorsAndAllowHeader(t *testing.T) {
 }
 
 func TestDockerLauncher(t *testing.T) {
-	launch := DockerLauncher("docker")
+	launch := DockerLauncher("docker", API{})
 	target := func(network string) endpoint.Target {
 		return endpoint.Target{
 			Version: crn.New(crn.ServiceFunction, "", crn.Nil, crn.TypeFunctionVersion),
@@ -178,5 +182,128 @@ func TestRawRequestAndResponse(t *testing.T) {
 	req := inv.got.Event.HTTP
 	if req == nil || req.Query != "x=1&x=2" || string(req.Body) != "not json" || req.Header["Content-Type"][0] != "text/plain" {
 		t.Fatalf("request: %+v", req)
+	}
+}
+
+const admin = "bootstrap-admin-token"
+
+func TestFunctionsNeverSeeTheTokenOfTheCaller(t *testing.T) {
+	inv := &fakeInvoker{resp: invoke.Response{Result: endpoint.Result{Status: 200}}}
+	h := &Handler{Invoker: inv, Guard: auth.Guard{Auth: &auth.Authenticator{Admin: admin}}}
+	r := chi.NewRouter()
+	h.Register(r)
+	ask := func(hdr map[string]string) int {
+		inv.got = invoke.Request{}
+		req := httptest.NewRequest("GET", base()+"/x", nil)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	seen := func() string {
+		b, _ := json.Marshal(inv.got.Event)
+		return string(b)
+	}
+
+	for _, hdr := range []map[string]string{
+		{"X-Cactus-Token": admin},
+		{"Authorization": "Bearer " + admin},
+		{"X-Cactus-Token": admin, "Authorization": "Bearer " + admin},
+	} {
+		if code := ask(hdr); code != 200 || inv.got.Caller.User != "admin" || inv.got.Caller.Subject.Person == nil {
+			t.Errorf("%v: %d %+v", hdr, code, inv.got.Caller)
+		}
+		if strings.Contains(seen(), admin) {
+			t.Errorf("%v: the function sees the token: %s", hdr, seen())
+		}
+	}
+
+	// A header that is not about Cactus belongs to the function.
+	if code := ask(map[string]string{"Authorization": "Bearer other"}); code != 200 || inv.got.Caller.Subject.Person != nil || !strings.Contains(seen(), "Bearer other") {
+		t.Errorf("%d %s", code, seen())
+	}
+	if code := ask(nil); code != 200 || inv.got.Caller != (invoke.Caller{}) {
+		t.Errorf("without a token: %d %+v", code, inv.got.Caller)
+	}
+	for _, hdr := range []map[string]string{{"X-Cactus-Token": "wrong"}, {"Authorization": "Bearer " + pass.Prefix + "x.y"}} {
+		if code := ask(hdr); code != 401 || inv.got.Alias != "" {
+			t.Errorf("%v: %d, the function was asked: %v", hdr, code, inv.got.Alias != "")
+		}
+	}
+
+	r = chi.NewRouter() // not configured: nobody is known, and nothing leaks
+	(&Handler{Invoker: inv}).Register(r)
+	if ask(map[string]string{"X-Cactus-Token": admin}); strings.Contains(seen(), admin) || inv.got.Caller.Subject.Person != nil {
+		t.Errorf("%+v", inv.got)
+	}
+}
+
+func TestCallByName(t *testing.T) {
+	inv := &fakeInvoker{resp: invoke.Response{Result: endpoint.Result{Status: 200, Payload: json.RawMessage("1")}}}
+	fail := error(nil)
+	h := &Handler{Invoker: inv, ProjectID: func(_ context.Context, name string) (string, error) {
+		if name == "text tools" {
+			return project.String(), nil
+		}
+		if fail != nil {
+			return "", fail
+		}
+		return "", ErrNoProject
+	}}
+	r := chi.NewRouter()
+	h.Register(r)
+	call := func(method, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, path, bytes.NewBufferString(`{"a":1}`)))
+		return w
+	}
+	if w := call("POST", "/call/text%20tools/prod/Orders.create"); w.Code != 200 || inv.got.Function != "Orders.create" || inv.got.Alias != "prod" || inv.got.Project != ingest.ProjectCRN(project) || string(inv.got.Event.Payload) != `{"a":1}` {
+		t.Errorf("%d %+v", w.Code, inv.got)
+	}
+	if w := call("POST", "/call/text%20tools/preview/acme/shop/12/count"); w.Code != 200 || inv.got.Alias != "acme/shop/12" || inv.got.Function != "count" {
+		t.Errorf("%d %+v", w.Code, inv.got)
+	}
+	unknown := call("POST", "/call/nothing/prod/count").Body.String()
+	for _, code := range []string{"alias_not_found", "route_not_found"} {
+		inv.resp = invoke.Response{Result: endpoint.Result{Status: 404, Error: &endpoint.Error{Code: code, Message: "no such route"}}}
+		if w := call("POST", "/call/text%20tools/prod/count"); w.Code != 404 || w.Body.String() != unknown {
+			t.Errorf("%s: %d %s, an unknown project gives %s", code, w.Code, w.Body, unknown)
+		}
+	}
+	fail = errors.New("down")
+	if w := call("POST", "/call/nothing/prod/count"); w.Code != 503 {
+		t.Errorf("a failed lookup is not a missing project: %d", w.Code)
+	}
+	if w := call("GET", "/call/text%20tools/prod/count"); w.Code != 405 {
+		t.Errorf("%d", w.Code)
+	}
+}
+
+type identities struct{}
+
+func (identities) Identity(_ context.Context, id access.Resource) (*access.Function, error) {
+	return &access.Function{ID: id}, nil
+}
+
+func TestAFunctionCallsItsNeighbour(t *testing.T) {
+	inv := &fakeInvoker{resp: invoke.Response{Result: endpoint.Result{Status: 200}}}
+	keys := pass.Keys{Current: bytes.Repeat([]byte("k"), pass.MinKey)}
+	r := chi.NewRouter()
+	(&Handler{Invoker: inv, Guard: auth.Guard{Auth: &auth.Authenticator{Admin: admin, Passes: keys, Functions: identities{}}}}).Register(r)
+	call := func(token string) int {
+		req := httptest.NewRequest("POST", "/call/-/-/count", nil)
+		req.Header.Set("X-Cactus-Token", token)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	token, _ := keys.Sign(pass.Pass{Project: project.String(), Environment: "acme/shop/12", Function: "report", Expires: 1 << 40})
+	if code := call(token); code != 200 || inv.got.Alias != "acme/shop/12" || inv.got.Project != ingest.ProjectCRN(project) || inv.got.Function != "count" {
+		t.Errorf("%d %+v", code, inv.got)
+	}
+	if code := call(admin); code != 404 {
+		t.Errorf("a person has no neighbours: %d", code)
 	}
 }

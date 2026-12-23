@@ -19,11 +19,11 @@ import (
 
 type fakeAliases map[string]catalog.Release
 
-func (f fakeAliases) Resolve(_ context.Context, _ crn.CRN, alias string) (catalog.Release, error) {
+func (f fakeAliases) Lookup(_ context.Context, _ crn.CRN, alias string) (catalog.Alias, catalog.Release, error) {
 	if r, ok := f[alias]; ok {
-		return r, nil
+		return catalog.Alias{Name: alias, Kind: catalog.AliasEnv}, r, nil
 	}
-	return catalog.Release{}, catalog.ErrNotFound
+	return catalog.Alias{}, catalog.Release{}, catalog.ErrNotFound
 }
 
 type fakeVersions struct {
