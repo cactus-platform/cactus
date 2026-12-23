@@ -21,7 +21,7 @@ export const described = cactuize(
   {
     visibility: ["project", "tools/prod/mcp"],
     scopes: ["cactus.v1.project.get", "cactus.role.viewer@shop"],
-    network: "full",
+    network: "cactus",
     warm: 0,
     attributes: { example: { v1: { tool: true, order: 2, "args.text": "The text to measure" } }, "owner.team": "core" },
   },

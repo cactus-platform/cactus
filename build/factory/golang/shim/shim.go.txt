@@ -19,6 +19,8 @@ type request struct {
 	ID      string            `json:"id"`
 	Payload json.RawMessage   `json:"payload"`
 	Params  map[string]string `json:"params"`
+	// Identity is the pass of the call: the proof of which function calls Cactus.
+	Identity string `json:"identity"`
 	Debug   bool              `json:"debug"`
 	Ping    bool              `json:"ping"`
 	HTTP    *httpRequest      `json:"http"`
@@ -106,7 +108,8 @@ func handle(req request, forceDebug bool) (res response) {
 			}
 		}
 	}()
-	ctx, cancel := context.WithCancel(context.Background())
+	// cactuskit reads it under this plain string; it is optional, so not imported.
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), any("cactus.pass"), req.Identity))
 	defer cancel()
 
 	out, err := invoke(ctx, req)

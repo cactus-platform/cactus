@@ -305,6 +305,14 @@ def invoke(fn, chain, ev):
     return chain.serve(original, arguments)
 
 
+def hand_over(identity):
+    """Gives cactuskit the pass of the current call. A version that cannot call
+    Cactus does not have the module."""
+    platform = sys.modules.get("cactuskit.platform")
+    if platform is not None:
+        platform._pass = identity
+
+
 def encode_raw(response):
     """The wire form of a cactuskit.Response."""
     status, headers, body = response.encode()
@@ -334,6 +342,7 @@ def main():
             out.write(ready)
             out.flush()
             continue
+        hand_over(ev.get("identity"))
         start = time.perf_counter()
         try:
             result = invoke(fn, chain, ev)
@@ -351,6 +360,7 @@ def main():
                 traceback.print_exc(file=sys.stderr)
             res = {"id": ev.get("id"), "status": 500, "payload": None, "error": err}
         res["handler_ms"] = round((time.perf_counter() - start) * 1000, 3)
+        hand_over(None)
         # Marks the end of this invocation's log lines, so the platform can
         # attribute every line before the result is read (stdout and stderr are
         # separate pipes and arrive in no fixed order).

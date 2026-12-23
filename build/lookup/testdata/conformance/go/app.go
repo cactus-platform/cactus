@@ -26,7 +26,7 @@ func Item(_ context.Context, in *item) (*item, error) { return in, nil }
 //
 // A second paragraph.
 //
-//cactus:function visibility=project,tools/prod/mcp scopes=cactus.v1.project.get,cactus.role.viewer@shop network=full warm=0
+//cactus:function visibility=project,tools/prod/mcp scopes=cactus.v1.project.get,cactus.role.viewer@shop network=cactus warm=0
 //cactus:attribute example.v1.tool=true
 //cactus:attribute example.v1.order=2
 //cactus:attribute example.v1.args.text=The text to measure

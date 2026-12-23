@@ -12,7 +12,7 @@ const { parse } = createRequire(import.meta.url)("./babel-parser.cjs");
 const METHODS = new Set(["ANY", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 const STRINGS = new Set(["memory", "cpu", "timeout", "id", "renamedFrom", "path"]);
 const NUMBERS = new Set(["maxConcurrency", "warm"]);
-const NETWORKS = new Set(["isolated", "full"]);
+const NETWORKS = new Set(["isolated", "cactus", "full"]);
 // Names become part of an image repository, which has fewer characters.
 const NAME = /^[A-Za-z][A-Za-z0-9]*(_[A-Za-z0-9]+)*$/;
 

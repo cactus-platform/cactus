@@ -10,7 +10,11 @@ import (
 )
 
 const suite = `
-from cactuskit import HttpStatus, Request, Response, cactuize
+from cactuskit import HttpStatus, Request, Response, cactuize, cactus
+
+@cactuize(network="cactus")
+def relay():
+    return cactus.call("count")
 
 @cactuize()
 def greet(name: str):

@@ -81,7 +81,7 @@
       }
     ],
     "resources": {},
-    "network": "full",
+    "network": "cactus",
     "warm_declared": true,
     "description": "Counts characters, words and lines.\n\nA second paragraph.",
     "visibility": [

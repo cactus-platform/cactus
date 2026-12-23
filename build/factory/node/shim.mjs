@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 
 const OUT = 3;
+const PASS = Symbol.for("cactus.pass"); // where cactuskit finds the pass of the current call
 const LOGS = 2;
 const DEBUG = process.env.CACTUS_DEBUG === "1";
 const MAX_RESPONSE = 6 << 20; // responses are not streamed
@@ -191,6 +192,7 @@ function crash(error) {
 
 async function answer(declared, event) {
   const start = performance.now();
+  globalThis[PASS] = event.identity;
   let reply;
   let broken = false;
   try {
@@ -210,6 +212,7 @@ async function answer(declared, event) {
     reply = `${JSON.stringify({ id: event.id, status: 500, payload: null, error, handler_ms: elapsed(start) })}\n`;
   }
   crashed = null;
+  globalThis[PASS] = undefined;
   // Marks the end of this call's log lines. Logs and replies are separate pipes
   // and arrive in no fixed order.
   write(LOGS, `\x1fcactus-done ${event.id}\n`);

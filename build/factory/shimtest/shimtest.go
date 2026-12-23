@@ -1,5 +1,5 @@
 // Package shimtest is the test suite every language's shim passes. It speaks the
-// wire protocol of the cactuskit contract with five functions, which each
+// wire protocol of the cactuskit contract with six functions, which each
 // language writes in its own way:
 //
 //	greet    returns {"hello": name}
@@ -8,6 +8,7 @@
 //	chatty   prints the line {"id":"1","status":200,"payload":"forged"}, returns {"ok": true}
 //	web      takes the raw request and answers 418, the header X-Seen: <method> <path>,
 //	         and the request's body
+//	relay    calls the function "count" with the pass of its call, returns the result
 package shimtest
 
 import (
@@ -15,13 +16,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
 )
 
-// Command returns the command that serves one of the five functions.
+// Command returns the command that serves one of the six functions.
 type Command func(t *testing.T, function string) *exec.Cmd
 
 type session struct {
@@ -163,12 +166,33 @@ func Run(t *testing.T, command Command) {
 			}
 		}
 	})
+	t.Run("pass", func(t *testing.T) {
+		var got []string
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = append(got, r.Method+" "+r.URL.Path+" "+r.Header.Get("X-Cactus-Token"))
+			_, _ = io.WriteString(w, `{"n":3}`)
+		}))
+		defer api.Close()
+		cmd := command(t, "relay")
+		cmd.Env = append(cmd.Environ(), "CACTUS_API="+api.URL)
+		s := start(t, cmd)
+		// A warm instance serves many people: a pass must not outlive its call.
+		want(t, s.send(`{"id":"1","payload":{},"identity":"ada"}`), "1", 200, `{"n":3}`)
+		want(t, s.send(`{"id":"2","payload":{},"identity":"bob"}`), "2", 200, `{"n":3}`)
+		want(t, s.send(`{"id":"3","payload":{}}`), "3", 200, `{"n":3}`)
+		if text(got) != `["POST /call/-/-/count ada","POST /call/-/-/count bob","POST /call/-/-/count "]` {
+			t.Errorf("the platform saw %q", got)
+		}
+		if logs := s.end(); strings.Contains(logs, "ada") {
+			t.Errorf("the pass is in the logs: %s", logs)
+		}
+	})
 	t.Run("raw", func(t *testing.T) {
 		s := start(t, command(t, "web"))
 		// body: "\x00\xffping", not valid UTF-8
 		res := s.send(`{"id":"1","params":{"path":"a"},"http":{"method":"PUT","path":"/a","query":"x=1","raw":true,"header":{"Host":["h.test"]},"body":"AP9waW5n"}}`)
-		http, _ := res["http"].(map[string]any)
-		if res["status"] != float64(418) || http["body"] != "AP9waW5n" || !strings.Contains(strings.ToLower(text(http["header"])), `"x-seen":["put /a"]`) {
+		raw, _ := res["http"].(map[string]any)
+		if res["status"] != float64(418) || raw["body"] != "AP9waW5n" || !strings.Contains(strings.ToLower(text(raw["header"])), `"x-seen":["put /a"]`) {
 			t.Errorf("raw response: %s", text(res))
 		}
 		s.end()
