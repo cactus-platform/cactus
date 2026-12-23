@@ -23,12 +23,17 @@ const ShimVersion = "8"
 // Shim returns the shim source, for providers that run functions without an image.
 func Shim() []byte { return append([]byte(nil), shim...) }
 
+// defaultKit names a version: without one, Docker may reuse a layer that holds a
+// library too old for the settings Cactus reads in the code.
+const defaultKit = "cactuskit>=0.5,<1"
+
 // Adapter renders Python build contexts.
 type Adapter struct {
 	// BaseImage maps a runtime id ("python3.12") to its base image. Defaults to
 	// localhost:5001/cmaestro-python:<version>.
 	BaseImage func(runtimeID, version string) string
 	// CactusKit is the pip requirement installed when the manifest lacks it.
+	// Defaults to defaultKit.
 	CactusKit string
 }
 
@@ -146,7 +151,7 @@ func (a Adapter) requirements(in factory.Input) string {
 	if !strings.Contains(strings.ToLower(reqs), "cactuskit") {
 		kit := a.CactusKit
 		if kit == "" {
-			kit = "cactuskit"
+			kit = defaultKit
 		}
 		if reqs != "" && !strings.HasSuffix(reqs, "\n") {
 			reqs += "\n"
