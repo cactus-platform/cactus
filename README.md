@@ -21,6 +21,18 @@ Manage projects with `cactus project list|create|edit|delete` and see what one s
 `cactus list`. The API docs are at <https://api.cactus.localhost/docs>; paste a token in
 **Authorize** to try the calls.
 
+Settings of a function can be declared in code or in `cactus.yaml`, where code wins:
+
+```yaml
+defaults: { resources: { timeout: 10s } }
+functions:
+  hello: { warm: 2, resources: { memory: 256Mi } }
+```
+
+`warm: N` (16 at most) keeps N instances per environment alive, so calls do not wait for a cold
+start. They are started when a release goes live, replaced when they die, and use their memory all
+the time. Tags and previews are not kept warm.
+
 OpenBao runs in dev mode, so secrets set with `cactus env set` are lost when it restarts.
 The end-to-end test is `devtools/smoke/smoke.sh` (stop `run.sh` first).
 
