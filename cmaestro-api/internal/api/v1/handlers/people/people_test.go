@@ -183,6 +183,10 @@ func TestAFunctionActsForAUser(t *testing.T) {
 	}
 	w.do(root, "DELETE", "/limits/shop", "", 200)
 
+	if me := w.do(held, "GET", "/me", "", 200); !strings.Contains(me, "cactus.v1.project.delete") || strings.Contains(me, "project.create") || !strings.Contains(me, `"user":"ada"`) {
+		t.Fatal(me)
+	}
+
 	// a function can never touch rights, even for an administrator
 	w.do(root, "POST", "/roles", `{"user":"ada","role":"admin"}`, 201)
 	w.do(ada, "GET", "/users", "", 200)

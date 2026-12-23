@@ -6,8 +6,10 @@ import (
 	"cmaestro-api/internal/people"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/google/uuid"
 )
 
@@ -158,7 +160,16 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		User     string   `json:"user,omitempty"`
 		Function string   `json:"function,omitempty"`
 		Rights   []string `json:"rights"`
-	}{Rights: []string{}}
+		// Actions are those the caller may do on something at least, so that a
+		// program can leave out what would always be refused.
+		Actions []string `json:"actions"`
+	}{Rights: []string{}, Actions: []string{}}
+	for a := range access.Everything() {
+		if p.Has(a) {
+			out.Actions = append(out.Actions, string(a))
+		}
+	}
+	slices.Sort(out.Actions)
 	if f := p.Subject.Function; f != nil {
 		out.Function = n.show(f.ID.String())
 	}
