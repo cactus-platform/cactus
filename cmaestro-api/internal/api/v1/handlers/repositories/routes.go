@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cmaestro-core/models"
 	coreRepositories "github.com/cactus-platform/cmaestro-core/repositories"
 	"github.com/cactus-platform/cmaestro-core/storage/dbutil"
@@ -126,7 +127,12 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !auth.From(r.Context()).AllowsProject(repository.ID) {
+	action := access.ProjectDeploy
+	if repository.ID == uuid.Nil {
+		action = access.ProjectCreate
+	}
+	if d := auth.From(r.Context()).May(action, auth.ProjectResource(repository.ID)); !d.Allowed {
+		log.Printf("refused to deploy: %s", d.Reason)
 		response.Fail(w, response.APIError{Status: http.StatusForbidden, Code: "forbidden", Message: "This token cannot deploy that project"})
 		return
 	}

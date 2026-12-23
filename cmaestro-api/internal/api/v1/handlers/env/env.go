@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"log"
@@ -54,11 +55,19 @@ func (p projects) Exists(ctx context.Context, id uuid.UUID) (bool, error) {
 // RegisterRoutes mounts the routes below /env.
 func RegisterRoutes(r chi.Router, app *bootstrap.App, _ string) {
 	h := &Handler{Secrets: app.Services.Secrets, Retirer: app.Services.Catalog, Projects: projects{app}}
-	guard := app.Services.Guard.RequireProject(auth.ScopeDeploy, func(r *http.Request) string { return chi.URLParam(r, "project") })
-	r.With(guard).Get("/{project}/{environment}", h.List)
-	r.With(guard).Delete("/{project}/{environment}", h.Retire)
-	r.With(guard).Put("/{project}/{environment}/{name}", h.Set)
-	r.With(guard).Delete("/{project}/{environment}/{name}", h.Unset)
+	allow := func(a access.Action) func(http.Handler) http.Handler {
+		return app.Services.Guard.RequireOn(a, func(r *http.Request) access.Resource {
+			project, err := uuid.Parse(chi.URLParam(r, "project"))
+			if err != nil {
+				return access.Resource{}
+			}
+			return access.Resource{Project: project.String(), Environment: chi.URLParam(r, "environment")}
+		})
+	}
+	r.With(allow(access.VariableList)).Get("/{project}/{environment}", h.List)
+	r.With(allow(access.EnvironmentRetire)).Delete("/{project}/{environment}", h.Retire)
+	r.With(allow(access.VariableSet)).Put("/{project}/{environment}/{name}", h.Set)
+	r.With(allow(access.VariableDelete)).Delete("/{project}/{environment}/{name}", h.Unset)
 }
 
 func fail(w http.ResponseWriter, status int, code, msg string) {

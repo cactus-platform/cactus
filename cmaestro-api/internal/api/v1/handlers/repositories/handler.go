@@ -2,11 +2,11 @@ package repositories
 
 import (
 	"cmaestro-api/internal/api/transport/http/docs"
-	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
 	"mime"
 	"net/http"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -99,12 +99,12 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 		},
 	})
 
-	r.With(g.Require(auth.ScopeDeploy)).Get("/", h.List)
-	r.With(g.RequireProject(auth.ScopeDeploy, idParam)).Get("/{id}", h.Get)
-	r.With(g.RequireScope(auth.ScopeDeploy)).Post("/", byContentType(p.CreateEmpty, h.Create)) // the handlers check the project
-	r.With(g.RequireProject(auth.ScopeDeploy, idParam)).Patch("/{id}", p.Rename)
-	r.With(g.RequireProject(auth.ScopeAdmin, idParam)).Delete("/{id}", p.Delete)
-	r.With(g.RequireProject(auth.ScopeDeploy, idParam)).Get("/{id}/environments", p.Environments)
+	r.With(g.Require(access.ProjectList)).Get("/", h.List)
+	r.With(g.RequireProject(access.ProjectGet, idParam)).Get("/{id}", h.Get)
+	r.With(g.RequireScope(access.ProjectDeploy, access.ProjectCreate)).Post("/", byContentType(p.CreateEmpty, h.Create)) // the handlers check the project
+	r.With(g.RequireProject(access.ProjectUpdate, idParam)).Patch("/{id}", p.Rename)
+	r.With(g.RequireProject(access.ProjectDelete, idParam)).Delete("/{id}", p.Delete)
+	r.With(g.RequireProject(access.EnvironmentList, idParam)).Get("/{id}/environments", p.Environments)
 }
 
 var nameSchema = docs.Schema{Type: "object", Required: []string{"name"}, Properties: map[string]docs.Schema{"name": {Type: "string"}}}

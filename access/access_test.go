@@ -219,6 +219,7 @@ func TestAllow(t *testing.T) {
 		{"deployer of dev sets in prod", Subject{Person: person(t, "cactus.role.deployer@shop/dev")}, VariableSet, "shop/prod", false},
 		{"owner of a project creates another", Subject{Person: person(t, "cactus.role.owner@shop")}, ProjectCreate, "", false},
 		{"granted everywhere creates", Subject{Person: person(t, "cactus.v1.project.create@*")}, ProjectCreate, "", true},
+		{"owner of a project lists every project", Subject{Person: person(t, "cactus.role.owner@shop")}, ProjectList, "", false},
 		{"admin administers", Subject{Person: admin}, PlatformAdmin, "", true},
 
 		{"function without scopes", Subject{Function: fn(t)}, ProjectGet, "me", false},

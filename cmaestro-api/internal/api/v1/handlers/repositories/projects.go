@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/secrets/envconn"
@@ -128,8 +129,9 @@ func (h *Projects) project(w http.ResponseWriter, r *http.Request) (*models.Repo
 // CreateEmpty handles POST / with {"name": "..."}: a project without code yet,
 // so that it can be configured (secrets, git binding) before the first deploy.
 func (h *Projects) CreateEmpty(w http.ResponseWriter, r *http.Request) {
-	if p := auth.From(r.Context()); p != nil && p.Restricted() {
-		fail(w, http.StatusForbidden, "forbidden", "A token restricted to one project cannot create another")
+	if d := auth.From(r.Context()).May(access.ProjectCreate, access.Resource{}); !d.Allowed {
+		log.Printf("projects: refused to create a project: %s", d.Reason)
+		fail(w, http.StatusForbidden, "forbidden", "This token cannot create projects")
 		return
 	}
 	name, ok := h.readName(w, r, uuid.Nil)

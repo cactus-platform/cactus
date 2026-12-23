@@ -91,7 +91,7 @@ func no(format string, args ...interface{}) Decision {
 
 func find(grants []Grant, a Action, on Resource) (Grant, bool) {
 	for _, g := range grants {
-		if g.Actions[a] && (g.On.Covers(on) || partial[a] && g.On.Touches(on)) {
+		if g.Actions[a] && (g.On.Covers(on) || partial[a] && on.Project != "" && g.On.Touches(on)) {
 			return g, true
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cmaestro-core/models"
 	coreRepositories "github.com/cactus-platform/cmaestro-core/repositories"
 	"github.com/go-chi/chi/v5"
@@ -26,7 +27,7 @@ type Handler struct {
 // RegisterRoutes mounts the routes below /tokens.
 func RegisterRoutes(r chi.Router, app *bootstrap.App, _ string) {
 	h := &Handler{Repo: app.Repositories.Token}
-	r.Use(app.Services.Guard.Require(auth.ScopeAdmin))
+	r.Use(app.Services.Guard.Require(access.PlatformAdmin))
 	r.Get("/", h.List)
 	r.Post("/", h.Create)
 	r.Delete("/{id}", h.Revoke)

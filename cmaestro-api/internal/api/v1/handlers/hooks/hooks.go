@@ -3,7 +3,6 @@ package hooks
 
 import (
 	"cmaestro-api/internal/api/transport/http/response"
-	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
 	"cmaestro-api/internal/hooks"
 	"encoding/json"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cmaestro-core/models"
 	coreRepositories "github.com/cactus-platform/cmaestro-core/repositories"
 	"github.com/go-chi/chi/v5"
@@ -39,8 +39,8 @@ func RegisterBindingRoutes(r chi.Router, app *bootstrap.App, _ string) {
 	h := &Handler{Hooks: app.Services.Hooks, Bindings: app.Repositories.Binding, Projects: projects{app}}
 	g := app.Services.Guard
 	byID := func(r *http.Request) string { return chi.URLParam(r, "id") }
-	r.With(g.RequireProject(auth.ScopeDeploy, byID)).Get("/{id}", h.GetBinding)
-	r.With(g.RequireProject(auth.ScopeDeploy, byID)).Put("/{id}", h.PutBinding)
+	r.With(g.RequireProject(access.BindingGet, byID)).Get("/{id}", h.GetBinding)
+	r.With(g.RequireProject(access.BindingSet, byID)).Put("/{id}", h.PutBinding)
 }
 
 type projects struct{ app *bootstrap.App }

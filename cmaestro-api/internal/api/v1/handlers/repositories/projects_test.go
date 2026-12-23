@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"cmaestro-api/internal/auth"
 	"context"
 	"errors"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/secrets/envconn"
 	"github.com/cactus-platform/cmaestro-core/models"
@@ -71,7 +73,8 @@ func setup() (*fake, *envconn.Memory, http.Handler) {
 	h := &Projects{Repositories: f, Records: f, Ingest: forget{f}, Archives: f, Instances: f,
 		Secrets: envconn.Registry{envconn.DefaultConnector: secrets}}
 	r := chi.NewRouter()
-	r.Post("/", h.CreateEmpty)
+	admin := auth.Guard{Disabled: true} // the handler checks the caller again
+	r.With(admin.RequireScope(access.ProjectCreate)).Post("/", h.CreateEmpty)
 	r.Patch("/{id}", h.Rename)
 	r.Delete("/{id}", h.Delete)
 	return f, secrets, r
@@ -147,5 +150,13 @@ func TestDeleteDuringABuildNeedsForce(t *testing.T) {
 	}
 	if w := do(h, "DELETE", "/"+id.String()+"?force=true", ""); w.Code != http.StatusOK {
 		t.Fatalf("forced delete: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestCreateIsRefusedWithoutACaller(t *testing.T) {
+	f := &fake{projects: map[uuid.UUID]*models.Repository{}}
+	w := do(http.HandlerFunc((&Projects{Repositories: f, Records: f}).CreateEmpty), "POST", "/", `{"name":"shop"}`)
+	if w.Code != http.StatusForbidden || len(f.projects) != 0 {
+		t.Fatalf("%d, projects: %d", w.Code, len(f.projects))
 	}
 }
