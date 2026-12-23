@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -61,5 +62,99 @@ func TestFunctionSettingsOfConfigFile(t *testing.T) {
 	out, err = run("source: { root: src }\nfunctions:\n  plain: { middlewares: [Auth.verify] }\n")
 	if !errors.Is(err, ErrInvalid) || !strings.Contains(strings.Join(out.Diagnostics, "\n"), "cactus.yaml: error [CFG130]") {
 		t.Errorf("middlewares that would be skipped must block: %v %v", err, out.Diagnostics)
+	}
+}
+
+const access1 = `
+from cactuskit import cactuize
+
+@cactuize(network="isolated", warm=0, visibility="private", scopes=["cactus.v1.project.get"],
+          attributes={"tools.v1": {"on": True, "title": "code"}})
+def coded(): return {}
+
+@cactuize()
+def plain(): return {}
+`
+
+func TestPrecedence(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	p := newPipeline(imagebuild.Idempotent{Index: memIndex{}, Next: &fakeBuilder{}})
+	p.ProjectID = func(_ context.Context, name string) (string, error) {
+		if name == "shop" {
+			return "shop-id", nil
+		}
+		return "", errors.New("no project named " + name)
+	}
+	project := crn.New(crn.ServiceProject, "", crn.NewUUID(), crn.TypeProject)
+	run := func(yaml string) (Outcome, error) {
+		return p.Process(context.Background(), project, "shop", zipOf(t, map[string]string{"cactus.yaml": yaml, "src/app.py": access1}))
+	}
+	const root = "source: { root: src }\n"
+	show := func(b Built) string {
+		s := b.Spec
+		return fmt.Sprintf("%s %d %v %v %v", s.Network, s.Warm, s.Visibility, s.Scopes, s.Attributes)
+	}
+
+	cases := []struct {
+		name, yaml, coded, plain string
+	}{
+		{"nothing in the file", "",
+			"isolated 0 [private] [cactus.v1.project.get] map[tools:map[v1:map[on:true title:code]]]",
+			"isolated 0 [] [] map[]"},
+		{"the file fills in", "defaults: { network: full, warm: 1, visibility: project }\nfunctions: { plain: { warm: 2, visibility: [project, shop/*], scopes: cactus.role.viewer@shop, attributes: { tools.v1.on: true } } }\n",
+			"isolated 0 [private] [cactus.v1.project.get] map[tools:map[v1:map[on:true title:code]]]",
+			"full 2 [project shop-id/*/*] [cactus.role.viewer@shop-id/*/*] map[tools:map[v1:map[on:true]]]"},
+		{"a function overrides", "defaults: { network: full }\nfunctions: { coded: { precedence: override, warm: 3, scopes: [], attributes: { tools.v1: { title: file, on: null } } } }\n",
+			"isolated 3 [private] [] map[tools:map[v1:map[title:file]]]",
+			"full 0 [] [] map[]"},
+		{"defaults override", "defaults: { precedence: override, visibility: public, warm: 1 }\nfunctions: { plain: { warm: 5 } }\n",
+			"isolated 1 [public] [cactus.v1.project.get] map[tools:map[v1:map[on:true title:code]]]",
+			"isolated 1 [public] [] map[]"},
+		{"a function overrides defaults that override", "defaults: { precedence: override, warm: 1 }\nfunctions: { coded: { precedence: override, warm: 0 } }\n",
+			"isolated 0 [private] [cactus.v1.project.get] map[tools:map[v1:map[on:true title:code]]]",
+			"isolated 1 [] [] map[]"},
+	}
+	hashes := map[string]string{}
+	for _, c := range cases {
+		out, err := run(root + c.yaml)
+		if err != nil {
+			t.Fatal(c.name, err, out.Diagnostics)
+		}
+		if got := show(out.Functions[0]); got != c.coded {
+			t.Errorf("%s: coded\n got %s\nwant %s", c.name, got, c.coded)
+		}
+		if got := show(out.Functions[1]); got != c.plain {
+			t.Errorf("%s: plain\n got %s\nwant %s", c.name, got, c.plain)
+		}
+		hash := out.Functions[0].ContentHash
+		if other, dup := hashes[hash]; dup && c.name != "the file fills in" {
+			t.Errorf("%s and %s would share a version", c.name, other)
+		}
+		hashes[hash] = c.name
+	}
+
+	out, _ := run(root + cases[3].yaml)
+	if all := strings.Join(out.Diagnostics, "\n"); !strings.Contains(all, "defaults.visibility overrides the code of coded: [public] instead of [private]") {
+		t.Errorf("an override must be reported: %s", all)
+	}
+
+	for want, yaml := range map[string]string{
+		"CFG125":                "defaults: { precedence: always }",
+		"CFG133":                "defaults: { attributes: { a.b: 1, a: { b: 2 } } }",
+		"CFG134":                "functions: { plain: { visibility: privat } }",
+		"CFG135":                "functions: { plain: { scopes: [cactus.v1.project.fly] } }",
+		"no project named gone": "functions: { plain: { visibility: gone/* } }",
+		"no project named lost": "functions: { plain: { scopes: [cactus.v1.project.get@lost] } }",
+		"an empty list":         "functions: { plain: { visibility: [] } }",
+	} {
+		out, err := run(root + yaml + "\n")
+		if all := strings.Join(out.Diagnostics, "\n"); !errors.Is(err, ErrInvalid) || !strings.Contains(all, want) {
+			t.Errorf("%s: %v %s", want, err, all)
+		}
+	}
+	if out, err := run(root + "functions: { plain: { visibility: '**/prod' } }\n"); err != nil || !strings.Contains(strings.Join(out.Diagnostics, "\n"), "CFG136") {
+		t.Errorf("opening to every project deserves a warning: %v %v", err, out.Diagnostics)
 	}
 }

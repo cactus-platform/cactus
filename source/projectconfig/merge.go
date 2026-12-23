@@ -33,6 +33,9 @@ func Merge(base, over FunctionConfig) FunctionConfig {
 	if len(over.Middlewares) > 0 {
 		out.Middlewares = append(append([]string(nil), base.Middlewares...), over.Middlewares...)
 	}
+	if over.Precedence != "" {
+		out.Precedence = over.Precedence
+	}
 	if len(over.Exits.OnError) > 0 {
 		out.Exits.OnError = over.Exits.OnError
 	}
@@ -54,4 +57,33 @@ func (c *Config) EnvironmentForBranch(branch string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// Layer is one place that can set a function up.
+type Layer struct {
+	Where string // "functions.count", "defaults", or "" for Cactus's own values
+	// Override is set when the layer wins over the code.
+	Override bool
+	FunctionConfig
+}
+
+// Layers returns where the settings of a function come from, strongest first.
+// The ones that override come before the code, the others after it.
+func (c *Config) Layers(name string) []Layer {
+	builtin := c.Defaults
+	if c.written.Isolation != "" {
+		builtin.Isolation = ""
+	}
+	if c.written.Network != "" {
+		builtin.Network = ""
+	}
+	if c.written.Optimize != "" {
+		builtin.Optimize = ""
+	}
+	own := c.Functions[name]
+	return []Layer{
+		{"functions." + name, own.Precedence == PrecedenceOverride, own},
+		{"defaults", c.written.Precedence == PrecedenceOverride, c.written},
+		{"", false, FunctionConfig{Isolation: builtin.Isolation, Network: builtin.Network, Optimize: builtin.Optimize}},
+	}
 }

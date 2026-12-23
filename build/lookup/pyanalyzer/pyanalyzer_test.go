@@ -153,7 +153,16 @@ func TestOptionsThatCannotBeRead(t *testing.T) {
 		`method=ApiMethod.FETCH`:                    "PY005",
 		`colour="red"`:                              "PY004",
 		`middleware=check`:                          "PY004",
-		`labels=make_labels(), env=ENV`:             "", // reserved: nothing reads them
+		`secrets=make_secrets(), env=ENV`:           "", // reserved: nothing reads them
+		`labels={"a": "b"}`:                         "PY004",
+		`visibility=WHO`:                            "PY005",
+		`visibility=["project", WHO]`:               "PY005",
+		`scopes=[1]`:                                "PY005",
+		`attributes=make()`:                         "PY005",
+		`attributes={"a.v1": {"x": VALUE}}`:         "PY005",
+		`attributes={"a.v1": {"x": None}}`:          "PY005",
+		`attributes={"a.v1": [1]}`:                  "PY005",
+		`attributes={**SHARED}`:                     "PY005",
 		`network=scoped(functions=["a"])`:           "",
 		`resources=Resources("500m", memory="1Gi")`: "",
 		`ApiProtocol.HTTP, ApiMethod.POST`:          "",

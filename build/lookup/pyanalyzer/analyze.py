@@ -30,6 +30,8 @@ def ev(node):
     if isinstance(node, (ast.List, ast.Tuple)):
         return [ev(e) for e in node.elts]
     if isinstance(node, ast.Dict):
+        if None in node.keys:
+            raise Unresolved("**")
         return {ev(k): ev(v) for k, v in zip(node.keys, node.values)}
     if isinstance(node, ast.Name):
         return {"$ref": node.id}
@@ -121,11 +123,11 @@ def decorator_call(dec, name):
 # The options of cactuize and cactuize_controller, positional ones first.
 POSITIONAL = {"cactuize": ["protocol", "method", "auth", "middleware", "args_mtable"], "cactuize_controller": ["prefix"]}
 # Recorded by the library and not acted on by the platform: their value does not matter.
-UNUSED = {"exits", "on_error", "pre", "post", "then", "optimize", "debug", "env", "secrets", "labels",
+UNUSED = {"exits", "on_error", "pre", "post", "then", "optimize", "debug", "env", "secrets",
           "protocol", "args_mtable"}
 OPTIONS = {
     "cactuize": UNUSED | {"method", "auth", "entries", "middlewares", "resources", "concurrency", "warm",
-                          "isolation", "network", "id", "renamed_from"},
+                          "isolation", "network", "id", "renamed_from", "visibility", "scopes", "attributes"},
     "cactuize_controller": {"prefix", "middlewares", "pre", "resources", "isolation", "network", "optimize"},
 }
 
@@ -146,7 +148,7 @@ def kwargs_of(call, diags, path, name="cactuize"):
             error("PY005", value, "options must be written out: **options cannot be read")
             continue
         if option not in OPTIONS[name]:
-            hint = "; use middlewares=[...]" if option == "middleware" else ""
+            hint = {"middleware": "; use middlewares=[...]", "labels": "; use attributes={...}"}.get(option, "")
             error("PY004", value, f"unknown option '{option}'{hint}")
             continue
         try:
@@ -175,6 +177,12 @@ def misread(option, v):
     if option in ("warm", "concurrency"):
         whole = isinstance(v, int) and not isinstance(v, bool) and v >= 0
         return None if whole else f"'{option}' must be a whole number"
+    if option in ("visibility", "scopes"):
+        fine = isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v)
+        return None if fine else f"'{option}' must be a literal string or a list of them"
+    if option == "attributes":
+        return None if isinstance(v, dict) and is_attribute(v) else (
+            "'attributes' must be a dict with literal text, numbers, booleans, lists of text or dicts")
     if option == "entries":
         fine = isinstance(v, list) and all(isinstance(b, dict) and "$binding" in b for b in v)
         return None if fine and not has_ref(v) else "'entries' must be a list like [http(\"GET\", \"/\")] with literal values"
@@ -184,6 +192,19 @@ def misread(option, v):
     if option == "network" and isinstance(v, dict) and "$call" in v and not has_ref(v):
         return None
     return None if isinstance(v, str) else f"'{option}' must be written as a literal string"
+
+
+def is_attribute(v):
+    if isinstance(v, dict):
+        return "$ref" not in v and "$call" not in v and all(isinstance(k, str) and is_attribute(x) for k, x in v.items())
+    if isinstance(v, list):
+        return all(isinstance(x, str) for x in v)
+    return isinstance(v, (str, bool, int, float))
+
+
+def listed(v):
+    """A string as a list of one, and None when the option is not given."""
+    return [v] if isinstance(v, str) else v
 
 
 def has_ref(v):
@@ -303,6 +324,11 @@ def build_spec(fn, cdec, path, diags, functions, controller=None):
         "network": network_mode(kw.get("network")),
         "optimize": optimize_mode(kw.get("optimize")),
         "warm": kw.get("warm") or 0,
+        "warm_declared": "warm" in kw,
+        "description": ast.get_docstring(fn) or "",
+        "visibility": listed(kw.get("visibility")),
+        "scopes": listed(kw.get("scopes")),
+        "attributes": kw.get("attributes"),
         "resources": resources(kw.get("resources")),
         "renamed_from": kw.get("renamed_from") or "",
         "id": kw.get("id") or "",

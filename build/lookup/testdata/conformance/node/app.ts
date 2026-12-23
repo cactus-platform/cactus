@@ -10,6 +10,24 @@ interface Creation {
 
 export const create = cactuize({ method: "POST" }, async (input: Creation): Promise<Order> => ({ created: input.order }));
 
+/**
+ * Counts characters, words and lines.
+ *
+ * A second paragraph.
+ *
+ * @see hello
+ */
+export const described = cactuize(
+  {
+    visibility: ["project", "tools/prod/mcp"],
+    scopes: ["cactus.v1.project.get", "cactus.role.viewer@shop"],
+    network: "full",
+    warm: 0,
+    attributes: { example: { v1: { tool: true, order: 2, "args.text": "The text to measure" } }, "owner.team": "core" },
+  },
+  ({ text }: { text: string }) => text.length,
+);
+
 const item = cactuize({ entries: [http("GET", "/{id}")], memory: "512Mi", timeout: "10s" }, getItem);
 
 function getItem({ id }: { id: string }) {

@@ -8,6 +8,7 @@ import (
 	"cmaestro-api/internal/ingest"
 	"context"
 	"errors"
+	"fmt"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/google/uuid"
 	"log"
@@ -122,7 +123,8 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Repository: func(project crn.CRN, _ string, function string) string {
 			return ingest.ImageRepository(registry, project, function)
 		},
-		Logs: log.Writer(),
+		Logs:      log.Writer(),
+		ProjectID: projectID(repos.Repository),
 	}
 
 	store := ingest.CatalogStore{Repo: repos.Catalog}
@@ -240,6 +242,24 @@ func secretRegistry(repos *Repositories) envconn.Registry {
 		},
 	}
 	return reg
+}
+
+// projectID finds a project that settings name, or accepts its id.
+func projectID(projects interface {
+	List(ctx context.Context) ([]*models.Repository, error)
+}) func(ctx context.Context, name string) (string, error) {
+	return func(ctx context.Context, name string) (string, error) {
+		list, err := projects.List(ctx)
+		if err != nil {
+			return "", fmt.Errorf("looking up the project %q: %w", name, err)
+		}
+		for _, p := range list {
+			if p.Name == name || p.ID.String() == name {
+				return p.ID.String(), nil
+			}
+		}
+		return "", fmt.Errorf("there is no project named %q", name)
+	}
 }
 
 func envRefresh() time.Duration {

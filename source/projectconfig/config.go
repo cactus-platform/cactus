@@ -19,6 +19,8 @@ type Config struct {
 	Connectors   map[string]Connector      `yaml:"env_connectors"`
 	Env          map[string]EnvVars        `yaml:"env"`
 	Functions    map[string]FunctionConfig `yaml:"functions"`
+
+	written FunctionConfig // Defaults without the values Cactus fills in
 }
 
 type Source struct {
@@ -68,6 +70,42 @@ type FunctionConfig struct {
 	Resources   Resources `yaml:"resources"`
 	Middlewares []string  `yaml:"middlewares"`
 	Exits       Exits     `yaml:"exits"`
+
+	// Precedence says whether the settings next to it replace those of the code
+	// (PrecedenceOverride) or only fill in what it leaves out (the default).
+	Precedence string `yaml:"precedence" json:",omitempty"`
+	// Visibility, Scopes and Attributes are nil when the file does not set them.
+	// The pipeline checks them, together with those of the code.
+	Visibility Strings        `yaml:"visibility" json:"-"`
+	Scopes     Strings        `yaml:"scopes" json:"-"`
+	Attributes map[string]any `yaml:"attributes" json:"-"`
+}
+
+// Values of FunctionConfig.Precedence.
+const (
+	PrecedenceDefault  = "default"
+	PrecedenceOverride = "override"
+)
+
+// Strings is a list that can be written as a single string.
+type Strings []string
+
+// UnmarshalYAML implements yaml.Unmarshaler.
+func (s *Strings) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		var one string
+		if err := n.Decode(&one); err != nil {
+			return err
+		}
+		*s = Strings{one}
+		return nil
+	}
+	list := []string{}
+	if err := n.Decode(&list); err != nil {
+		return err
+	}
+	*s = list
+	return nil
 }
 
 type Resources struct {

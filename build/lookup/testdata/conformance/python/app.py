@@ -14,3 +14,18 @@ def create(order: dict):
 @cactuize(entries=[http("get", "/{id}")], resources=Resources(memory="512Mi", timeout="10s"))
 def item(id: str):
     return {"id": id}
+
+
+@cactuize(
+    visibility=["project", "tools/prod/mcp"],
+    scopes=["cactus.v1.project.get", "cactus.role.viewer@shop"],
+    network="full",
+    warm=0,
+    attributes={"example.v1": {"tool": True, "order": 2, "args": {"text": "The text to measure"}}, "owner.team": "core"},
+)
+def described(text: str):
+    """Counts characters, words and lines.
+
+    A second paragraph.
+    """
+    return len(text)

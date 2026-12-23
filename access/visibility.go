@@ -54,6 +54,23 @@ func ParseVisibility(items []string) (Visibility, error) {
 	return v, nil
 }
 
+// Strings is what ParseVisibility reads back as v.
+func (v Visibility) Strings() []string {
+	var out []string
+	switch {
+	case v.Public:
+		return []string{Public}
+	case v.Project:
+		out = append(out, Project)
+	case len(v.Callers) == 0:
+		return []string{Private}
+	}
+	for _, p := range v.Callers {
+		out = append(out, p.String())
+	}
+	return out
+}
+
 // Resolve replaces the names of projects with their ids.
 func (v Visibility) Resolve(id func(name string) (string, error)) (Visibility, error) {
 	callers := make([]Pattern, 0, len(v.Callers))

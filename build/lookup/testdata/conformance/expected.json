@@ -1,9 +1,110 @@
 [
-  {"name": "hello", "args": [{"name": "name", "type": "string", "required": false}],
-   "entries": [{"kind": "http", "params": {"method": "GET", "path": "/"}}], "resources": {}},
-  {"name": "create", "args": [{"name": "order", "type": "object", "required": true}],
-   "entries": [{"kind": "http", "params": {"method": "POST", "path": "/"}}], "resources": {}},
-  {"name": "item", "args": [{"name": "id", "type": "string", "required": true}],
-   "entries": [{"kind": "http", "params": {"method": "GET", "path": "/{id}"}}],
-   "resources": {"memory": "512Mi", "timeout": "10s"}}
+  {
+    "name": "hello",
+    "args": [
+      {
+        "name": "name",
+        "type": "string",
+        "required": false
+      }
+    ],
+    "entries": [
+      {
+        "kind": "http",
+        "params": {
+          "method": "GET",
+          "path": "/"
+        }
+      }
+    ],
+    "resources": {}
+  },
+  {
+    "name": "create",
+    "args": [
+      {
+        "name": "order",
+        "type": "object",
+        "required": true
+      }
+    ],
+    "entries": [
+      {
+        "kind": "http",
+        "params": {
+          "method": "POST",
+          "path": "/"
+        }
+      }
+    ],
+    "resources": {}
+  },
+  {
+    "name": "item",
+    "args": [
+      {
+        "name": "id",
+        "type": "string",
+        "required": true
+      }
+    ],
+    "entries": [
+      {
+        "kind": "http",
+        "params": {
+          "method": "GET",
+          "path": "/{id}"
+        }
+      }
+    ],
+    "resources": {
+      "memory": "512Mi",
+      "timeout": "10s"
+    }
+  },
+  {
+    "name": "described",
+    "args": [
+      {
+        "name": "text",
+        "type": "string",
+        "required": true
+      }
+    ],
+    "entries": [
+      {
+        "kind": "http",
+        "params": {
+          "method": "GET",
+          "path": "/"
+        }
+      }
+    ],
+    "resources": {},
+    "network": "full",
+    "warm_declared": true,
+    "description": "Counts characters, words and lines.\n\nA second paragraph.",
+    "visibility": [
+      "project",
+      "tools/prod/mcp"
+    ],
+    "scopes": [
+      "cactus.v1.project.get",
+      "cactus.role.viewer@shop"
+    ],
+    "attributes": {
+      "example": {
+        "v1": {
+          "tool": true,
+          "order": 2,
+          "args": {
+            "text": "The text to measure"
+          }
+        }
+      },
+      "owner": {
+        "team": "core"
+      }
+    }
+  }
 ]

@@ -131,6 +131,14 @@ func TestVisibilityWords(t *testing.T) {
 	}
 }
 
+func TestVisibilityIsWrittenAsItIsRead(t *testing.T) {
+	for _, items := range [][]string{{"public"}, {"private"}, {"project"}, {"project", "a/prod/f", "*/prod/*"}, {"*/*/*"}} {
+		if got := visibility(t, items...).Strings(); strings.Join(got, " ") != strings.Join(items, " ") {
+			t.Errorf("%v became %v", items, got)
+		}
+	}
+}
+
 func TestScopes(t *testing.T) {
 	own := pattern(t, "me/prod")
 	g, err := ParseScope("cactus.v1.function.list", own)

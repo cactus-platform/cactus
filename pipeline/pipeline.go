@@ -31,6 +31,9 @@ type Pipeline struct {
 	// "localhost:5001/<tenant>/<project>/<function>".
 	Repository func(project crn.CRN, projectName, function string) string
 	Logs       io.Writer // build logs, may be nil
+	// ProjectID returns the permanent id of a project that settings name. Without
+	// it, a setting that names a project is an error.
+	ProjectID func(ctx context.Context, name string) (string, error)
 }
 
 // Built is one function's outcome.
@@ -100,7 +103,12 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 	}
 
 	functions := res.Functions()
-	diags := configure(cfg, functions)
+	diags := configure(cfg, functions, func(name string) (string, error) {
+		if p.ProjectID == nil {
+			return "", fmt.Errorf("the project %q cannot be looked up", name)
+		}
+		return p.ProjectID(ctx, name)
+	})
 	for _, d := range diags {
 		out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
 	}
@@ -121,7 +129,7 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 		if err != nil {
 			return out, fmt.Errorf("build %s: %w", spec.Name, err)
 		}
-		out.Functions = append(out.Functions, Built{Spec: spec, Image: built.Image, Digest: built.Digest, Reused: built.Reused, ContentHash: versionHash(bc.Hash, cfg.ForFunction(spec.Name))})
+		out.Functions = append(out.Functions, Built{Spec: spec, Image: built.Image, Digest: built.Digest, Reused: built.Reused, ContentHash: versionHash(bc.Hash, cfg.ForFunction(spec.Name), spec)})
 	}
 	return out, nil
 }
