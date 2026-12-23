@@ -23,8 +23,9 @@ const TokenHeader = "X-Cactus-Token"
 
 // How a pass refers to the person a call is made for.
 const (
-	adminRef = "admin"
-	tokenRef = "token:"
+	adminRef    = "admin"
+	tokenRef    = "token:"
+	personalRef = "personal:" // the token, not the user: revoking it must stop its calls
 )
 
 // Functions tells what a function may do now (invoke.Invoker).
@@ -55,7 +56,7 @@ func (a *Authenticator) byPass(ctx context.Context, secret string) (*Principal, 
 	if err != nil {
 		return nil, err
 	}
-	out.Name, out.User, out.Subject.Person = id.String()+" for "+person.Name, person.User, person.Subject.Person
+	out.Name, out.User, out.UserID, out.Subject.Person = id.String()+" for "+person.Name, person.User, person.UserID, person.Subject.Person
 	return out, nil
 }
 
@@ -65,6 +66,13 @@ func (a *Authenticator) byRef(ctx context.Context, ref string) (*Principal, erro
 			return nil, ErrUnauthenticated
 		}
 		return adminPrincipal, nil
+	}
+	if s, ok := strings.CutPrefix(ref, personalRef); ok {
+		id, err := uuid.Parse(s)
+		if err != nil || a.People.Store == nil {
+			return nil, ErrUnauthenticated
+		}
+		return personal(a.People.ByTokenID(ctx, id))
 	}
 	s, ok := strings.CutPrefix(ref, tokenRef)
 	id, err := uuid.Parse(s)

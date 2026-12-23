@@ -110,3 +110,16 @@ func (g Guard) RequireScope(actions ...access.Action) func(http.Handler) http.Ha
 		})
 	}
 }
+
+// Known lets through everyone Cactus knows.
+func (g Guard) Known(next http.Handler) http.Handler {
+	return g.check(next, func(p *Principal, _ *http.Request) access.Decision { return access.Decision{Allowed: true} })
+}
+
+// Themselves lets through users with a personal token of their own, and no
+// function that acts for them.
+func (g Guard) Themselves(next http.Handler) http.Handler {
+	return g.check(next, func(p *Principal, _ *http.Request) access.Decision {
+		return access.Decision{Allowed: p.UserID != uuid.Nil && p.Subject.Function == nil, Reason: p.Name + " is not a user"}
+	})
+}

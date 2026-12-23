@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/cactus-platform/cactus/access"
 	"io"
 	"strings"
 
@@ -34,6 +35,9 @@ type Pipeline struct {
 	// ProjectID returns the permanent id of a project that settings name. Without
 	// it, a setting that names a project is an error.
 	ProjectID func(ctx context.Context, name string) (string, error)
+	// Limit returns what an admin allows the functions of a project, to warn
+	// about scopes beyond it. Optional.
+	Limit func(ctx context.Context, project string) ([]access.Grant, error)
 }
 
 // Built is one function's outcome.
@@ -103,12 +107,18 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 	}
 
 	functions := res.Functions()
-	diags := configure(cfg, functions, func(name string) (string, error) {
+	set := settings{cfg: cfg, project: project.ID.String(), projectID: func(name string) (string, error) {
 		if p.ProjectID == nil {
 			return "", fmt.Errorf("the project %q cannot be looked up", name)
 		}
 		return p.ProjectID(ctx, name)
-	})
+	}}
+	if p.Limit != nil {
+		if set.limit, err = p.Limit(ctx, set.project); err != nil {
+			return out, err
+		}
+	}
+	diags := set.configure(functions)
 	for _, d := range diags {
 		out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
 	}

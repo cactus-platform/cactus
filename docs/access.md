@@ -1,7 +1,21 @@
 # Access control
 
-> **Proposed, not built yet.** This describes the design. The decisions behind it are in
-> [ADR 0006 to 0010](adr), and the terms are in the [glossary](../GLOSSARY.md).
+The decisions behind this are in [ADR 0006 to 0010](adr), and the terms are in the
+[glossary](../GLOSSARY.md).
+
+## In practice
+
+```sh
+cactus user create ada
+cactus user token ada --name laptop            # shown once; ada uses it as CACTUS_TOKEN
+cactus group create backend && cactus group add backend ada
+cactus role give --group backend deployer shop # or shop/dev, or a function: shop/dev/count
+cactus role give --user ada creator            # may create projects, and owns the ones created
+cactus limit set assistant 'cactus.role.viewer@*'
+cactus access check --user ada project.delete shop
+```
+
+`cactus me` shows your own rights, and `cactus me token` makes another token for yourself.
 
 Every check answers one question: may this **identity** do this **action** on this **resource**? If
 nothing allows it, the answer is no.
@@ -170,9 +184,9 @@ Lists such as `scopes` are replaced as a whole. `attributes` are merged key by k
 | call production from a pull request preview | previews have no scopes, and patterns never match them |
 | use a function to do what they may not do themselves | the user's rights are checked as well |
 | keep a user's token after a call | functions receive a pass, never the token |
-| pass a token along by accident | Cactus removes `X-Cactus-Token` before any function runs |
+| pass a token along by accident | Cactus removes `X-Cactus-Token`, and an `Authorization` header holding a Cactus token, before any function runs |
 | get the access of a deleted project by reusing its name | names are resolved to permanent ids at deploy |
-| call a protected function through an old tag | a tag also applies the rules of the current `prod` release |
+| call a protected function through an old tag | a tag also applies the rules of the current `prod` release, unless `prod` no longer has the function |
 | find out which private functions exist | a refusal looks like a missing route |
 
 **Not covered:**
@@ -209,8 +223,8 @@ environment of a running process cannot be changed, so a short-lived token there
 and a long-lived one would be a secret to protect. The call event already has an unused `identity`
 field. It also has to change per call anyway, since each call can be for another user.
 
-An older shim ignores the field. Its functions then call without a pass and are refused, which is the
-safe way to fail.
+An image built before this ignores the field. Its functions then call without a pass and are refused,
+which is the safe way to fail.
 
 User code does not handle the pass:
 
@@ -220,33 +234,31 @@ from cactuskit import cactus
 result = cactus.call("text-tools/prod/count", {"text": "hello"})
 ```
 
-The helper adds the header, and only for the address of Cactus itself, never for another host.
+The helper adds the header, and only for the address of Cactus itself, never for another host. It uses
+`POST /call/{project}/{environment}/{function}`, whose body is the function's input, whatever routes
+the function declares. `cactus.call("count", ...)` means the same project and environment.
 
 ## Reaching Cactus from a function
 
-Functions run without a network by default. `network: full` opens the internet, but the Kubernetes
-policy deliberately excludes the cluster's own addresses, the Cactus API among them. So neither value
-lets a function call Cactus reliably.
-
-A third value, `network: cactus`, allows the Cactus API and nothing else. A function that only talks to
-Cactus then needs no internet access at all.
+Functions run without a network by default. `network: cactus` lets them reach the Cactus API, whose
+address they get in `CACTUS_API`.
 
 | `network` | Internet | Cactus API |
 |---|---|---|
 | `isolated` (default) | no | no |
-| `cactus` (new) | no | yes |
-| `full` | yes | yes (new) |
+| `cactus` | no | yes |
+| `full` | yes | yes |
 
-- **Kubernetes:** a network policy from function pods to the API's pods, on its port only.
-- **Docker:** a network shared with the API only. When the API runs directly on the host, as in local
-  development, this needs a test first: a container may not resolve `api.cactus.localhost`.
-- Functions receive the address in `CACTUS_API`.
+- **Kubernetes:** a network policy goes from function pods to the API's pods, on its port only.
+- **Docker:** `CMAESTRO_FUNCTIONS_NETWORK` names a network that leads only to the API. Without it, as
+  in local development, the API runs on the host and Docker cannot separate the two: functions with
+  `network: cactus` **also reach the internet**. The API warns about it when it starts.
 
 ## Actions and roles
 
 `x` marks what a role includes. All names start with `cactus.v1.`.
 
-| Action | viewer | invoker | logReader | deployer | owner | Route today |
+| Action | viewer | invoker | logReader | deployer | owner | Route |
 |---|---|---|---|---|---|---|
 | `project.list` | x | | | x | x | `GET /repositories` |
 | `project.get` | x | | | x | x | `GET /repositories/{id}` |
@@ -257,22 +269,24 @@ Cactus then needs no internet access at all.
 | `binding.get` | x | | | x | x | `GET /bindings/{id}` |
 | `binding.set` | | | | | x | `PUT /bindings/{id}` |
 | `environment.list` | x | | | x | x | `GET /repositories/{id}/environments` |
-| `environment.get` | x | | | x | x | new |
+| `environment.get` | x | | | x | x | `GET /repositories/{id}/environments/{env}` |
 | `environment.retire` | | | | | x | `DELETE /env/{project}/{env}` |
 | `variable.list` | x | | | x | x | `GET /env/{project}/{env}` |
-| `variable.get` | x | | | x | x | new |
+| `variable.get` | x | | | x | x | `GET /env/{project}/{env}/{name}`, without the value |
 | `variable.set` | | | | x | x | `PUT /env/{project}/{env}/{name}` |
 | `variable.delete` | | | | x | x | `DELETE /env/{project}/{env}/{name}` |
-| `function.list` | x | | | x | x | new |
-| `function.get` | x | | | x | x | new |
-| `function.invoke` | | x | | x | x | `/run/...` |
-| `log.read` | | | x | x | x | `GET /logs`, and a new one without a stream |
+| `function.list` | x | | | x | x | `GET /functions` |
+| `function.get` | x | | | x | x | `GET /functions/{project}/{env}/{function}` |
+| `function.invoke` | | x | | x | x | `/run/...` and `/call/...` |
+| `log.read` | | | x | x | x | `GET /logs`, and `GET /logs/lines` without a stream |
 
-- `project.create` is assigned for the whole platform, not through a project role. Whoever creates a
-  project becomes its owner.
+- `project.create` is for the whole platform: the role `creator` gives it. A user who creates a project
+  becomes its owner. To let a function create projects, name the action in its scopes and in the limit
+  of its project: no project role includes it.
 - Users, groups, tokens, role assignments and limits need the platform role `admin`. No scope exists for
   them, so no function can touch them, even for an admin.
-- Lists return only what the caller may see, instead of being refused.
+- Lists return only what the caller may see. `GET /functions` also shows functions that the caller has
+  the right to invoke, and `callable` says whether a call would be accepted.
 
 ### Tokens that exist today
 
@@ -285,7 +299,8 @@ They keep their exact behaviour, through roles that cannot be assigned to anyone
 | `logs` | `log.read` |
 | `invoke` | `function.invoke`. It does nothing today, so tokens that already have it gain access to protected functions. |
 
-A project-restricted token stays restricted. An unrestricted one still sees every project.
+A project-restricted token stays restricted, and still cannot list projects. An unrestricted one sees
+every project.
 
 ## Patterns
 
@@ -304,66 +319,21 @@ A pattern has three parts: project, environment, function. It is completed befor
 `**/prod` never matches a function called `prod` in another environment. Parts without a wildcard are
 resolved to permanent ids at deploy. An unknown name fails the deploy.
 
-## Package layout
+## Where the code is
 
-```mermaid
-flowchart TD
-  subgraph new["New"]
-    access["access<br/>engine, patterns, roles"]
-    pass["access/pass<br/>create and check"]
-  end
-  subgraph changed["Changed"]
-    api["cmaestro-api<br/>routes, users, groups, limits"]
-    gateway["gateway"]
-    invoke["serve/invoke"]
-    config["source/projectconfig"]
-    lookup["build/lookup<br/>3 analyzers"]
-    shims["build/factory<br/>3 shims"]
-    pipe["pipeline"]
-    core["core<br/>models, repositories"]
-    cli["cli"]
-  end
-  api --> access
-  invoke --> access
-  gateway --> pass
-  api --> pass
-  pipe --> config
-  pipe --> lookup
-  pipe --> access
-  api --> core
-  cli -->|HTTP| api
-```
-
-`access` imports only `id/crn`. The API gives it the data through small interfaces, as `invoke` already
-does with `Aliases` and `Versions`.
-
-| Package | Change |
+| Package | Part |
 |---|---|
-| `access` | new: decides, and says why |
-| `serve/invoke` | asks the engine right after `table.Match`, before `instance` |
-| `cmaestro-api/internal/auth` | keeps token checking; `Require` and its variants ask the engine |
-| `cmaestro-api/internal/api/gateway` | reads and removes `X-Cactus-Token`, creates the pass |
-| `source/projectconfig` | `visibility`, `scopes`, `attributes`, `precedence`, `network: cactus` |
-| `pipeline` | applies the order of settings, resolves names, reports warnings |
-| `build/lookup` | the same settings from code, descriptions, and an explicit `warm=0` |
-| `core` | the tables below |
+| `access` | decides, and says why. No HTTP, no database |
+| `access/pass` | creates and checks passes |
+| `serve/invoke` | asks right after routing, before an instance starts |
+| `cmaestro-api/internal/auth` | turns a token or a pass into a caller; middleware for the API |
+| `cmaestro-api/internal/people` | users, groups, role assignments, personal tokens, limits |
+| `cmaestro-api/internal/api/gateway` | `/run` and `/call`; removes tokens from requests |
+| `source/projectconfig`, `pipeline` | settings, their order, names to ids, warnings |
+| `build/lookup`, `build/factory` | the settings in code, and the shims that hand over the pass |
 
-## Tables
-
-Added to the existing automatic migration. Nothing existing is renamed or removed.
-
-| Table | Columns that matter |
-|---|---|
-| `users` | id, name, email, disabled_at |
-| `groups` | id, name |
-| `memberships` | user, group |
-| `role_assignments` | user or group, role, project, environment, function (empty means all) |
-| `project_limits` | project, list of `action@resource` |
-| `function_attributes` | function version, path, value; index on path |
-| `api_tokens` (exists) | new column: user. Empty for tokens created before |
-
-Visibility, scopes and the description are part of the function's `spec`, already stored as
-JSON with each version. Attributes are there too; `function_attributes` is a copy that can be searched.
+The tables start with `access_` and are created by the automatic migration. Visibility, scopes,
+attributes and the description are part of the function's `spec`, stored as JSON with each version.
 
 ## At deploy
 
@@ -400,16 +370,10 @@ sequenceDiagram
 
 ## Speed
 
-A public function without a token skips the engine's lookups entirely. Otherwise:
-
-| Data | Changes when | Kept in memory |
-|---|---|---|
-| visibility, scopes | a release is published | with the route table, which is already cached per release |
-| rights, groups, limits | an admin acts | yes, dropped as soon as the API changes them |
-| tokens | created or revoked | no: one indexed read, as today |
-
-The chart runs one API replica, so dropping memory at once is enough. **With several replicas, the
-others must be told**, for example through Redis, or a removed right would linger there.
+A call to a public function without a token needs no lookup at all. Visibility and scopes come with the
+route table, which is kept in memory per release. Tokens, rights, groups and limits are read from the
+database for each check, a few indexed reads: a removed right stops working at once, whatever the
+number of API replicas.
 
 ## When something fails
 
@@ -426,36 +390,14 @@ refused. `cactus access check` gives the same answer without trying:
 
 ```text
 $ cactus access check --user ada --as cactus-mcpizer/prod/mcp project.delete text-tools
-refused: ada is viewer on text-tools (group backend), project.delete needs owner
+refused: ada has no right to cactus.v1.project.delete on text-tools
 ```
 
-## Building it
+## Tests
 
-```mermaid
-flowchart LR
-  s1["1. Engine"] --> s2["2. Existing API<br/>uses it"]
-  s1 --> s3["3. cactus.yaml"]
-  s3 --> s4["4. cactuskit and<br/>analyzers"]
-  s4 --> s5["5. Pass and<br/>network: cactus"]
-  s5 --> s6["6. Function calls<br/>are checked"]
-  s2 --> s7["7. Users and groups"]
-  s6 --> s8["8. Acting for<br/>a user"]
-  s7 --> s8
-  s8 --> s9["9. Limits, new routes,<br/>openapi.json"]
-  s9 --> m["MCPizer"]
-```
-
-Each step can be released alone. Until step 6, `visibility` other than `public` fails the deploy, so
-nobody believes a function is protected before it is.
-
-| Level | What is tested |
+| Level | Where |
 |---|---|
-| engine | one table of cases: identity, action, resource, expected answer and reason |
-| contract | the same declaration gives the same settings in Python, Node.js, Go and `cactus.yaml` |
-| existing API | today's token tests, unchanged |
-| whole platform | a script in `devtools/smoke`: two projects, three users, a preview and a revoked token |
-
-## Open points
-
-1. **Several API replicas** need a way to announce changed rights.
-2. **Local development:** reaching the API from a container, to test before step 5.
+| engine | one table of cases in `access` |
+| same settings in every language | the conformance program in `build/lookup` |
+| API | `cmaestro-api/internal/auth` and `.../handlers/people` |
+| everything, on real containers | `devtools/smoke/smoke.sh` |

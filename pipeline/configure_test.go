@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/build/imagebuild"
 	"github.com/cactus-platform/cactus/id/crn"
 )
@@ -157,4 +158,39 @@ func TestPrecedence(t *testing.T) {
 	if out, err := run(root + "functions: { plain: { visibility: '**/prod' } }\n"); err != nil || !strings.Contains(strings.Join(out.Diagnostics, "\n"), "CFG136") {
 		t.Errorf("opening to every project deserves a warning: %v %v", err, out.Diagnostics)
 	}
+}
+
+func TestAScopeBeyondTheLimitIsAWarning(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	p := newPipeline(imagebuild.Idempotent{Index: memIndex{}, Next: &fakeBuilder{}})
+	other := crn.NewUUID().String()
+	p.ProjectID = func(context.Context, string) (string, error) { return other, nil }
+	p.Limit = func(_ context.Context, project string) ([]access.Grant, error) {
+		return access.DefaultLimit(project), nil
+	}
+	project := crn.New(crn.ServiceProject, "", crn.NewUUID(), crn.TypeProject)
+	for scopes, want := range map[string]string{
+		"[cactus.role.owner, cactus.v1.function.invoke@*]": "",
+		"cactus.v1.project.get@shop":                       "asks for cactus.v1.project.get@shop, which",
+		"cactus.role.owner@*":                              "and 14 more",
+	} {
+		out, err := p.Process(context.Background(), project, "shop", zipOf(t, map[string]string{
+			"cactus.yaml": "source: { root: src }\nfunctions: { plain: { scopes: " + yamlList(scopes) + " } }\n", "src/app.py": access1}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := strings.Join(out.Diagnostics, "\n")
+		if strings.Contains(all, "CFG137") != (want != "") || !strings.Contains(all, want) {
+			t.Errorf("%s: %s", scopes, all)
+		}
+	}
+}
+
+func yamlList(s string) string {
+	if strings.HasPrefix(s, "[") {
+		return `["` + strings.Join(strings.Split(strings.Trim(s, "[]"), ", "), `", "`) + `"]`
+	}
+	return `"` + s + `"`
 }

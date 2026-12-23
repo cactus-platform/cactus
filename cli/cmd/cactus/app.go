@@ -30,7 +30,15 @@ Commands:
   invoke <alias> <path>   call a function (alias: prod, a tag, or preview/<owner>/<name>/<pr>)
   bind <owner>/<repo>     bind the project to a GitHub repository, so pushes deploy it
   env list|set|unset|retire  manage an environment's variables and secrets (values are never shown)
-  token create|list|revoke   manage API tokens (needs an admin token)
+  token create|list|revoke   manage API tokens for programs (needs an admin token)
+  me [token|tokens|revoke]   show who you are, or manage your personal tokens
+
+Commands for administrators:
+  user list|create|disable|enable|token|tokens|revoke   manage people and their tokens
+  group list|create|add|remove|delete                   manage groups
+  role list|give|remove   give roles, e.g. role give --user ada viewer shop
+  limit show|set|reset    what the functions of a project may do at most
+  access check            whether something is allowed, and why
 
 The project is remembered in a .cactus-project file after the first deploy, or
 given with --project. The API defaults to $CACTUS_API or http://localhost:8080,
@@ -91,6 +99,18 @@ func (a *app) run(ctx context.Context, args []string) int {
 		err = a.token(ctx, cl, rest)
 	case "env":
 		err = a.env(ctx, cl, rest)
+	case "user":
+		err = a.userCmd(ctx, cl, rest)
+	case "group":
+		err = a.groupCmd(ctx, cl, rest)
+	case "role":
+		err = a.roleCmd(ctx, cl, rest)
+	case "limit":
+		err = a.limitCmd(ctx, cl, rest)
+	case "access":
+		err = a.accessCmd(ctx, cl, rest)
+	case "me":
+		err = a.me(ctx, cl, rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(a.out, usage)
 		return 0

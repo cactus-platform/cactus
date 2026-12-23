@@ -2,12 +2,14 @@ package repositories
 
 import (
 	"cmaestro-api/internal/auth"
+	"cmaestro-api/internal/people"
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/id/crn"
@@ -158,5 +160,53 @@ func TestCreateIsRefusedWithoutACaller(t *testing.T) {
 	w := do(http.HandlerFunc((&Projects{Repositories: f, Records: f}).CreateEmpty), "POST", "/", `{"name":"shop"}`)
 	if w.Code != http.StatusForbidden || len(f.projects) != 0 {
 		t.Fatalf("%d, projects: %d", w.Code, len(f.projects))
+	}
+}
+
+type nobody struct{}
+
+func (nobody) TokenByHash(context.Context, string) (*models.APIToken, error) {
+	return nil, coreRepositories.ErrTokenNotFound
+}
+func (nobody) TouchToken(context.Context, uuid.UUID, time.Time) error { return nil }
+
+func TestTheCreatorOwnsTheProjectUntilItIsDeleted(t *testing.T) {
+	f, _, _ := setup()
+	store := &people.Memory{}
+	who := people.People{Store: store}
+	user := people.User{ID: uuid.New(), Name: "ada"}
+	ctx := context.Background()
+	_ = store.SaveUser(ctx, &user)
+	_ = store.SaveToken(ctx, &people.Token{ID: uuid.New(), UserID: user.ID, Hash: auth.Hash("cact_ada")})
+	h := &Projects{Repositories: f, Records: f, Ingest: forget{f}, Archives: f, Instances: f, People: who}
+	g := auth.Guard{Auth: &auth.Authenticator{Tokens: nobody{}, People: who}}
+	r := chi.NewRouter()
+	r.With(g.RequireScope(access.ProjectCreate)).Post("/", h.CreateEmpty)
+	r.With(g.RequireProject(access.ProjectDelete, idParam)).Delete("/{id}", h.Delete)
+	send := func(method, path, body string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer cact_ada")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body)
+		}
+	}
+	send("POST", "/", `{"name":"shop"}`, 403)
+	if _, err := who.Assign(ctx, user.ID, false, people.RoleCreator, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	other := uuid.New()
+	f.projects[other] = &models.Repository{ID: other, Name: "other"}
+	send("POST", "/", `{"name":"shop"}`, 201)
+	send("DELETE", "/"+other.String(), "", 403)
+	for id, p := range f.projects {
+		if p.Name == "shop" {
+			send("DELETE", "/"+id.String(), "", 200)
+		}
+	}
+	if left, _ := store.Assignments(ctx); len(left) != 1 || left[0].Role != people.RoleCreator {
+		t.Fatalf("a deleted project leaves no roles: %+v", left)
 	}
 }

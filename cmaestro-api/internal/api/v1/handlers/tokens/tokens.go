@@ -2,6 +2,7 @@
 package tokens
 
 import (
+	"cmaestro-api/internal/api/transport/http/docs"
 	"cmaestro-api/internal/api/transport/http/response"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
@@ -25,7 +26,16 @@ type Handler struct {
 }
 
 // RegisterRoutes mounts the routes below /tokens.
-func RegisterRoutes(r chi.Router, app *bootstrap.App, _ string) {
+func RegisterRoutes(r chi.Router, app *bootstrap.App, base string) {
+	text := docs.Schema{Type: "string"}
+	docs.Register("GET", base, docs.RouteMeta{ID: "ListTokens", Summary: "List the API tokens, without their secrets",
+		Responses: map[string]docs.Response{"200": {Description: "API tokens"}}})
+	docs.Register("POST", base, docs.RouteMeta{ID: "CreateToken", Summary: "Create an API token for a program; its secret is shown once",
+		RequestBody: &docs.RequestBody{Required: true, Content: map[string]docs.Content{"application/json": {Schema: docs.Schema{Type: "object",
+			Required: []string{"name", "scopes"}, Properties: map[string]docs.Schema{"name": text, "scopes": {Type: "array", Items: &text}, "project": text, "expires_in": text}}}}},
+		Responses: map[string]docs.Response{"201": {Description: "The token"}}})
+	docs.Register("DELETE", base+"/{id}", docs.RouteMeta{ID: "RevokeToken", Summary: "Revoke an API token",
+		Responses: map[string]docs.Response{"204": {Description: "Revoked"}}})
 	h := &Handler{Repo: app.Repositories.Token}
 	r.Use(app.Services.Guard.Require(access.PlatformAdmin))
 	r.Get("/", h.List)

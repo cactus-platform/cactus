@@ -92,6 +92,12 @@ func (p Pattern) Covers(r Resource) bool {
 	return covers(p.Project, r.Project) && covers(p.Environment, r.Environment) && covers(p.Function, r.Function)
 }
 
+// contains reports whether p matches everything that q matches.
+func (p Pattern) contains(q Pattern) bool {
+	in := func(p, q string) bool { return p == wildcard || p == q }
+	return in(p.Project, q.Project) && in(p.Environment, q.Environment) && in(p.Function, q.Function)
+}
+
 func covers(pattern, part string) bool { return pattern == wildcard || (part != "" && pattern == part) }
 
 // Touches reports whether a part of r is matched.

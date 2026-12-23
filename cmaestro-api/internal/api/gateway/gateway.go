@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"cmaestro-api/internal/api/transport/http/docs"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/ingest"
 	"context"
@@ -46,6 +47,12 @@ var ErrNoProject = errors.New("gateway: no such project")
 // Register mounts the gateway under /run.
 func (h *Handler) Register(r chi.Router) {
 	r = r.With(h.Guard.CallFunctions)
+	input := &docs.RequestBody{Content: map[string]docs.Content{"application/json": {Schema: docs.Schema{Type: "object"}}}}
+	answers := map[string]docs.Response{"200": {Description: "What the function returned"}, "404": {Description: "No such function, or you may not call it"}}
+	docs.Register("POST", "/call/{project}/{alias}/{function}", docs.RouteMeta{ID: "InvokeFunction", Summary: "Call a function by its name; the project is a name or an id",
+		RequestBody: input, Responses: answers})
+	docs.Register("POST", "/call/{project}/preview/{owner}/{name}/{pr}/{function}", docs.RouteMeta{ID: "InvokePreviewFunction", Summary: "Call a function of a pull request preview",
+		RequestBody: input, Responses: answers})
 	// By name, for functions that call others: the body is the function's input.
 	r.Post("/call/{project}/preview/{owner}/{name}/{pr}/{function}", h.Call)
 	r.Post("/call/{project}/{alias}/{function}", h.Call)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/cactus-platform/cactus/access"
@@ -103,33 +105,96 @@ func (i *Invoker) current(ctx context.Context, project, function crn.CRN) (*endp
 	return nil, nil
 }
 
+// serves returns what an environment, tag or preview serves now.
+func (i *Invoker) serves(ctx context.Context, project, alias string) (catalog.Alias, *endpoint.Table, error) {
+	uid, err := crn.ParseUUID(project)
+	if err != nil {
+		return catalog.Alias{}, nil, ErrNoFunction
+	}
+	a, release, err := i.Aliases.Lookup(ctx, projectCRN(uid), alias)
+	switch {
+	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, catalog.ErrAliasExpired):
+		return a, nil, ErrNoFunction
+	case err != nil:
+		return a, nil, err
+	}
+	table, err := i.table(ctx, release)
+	return a, table, err
+}
+
+func projectCRN(id crn.UUID) crn.CRN {
+	return crn.CRN{Service: crn.ServiceProject, Type: crn.TypeProject, ID: id}
+}
+
+func (i *Invoker) find(ctx context.Context, id access.Resource) (catalog.Alias, *endpoint.Target, error) {
+	alias, table, err := i.serves(ctx, id.Project, id.Environment)
+	if err != nil {
+		return alias, nil, err
+	}
+	for _, t := range table.Targets() {
+		if t.Spec.Name == id.Function {
+			return alias, &t, nil
+		}
+	}
+	return alias, nil, ErrNoFunction
+}
+
+// Served is a function that an environment serves.
+type Served struct {
+	Target endpoint.Target
+	Routes []string // "GET /orders/{id}", relative to the environment
+	// Callable is whether the subject it was listed for may call it.
+	Callable bool
+}
+
+// Functions lists what an environment serves. It does not hide anything: the
+// caller of this method decides what s may see.
+func (i *Invoker) Functions(ctx context.Context, project, alias string, s access.Subject) ([]Served, error) {
+	a, table, err := i.serves(ctx, project, alias)
+	if err != nil {
+		return nil, err
+	}
+	routes := map[string][]string{}
+	for _, r := range table.Routes() {
+		routes[r.Target.Spec.Name] = append(routes[r.Target.Spec.Name], r.Method+" "+r.Pattern)
+	}
+	var out []Served
+	for _, t := range table.Targets() {
+		d, err := i.mayCall(ctx, a, t, access.Resource{Project: project, Environment: alias, Function: t.Spec.Name}, s)
+		if err != nil {
+			return nil, err
+		}
+		found := append([]string{}, routes[t.Spec.Name]...)
+		slices.Sort(found)
+		out = append(out, Served{Target: t, Routes: found, Callable: d.Allowed})
+	}
+	slices.SortFunc(out, func(a, b Served) int { return strings.Compare(a.Target.Spec.Name, b.Target.Spec.Name) })
+	return out, nil
+}
+
+// MayCall tells whether s may call a function, without calling it.
+func (i *Invoker) MayCall(ctx context.Context, target access.Resource, s access.Subject) (access.Decision, error) {
+	alias, t, err := i.find(ctx, target)
+	if err != nil {
+		return access.Decision{}, err
+	}
+	return i.mayCall(ctx, alias, *t, target, s)
+}
+
+func (i *Invoker) mayCall(ctx context.Context, alias catalog.Alias, t endpoint.Target, on access.Resource, s access.Subject) (access.Decision, error) {
+	uid, err := crn.ParseUUID(on.Project)
+	if err != nil {
+		return access.Decision{}, ErrNoFunction
+	}
+	return i.decide(ctx, Request{Project: projectCRN(uid), Alias: on.Environment, Caller: Caller{Subject: s}}, alias, t)
+}
+
 // Identity returns what a function may do now, from the release that its
 // environment serves and the limit of its project.
 func (i *Invoker) Identity(ctx context.Context, id access.Resource) (*access.Function, error) {
-	uid, err := crn.ParseUUID(id.Project)
-	if err != nil {
-		return nil, ErrNoFunction
-	}
-	alias, release, err := i.Aliases.Lookup(ctx, crn.CRN{Service: crn.ServiceProject, Type: crn.TypeProject, ID: uid}, id.Environment)
-	switch {
-	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, catalog.ErrAliasExpired):
-		return nil, ErrNoFunction
-	case err != nil:
-		return nil, err
-	}
-	table, err := i.table(ctx, release)
+	alias, spec, err := i.find(ctx, id)
 	if err != nil {
 		return nil, err
-	}
-	var spec *endpoint.Target
-	for _, t := range table.Targets() {
-		if t.Spec.Name == id.Function {
-			spec = &t
-			break
-		}
-	}
-	if spec == nil {
-		return nil, ErrNoFunction
 	}
 	f := &access.Function{ID: id, Unreviewed: alias.Kind != catalog.AliasEnv}
 	own := access.InProject(id.Project)

@@ -307,7 +307,7 @@ func (i *Invoker) instance(ctx context.Context, project crn.CRN, alias string, t
 		if i.Logs != nil {
 			name, version, redact := target.Spec.Name, target.Version, i.redactor(key)
 			spec.LogSink = func(invocation, line string) {
-				i.Logs.Publish(telemetry.LogLine{Project: project, Function: name, Version: version, Invocation: invocation, Message: redact(line)})
+				i.Logs.Publish(telemetry.LogLine{Project: project, Environment: alias, Function: name, Version: version, Invocation: invocation, Message: redact(line)})
 			}
 		}
 		return spec

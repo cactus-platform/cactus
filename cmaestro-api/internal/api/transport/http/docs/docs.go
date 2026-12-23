@@ -45,6 +45,7 @@ type server struct {
 }
 
 type operation struct {
+	OperationID string              `json:"operationId,omitempty"`
 	Summary     string              `json:"summary,omitempty"`
 	Parameters  []parameter         `json:"parameters,omitempty"`
 	RequestBody *requestBody        `json:"requestBody,omitempty"`
@@ -52,10 +53,11 @@ type operation struct {
 }
 
 type parameter struct {
-	Name     string `json:"name"`
-	In       string `json:"in"`
-	Required bool   `json:"required"`
-	Schema   schema `json:"schema"`
+	Name        string `json:"name"`
+	In          string `json:"in"`
+	Required    bool   `json:"required"`
+	Description string `json:"description,omitempty"`
+	Schema      schema `json:"schema"`
 }
 
 type requestBody struct {
@@ -81,8 +83,19 @@ type schema struct {
 	AnyOf      []schema          `json:"anyOf,omitempty"`
 }
 
+// Query is a query parameter of a route.
+type Query struct {
+	Name        string
+	Required    bool
+	Description string
+}
+
 type RouteMeta struct {
+	// ID names the operation for programs that read the document. It is unique
+	// and stays the same, unlike the summary.
+	ID          string
 	Summary     string
+	Query       []Query
 	RequestBody *RequestBody
 	Responses   map[string]Response
 }
@@ -163,8 +176,9 @@ func buildDocument(router chi.Routes) (document, error) {
 		}
 
 		paths[normalizedRoute][strings.ToLower(method)] = &operation{
+			OperationID: methodMeta.ID,
 			Summary:     methodMeta.Summary,
-			Parameters:  pathParameters(normalizedRoute),
+			Parameters:  append(pathParameters(normalizedRoute), queryParameters(methodMeta.Query)...),
 			RequestBody: convertRequestBody(methodMeta.RequestBody),
 			Responses:   convertResponses(methodMeta.Responses),
 		}
@@ -233,6 +247,14 @@ func pathParameters(route string) []parameter {
 	}
 
 	return parameters
+}
+
+func queryParameters(query []Query) []parameter {
+	var out []parameter
+	for _, q := range query {
+		out = append(out, parameter{Name: q.Name, In: "query", Required: q.Required, Description: q.Description, Schema: schema{Type: "string"}})
+	}
+	return out
 }
 
 func convertRequestBody(body *RequestBody) *requestBody {

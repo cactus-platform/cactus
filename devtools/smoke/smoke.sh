@@ -7,18 +7,18 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 WORK="$(mktemp -d)"
-# Local services are reached by portless names (https://<service>.cactus.localhost);
+# Local services are reached by portless names (https://<service>.cactus-smoke.localhost);
 # portless gives each app its $PORT, so nothing collides with a dev server. Postgres and
 # Redis are not HTTP, and the docker daemon needs the registry on localhost: those keep ports.
 command -v portless >/dev/null 2>&1 || { echo "SMOKE FAILED: portless is required (https://portless.sh)" >&2; exit 1; }
-API="$(portless get api.cactus)"
-S3="$(portless get seaweedfs.cactus)"
-BAO="$(portless get openbao.cactus)"
-GITHUB="$(portless get github.cactus)"
+API="$(portless get api.cactus-smoke)"
+S3="$(portless get seaweedfs.cactus-smoke)"
+BAO="$(portless get openbao.cactus-smoke)"
+GITHUB="$(portless get github.cactus-smoke)"
 compose() { portless compose -f "$HERE/docker-compose.yaml" "$@"; }
-# a dev server may hold the same name: stop here rather than test against it
+# another smoke test may hold the name: stop here rather than test against it
 if portless list 2>/dev/null | grep -qF "$API "; then
-  echo "SMOKE FAILED: $API is already in use (a dev API?); stop it first" >&2; exit 1
+  echo "SMOKE FAILED: $API is already in use (another smoke test?); stop it first" >&2; exit 1
 fi
 KEEP=0; [ "${1:-}" = "--keep" ] && KEEP=1
 API_PID=""
@@ -35,7 +35,8 @@ cleanup() {
   if [ -n "$API_PID" ]; then kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; fi
   if [ "$KEEP" = 0 ]; then
     compose down -v >/dev/null 2>&1 || true
-    docker ps -aq --filter "name=^cactus-[0-9a-f]{8}-" | xargs -r docker rm -f >/dev/null 2>&1 || true
+    # only the functions built for this test: a dev server may run others
+    docker ps -a --format '{{.ID}} {{.Image}}' | awk '$2 ~ /^localhost:15000\// {print $1}' | xargs -r docker rm -f >/dev/null 2>&1 || true
     rm -rf "$WORK"
   else
     echo "kept: infrastructure up, workdir $WORK"
@@ -75,7 +76,7 @@ log "building and starting the API"
   export CMAESTRO_OPENBAO_ADDR="$BAO" CMAESTRO_ADMIN_TOKEN="$ADMIN" CMAESTRO_GITHUB_API="$GITHUB" CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
   export CMAESTRO_PASS_KEY="smoke-pass-key-$$-0123456789abcdef0123456789"
   # shellcheck disable=SC2016 # PORT is given by portless
-  exec portless api.cactus sh -c 'CMAESTRO_FUNCTIONS_API="http://host.docker.internal:$PORT" exec ./api' >api.log 2>&1
+  exec portless api.cactus-smoke sh -c 'CMAESTRO_FUNCTIONS_API="http://host.docker.internal:$PORT" exec ./api' >api.log 2>&1
 ) &
 API_PID=$!
 wait_for api curl -sf "$API/healthz"
@@ -209,6 +210,33 @@ answer '{"refused":403}' -H "X-Cactus-Token: $ADMIN" "$ASKER/read?id=$TID" # not
 if grep -qE 'cactp_|cact_[A-Za-z0-9_-]{20}' "$WORK/api.log"; then fail "a token or a pass is in the API's log"; fi
 echo "visibility, scopes, passes and acting for someone work"
 
+log "users, groups, roles and limits"
+cact() { "$WORK/cactus" --api "$API" "$@"; }
+cact user create ada >/dev/null && cact group create readers && cact group add readers ada || fail "user or group"
+ADA="$(cact user token ada --name smoke 2>/dev/null)" || fail "personal token"
+as_ada() { "$WORK/cactus" --api "$API" --token "$ADA" "$@"; }
+if as_ada project list >/dev/null 2>&1; then fail "a new user has no rights"; fi
+cact role give --group readers viewer "$T" >/dev/null || fail "role give"
+[ "$(as_ada project list | awk '{print $2}')" = "$T" ] || fail "ada must see one project only: $(as_ada project list)"
+as_ada me | grep -q "viewer on $T/\*/\*, group readers" || fail "me: $(as_ada me)"
+answer "$MISSING" -H "X-Cactus-Token: $ADA" "$TOOLS/closed"
+READ_AS_ADA=(-H "X-Cactus-Token: $ADA" "$ASKER/read?id=$TID")
+answer '{"refused":403}' "${READ_AS_ADA[@]}" # beyond the limit of the project
+cact limit set "$K" 'cactus.role.viewer@*' >/dev/null || fail "limit set"
+answer "{\"ok\":\"$T\"}" "${READ_AS_ADA[@]}"
+answer '{"refused":403}' -H "X-Cactus-Token: $ADA" "$ASKER/read?id=$KID" # the function may, ada may not
+cact access check --user ada --as "$K/prod/read" project.get "$T" | grep -q '^allowed' || fail "access check"
+cact access check --user ada project.delete "$T" | grep -q "^refused: ada has no right" || fail "access check of a refusal"
+FNS="$(curl -s -H "Authorization: Bearer $ADA" "$API/api/v1/functions?attribute=smoke.v1.tool")"
+printf '%s' "$FNS" | python3 -c 'import json,sys; f, = json.load(sys.stdin)["data"]; assert f["name"] == "listed" and f["args"][0]["name"] == "text", f' || fail "functions by attribute: $FNS"
+curl -s -H "$AUTHH" "$API/api/v1/logs/lines?project=$TID&environment=dev" | grep -q '"data":\[\]' || fail "logs of an environment without calls"
+cact role give --user ada creator >/dev/null || fail "platform role"
+OWNED="$(as_ada project create "smoke-owned-$$" 2>/dev/null)" && as_ada project delete "$OWNED" --yes >/dev/null || fail "the creator owns a project"
+if as_ada project delete "$T" --yes >/dev/null 2>&1; then fail "a viewer deleted a project"; fi
+cact user disable ada >/dev/null
+[ "$(code -H "Authorization: Bearer $ADA" "$API/api/v1/me")" = 401 ] || fail "a disabled user must be refused at once"
+echo "rights follow users, groups, roles and limits, and stop at once"
+
 log "git webhooks"
 # A fake GitHub API serves the "commit": the sample app with a changed function.
 GIT_SRC="$WORK/git-src/acme-smoke-0123456789abcdef"
@@ -238,7 +266,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 http.server.HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
 PY
-portless github.cactus python3 "$WORK/fakegithub.py" "$WORK/commit.zip" "$WORK/statuses.log" >"$WORK/github.log" 2>&1 & GH_PID=$!
+portless github.cactus-smoke python3 "$WORK/fakegithub.py" "$WORK/commit.zip" "$WORK/statuses.log" >"$WORK/github.log" 2>&1 & GH_PID=$!
 wait_for "fake github" curl -sf -o /dev/null "$GITHUB/zipball/ready" # -f: portless itself answers 404 before the app registers
 curl -sf -H "$AUTHH" -X PUT -d '{"provider":"github","owner":"acme","name":"smoke"}' "$API/api/v1/bindings/$REPO" >/dev/null || fail "binding rejected"
 HOOK_SECRET="whsec_$$"

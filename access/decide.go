@@ -2,6 +2,7 @@ package access
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -28,6 +29,38 @@ func ParseScope(s string, own Pattern) (Grant, error) {
 		}
 	}
 	return g, nil
+}
+
+// ResolveScope checks a scope and replaces the name of its project by its id.
+func ResolveScope(s string, id func(name string) (string, error)) (string, error) {
+	action, on, found := strings.Cut(s, "@")
+	if _, err := actionsOf(action); err != nil {
+		return "", err
+	}
+	if !found {
+		return s, nil // about the project it belongs to
+	}
+	p, err := ParsePattern(on)
+	if err != nil {
+		return "", err
+	}
+	if p, err = p.Resolve(id); err != nil {
+		return "", err
+	}
+	return action + "@" + p.String(), nil
+}
+
+// Beyond returns the actions of a scope that a limit does not allow on all of
+// what the scope is about.
+func Beyond(scope Grant, limit []Grant) []Action {
+	var out []Action
+	for a := range scope.Actions {
+		if !slices.ContainsFunc(limit, func(l Grant) bool { return l.Actions[a] && l.On.contains(scope.On) }) {
+			out = append(out, a)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // DefaultLimit is the limit of a project for which an admin set none: itself,

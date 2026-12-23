@@ -6,6 +6,7 @@
 package auth
 
 import (
+	"cmaestro-api/internal/people"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -103,6 +104,10 @@ type Principal struct {
 	Project uuid.UUID // zero: not restricted to one project
 	Subject access.Subject
 	User    string // how a pass refers to the person, empty without one
+	// UserID is the user behind a personal token, also when a function acts for
+	// them. Zero for API tokens.
+	UserID    uuid.UUID
+	ExpiresAt *time.Time // of the personal token
 }
 
 func person(name string, grants ...access.Grant) access.Subject {
@@ -155,7 +160,9 @@ type Authenticator struct {
 	Passes    pass.Keys
 	Functions Functions
 	TokenByID TokenByID
-	Now       func() time.Time
+	// People are the users with personal tokens. Optional.
+	People people.People
+	Now    func() time.Time
 }
 
 func (a *Authenticator) now() time.Time {
@@ -185,12 +192,29 @@ func (a *Authenticator) Authenticate(ctx context.Context, secret string) (*Princ
 	}
 	t, err := a.Tokens.TokenByHash(ctx, Hash(secret))
 	if errors.Is(err, coreRepositories.ErrTokenNotFound) {
-		return nil, ErrUnauthenticated
+		if a.People.Store == nil {
+			return nil, ErrUnauthenticated
+		}
+		return personal(a.People.ByHash(ctx, Hash(secret)))
 	}
 	if err != nil {
 		return nil, err
 	}
 	return a.holder(ctx, t)
+}
+
+// personal returns the user behind a personal token as a caller.
+func personal(h *people.Holder, err error) (*Principal, error) {
+	if errors.Is(err, people.ErrNotFound) {
+		return nil, ErrUnauthenticated
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &Principal{
+		TokenID: h.Token.ID, Name: h.User.Name, Subject: access.Subject{Person: h.Person},
+		User: personalRef + h.Token.ID.String(), UserID: h.User.ID, ExpiresAt: h.Token.ExpiresAt,
+	}, nil
 }
 
 // holder returns the caller that a token stands for, if it is still valid.

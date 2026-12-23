@@ -6,6 +6,7 @@ import (
 	"cmaestro-api/internal/config"
 	"cmaestro-api/internal/hooks"
 	"cmaestro-api/internal/ingest"
+	"cmaestro-api/internal/people"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -63,6 +64,8 @@ type Services struct {
 	Secrets envconn.Registry
 	// Catalog retires environments.
 	Catalog catalog.Catalog
+	// People are the users, groups, roles and limits.
+	People people.People
 	// ProjectID finds a project by its name or id.
 	ProjectID func(ctx context.Context, name string) (string, error)
 
@@ -119,6 +122,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	}
 	log.Printf("Image registry: %s", registry)
 
+	who := people.People{Store: people.SQL{DB: conns.SQL}}
 	pipe := pipeline.Pipeline{
 		Recorder: change.Recorder{
 			Blobs: ingest.Blobs{Store: conns.ArtifactStore},
@@ -133,6 +137,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		},
 		Logs:      log.Writer(),
 		ProjectID: projectID(repos.Repository),
+		Limit:     who.Limits,
 	}
 
 	passes, err := passKeys()
@@ -151,6 +156,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Launch:   launcher(),
 		Logs:     logs,
 		Passes:   passes,
+		Limit:    who.Limits,
 		Env:      ingest.EnvSource{Catalog: catalog.Catalog{Store: store}, Registry: secrets},
 		// How quickly a rotated secret reaches new instances (CMAESTRO_ENV_REFRESH, default 30s).
 		EnvRefresh: envRefresh(),
@@ -176,7 +182,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		return nil, err
 	}
 	if guard.Auth != nil {
-		guard.Auth.Passes, guard.Auth.Functions, guard.Auth.TokenByID = passes, invoker, tokenByID(conns.SQL)
+		guard.Auth.Passes, guard.Auth.Functions, guard.Auth.TokenByID, guard.Auth.People = passes, invoker, tokenByID(conns.SQL), who
 	}
 
 	warmCtx, stop := context.WithCancel(context.Background())
@@ -191,6 +197,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 			pool.Close()
 		},
 		Guard:      guard,
+		People:     who,
 		ProjectID:  projectID(repos.Repository),
 		Catalog:    catalog.Catalog{Store: store},
 		Secrets:    secrets,

@@ -22,13 +22,15 @@ type settings struct {
 	cfg *projectconfig.Config
 	// projectID turns the name of a project into its permanent id.
 	projectID func(name string) (string, error)
+	project   string         // the permanent id of the project being deployed
+	limit     []access.Grant // what an admin allows it, nil when not known
 	diags     []lookup.Diagnostic
 }
 
 // configure completes the specs with the settings of cactus.yaml. What the code
 // declares wins, except over a block with "precedence: override".
-func configure(cfg *projectconfig.Config, specs []lookup.Spec, projectID func(string) (string, error)) []lookup.Diagnostic {
-	c := &settings{cfg: cfg, projectID: projectID}
+func (c *settings) configure(specs []lookup.Spec) []lookup.Diagnostic {
+	cfg := c.cfg
 	known := map[string]bool{}
 	for i := range specs {
 		s := &specs[i]
@@ -175,23 +177,32 @@ func (c *settings) visibility(s *lookup.Spec) error {
 // scopes checks what the function asks for, and replaces names by ids.
 func (c *settings) scopes(s *lookup.Spec) error {
 	for i, scope := range s.Scopes {
-		if _, err := access.ParseScope(scope, access.Anywhere); err != nil {
-			return err
-		}
-		action, on, found := strings.Cut(scope, "@")
-		if !found {
-			continue // about the project and environment it runs in
-		}
-		p, err := access.ParsePattern(on)
+		resolved, err := access.ResolveScope(scope, c.projectID)
 		if err != nil {
 			return err
 		}
-		if p, err = p.Resolve(c.projectID); err != nil {
+		s.Scopes[i] = resolved
+		g, err := access.ParseScope(resolved, access.InProject(c.project))
+		if err != nil {
 			return err
 		}
-		s.Scopes[i] = action + "@" + p.String()
+		if beyond := access.Beyond(g, c.limit); c.limit != nil && len(beyond) > 0 {
+			c.report(lookup.SeverityWarning, "CFG137", "%s asks for %s, which the limit of the project does not fully allow: %s. An admin can raise it", s.Name, scope, join(beyond))
+		}
 	}
 	return nil
+}
+
+func join(actions []access.Action) string {
+	const most = 3
+	var out []string
+	for _, a := range actions[:min(len(actions), most)] {
+		out = append(out, string(a))
+	}
+	if n := len(actions) - most; n > 0 {
+		out = append(out, fmt.Sprintf("and %d more", n))
+	}
+	return strings.Join(out, ", ")
 }
 
 // versionHash identifies a function version. A release reuses the version with
