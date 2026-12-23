@@ -99,7 +99,16 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 		return out, ErrInvalid
 	}
 
-	for _, spec := range res.Functions() {
+	functions := res.Functions()
+	diags := configure(cfg, functions)
+	for _, d := range diags {
+		out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
+	}
+	if lookup.HasErrors(diags) {
+		return out, ErrInvalid
+	}
+
+	for _, spec := range functions {
 		bc, err := p.Factory.Render(factory.Input{Source: fsys, Runtime: rt, Spec: spec})
 		if err != nil {
 			return out, fmt.Errorf("render %s: %w", spec.Name, err)
@@ -112,7 +121,7 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 		if err != nil {
 			return out, fmt.Errorf("build %s: %w", spec.Name, err)
 		}
-		out.Functions = append(out.Functions, Built{Spec: spec, Image: built.Image, Digest: built.Digest, Reused: built.Reused, ContentHash: bc.Hash})
+		out.Functions = append(out.Functions, Built{Spec: spec, Image: built.Image, Digest: built.Digest, Reused: built.Reused, ContentHash: versionHash(bc.Hash, cfg.ForFunction(spec.Name))})
 	}
 	return out, nil
 }
