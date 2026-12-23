@@ -1,0 +1,38 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [build, catalog, pipeline, serve, source, secrets, insight, id, cmaestro-api]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.3"
+          cache-dependency-path: "**/go.sum"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Runs TypeScript, as the images do.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      # The tests of the Python shim need the library, and are skipped without it.
+      - uses: actions/checkout@v4
+        with:
+          repository: qerdinger/cactuskit
+          path: .cactuskit
+      - run: go vet ./... && go test ./...
+        working-directory: ${{ matrix.module }}
+        env:
+          CACTUSKIT_PYTHON: ${{ github.workspace }}/.cactuskit/python
