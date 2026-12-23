@@ -1,4 +1,4 @@
-from cactuskit import ApiMethod, Resources, cactuize, http
+from cactuskit import ApiMethod, ApiProtocol, Resources, Socket, SocketEvent, cactuize, http, websocket
 
 
 @cactuize()
@@ -30,3 +30,14 @@ def described(text: str):
     A second paragraph.
     """
     return len(text)
+
+
+@cactuize(entries=[websocket("/{room}")])
+def chat(event: SocketEvent):
+    return event.message
+
+
+@cactuize(protocol=ApiProtocol.WS, stateful=True)
+async def talk(socket: Socket):
+    async for message in socket:
+        socket.send(message)

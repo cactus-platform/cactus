@@ -4,7 +4,16 @@ export function cactuize(options, handler) {
     if (typeof options !== "object" || options === null || typeof handler !== "function") {
         throw new TypeError("cactuize takes its options and a function: cactuize({}, () => ...)");
     }
-    for (const [feature, used] of [["middlewares", options.middlewares?.length], ["auth", options.auth]]) {
+    if (options.stateful && !options.websocket)
+        throw new TypeError("stateful is for WebSockets: add websocket: true");
+    if (options.websocket) {
+        if (options.raw || options.method || options.entries)
+            throw new TypeError("a WebSocket function has a path, and no method, entries or raw");
+        if (options.middlewares?.length)
+            throw new TypeError("middlewares run around requests; a WebSocket function has none");
+    }
+    const features = { middlewares: options.middlewares?.length, auth: options.auth, websocket: options.websocket };
+    for (const [feature, used] of Object.entries(features)) {
         if (used)
             requireShim(feature);
     }

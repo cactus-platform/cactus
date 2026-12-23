@@ -133,9 +133,9 @@ function options(node, called, fail) {
       middlewares(value, called, out, fail);
     } else if (name === "entries") {
       out.entries = entries(value, called, fail);
-    } else if (name === "raw") {
-      if (typeof literal(value) !== "boolean") fail(p, "'raw' must be true or false");
-      out.raw = literal(value) === true;
+    } else if (name === "raw" || name === "websocket" || name === "stateful") {
+      if (typeof literal(value) !== "boolean") fail(p, `'${name}' must be true or false`);
+      out[name] = literal(value) === true;
     } else if (name === "method") {
       const m = literal(value);
       if (typeof m !== "string" || !METHODS.has(m.toUpperCase())) fail(p, "'method' must be an HTTP method such as \"GET\"");
@@ -161,6 +161,7 @@ function options(node, called, fail) {
       fail(p, `unknown option '${name ?? p.key?.name}'`, "JS004");
     }
   }
+  if (out.websocket && (out.entries || out.method || out.raw)) fail(node, "a WebSocket has a path, and no 'method', 'entries' or 'raw'");
   if (out.entries && (out.method || out.path)) fail(node, "use either 'entries' or 'method' and 'path'");
   return out;
 }
@@ -342,7 +343,7 @@ function analyze(file, program) {
     if (!o.raw && typedAsRequest(handler, types)) {
       report("JS009", file, node, `${name}: a function that takes the Request needs the option raw: true`);
     }
-    controllers.push({ name: "", children: [spec(name, file, node, o, docs.get(node), o.raw ? [] : parameters(isCode(handler) ? handler : null, types))] });
+    controllers.push({ name: "", children: [spec(name, file, node, o, docs.get(node), o.raw || o.websocket ? [] : parameters(isCode(handler) ? handler : null, types))] });
     return false;
   });
   return found;
@@ -376,13 +377,14 @@ function spec(name, file, node, o, description, args) {
     file,
     line: node.loc.start.line,
     args,
-    entries: routes.map((r) => ({ kind: "http", params: { ...r, ...(o.raw ? { request: "raw" } : {}) } })),
+    entries: o.websocket ? [{ kind: "websocket", params: { path: o.path ?? "/" } }] : routes.map((r) => ({ kind: "http", params: { ...r, ...(o.raw ? { request: "raw" } : {}) } })),
     middlewares: o.middlewares,
     middleware_groups: o.groups,
     auth: o.auth ?? "",
     network: o.network ?? "",
     warm: o.warm ?? 0,
     warm_declared: o.warm !== undefined,
+    stateful: o.stateful === true,
     cache: o.cache ?? "",
     vary: o.vary ?? null,
     description: description ?? "",

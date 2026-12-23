@@ -16,6 +16,7 @@ const (
 	shapeNoInput shape = iota // func(context.Context) (Out, error)
 	shapeInput                // func(context.Context, In) (Out, error)
 	shapeHandler              // func(http.ResponseWriter, *http.Request)
+	shapeSocket               // func(context.Context, Socket) error
 )
 
 // shapeOf finds which accepted signature the function has.
@@ -31,6 +32,9 @@ func shapeOf(spec lookup.Spec, source []byte) (shape, error) {
 		}
 		if goanalyzer.IsHandler(file, fn.Type) {
 			return shapeHandler, nil
+		}
+		if goanalyzer.IsSocket(file, fn.Type) {
+			return shapeSocket, nil
 		}
 		n := 0
 		for _, f := range fn.Type.Params.List {

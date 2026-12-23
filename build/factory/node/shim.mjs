@@ -22,7 +22,7 @@ const NO_BODY = new Set(["GET", "HEAD"]);
 
 // Tells cactuskit what this shim runs: it refuses to load a function whose checks
 // would be skipped.
-process.env.CACTUS_SHIM_FEATURES = "middlewares,auth";
+process.env.CACTUS_SHIM_FEATURES = "middlewares,auth,websocket";
 
 function write(fd, text) {
   const data = Buffer.from(text);
@@ -211,6 +211,159 @@ async function encode(result, raw, event) {
   return { status: result.status, payload: null, http: { header, body: body.toString("base64") } };
 }
 
+// Input reads lines. The wait for a line can be given up without losing the line.
+class Input {
+  constructor(source) {
+    this.source = source;
+    this.waiting = null;
+  }
+  peek() {
+    return (this.waiting ??= this.source.next());
+  }
+  take() {
+    this.waiting = null;
+  }
+}
+
+const messageOf = ({ text, data }) => text ?? new Uint8Array(Buffer.from(data ?? "", "base64"));
+
+function checkClose(code, reason) {
+  if (!(code === 1000 || (code >= 3000 && code <= 4999) || [1001, 1003, 1007, 1008, 1009, 1011].includes(code))) {
+    throw new RangeError(`${code} is not a code to close a WebSocket with: use 1000, or 4000 to 4999`);
+  }
+  if (Buffer.byteLength(reason) > 123) throw new RangeError("the reason to close a WebSocket has 123 bytes at most");
+  return { code, reason };
+}
+
+// Held is the connection of a stateful function. Its call reads the lines that
+// follow the event: {"id", "message": {"text"} or {"data"}}, then {"id", "close"}.
+class Held {
+  #event;
+  #accepted = false;
+  #over = false;
+  #ending = null;
+  #turn = Promise.resolve();
+
+  constructor(event, about) {
+    this.#event = event;
+    Object.assign(this, about);
+    this.closed = undefined;
+  }
+
+  #write(line) {
+    if (this.#over) throw new Error("the call of this WebSocket is over");
+    write(OUT, `${JSON.stringify({ id: this.#event.id, ...line })}\n`);
+  }
+
+  accept() {
+    if (this.#accepted) return;
+    this.#write({ stream: { status: 101 } });
+    this.#accepted = true;
+  }
+
+  send(message) {
+    this.accept();
+    if (message instanceof Uint8Array) this.#write({ chunk64: bytes(message).toString("base64") });
+    else this.#write({ chunk: typeof message === "string" ? message : JSON.stringify(message ?? null) });
+  }
+
+  receive() {
+    this.accept();
+    const received = this.#turn.then(() => this.#receive()); // several waits get a message each
+    this.#turn = received.catch(() => {});
+    return received;
+  }
+
+  async #receive() {
+    while (!this.closed && !this.#over) {
+      const { value: line, done } = await input.peek();
+      if (this.closed || this.#over) break; // the line is not for this call
+      if (done) {
+        this.closed = { code: 1006, reason: "" };
+        break;
+      }
+      input.take();
+      const event = line.trim() ? JSON.parse(line) : {};
+      if (event.id !== this.#event.id) continue;
+      if (event.close) this.closed = { reason: "", ...event.close };
+      else if (event.message) return messageOf(event.message);
+    }
+    return undefined;
+  }
+
+  close(code = 1000, reason = "") {
+    this.#ending = checkClose(code, reason);
+    this.closed ??= this.#ending;
+  }
+
+  async *[Symbol.asyncIterator]() {
+    for (let message; (message = await this.receive()) !== undefined; ) yield message;
+  }
+
+  // serve runs the function, and returns the fields of the reply.
+  static async serve(handler, event, about, context) {
+    const socket = new Held(event, about);
+    try {
+      const result = await handler(socket, context);
+      if (!socket.#accepted) {
+        if (result instanceof Response && result.status >= 400) return refusal(result);
+        socket.accept();
+      }
+    } finally {
+      socket.#over = true;
+    }
+    return { status: 200, payload: null, ...(socket.#ending ? { close: socket.#ending } : {}) };
+  }
+}
+
+const bytes = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
+
+async function refusal(response) {
+  return { status: response.status, payload: null, http: { header: headerOf(response), body: Buffer.from(await response.arrayBuffer()).toString("base64") } };
+}
+
+// serveSocket runs a WebSocket function, and returns the fields of the reply.
+async function serveSocket({ handler, auth, stateful }, event, context) {
+  if (event.entry !== "websocket") throw new Error("this function only takes WebSockets");
+  const given = event.payload ?? {};
+  if (given.type === "connect" && auth) {
+    const allowed = await auth(context.request, context);
+    if (typeof allowed === "object" && allowed !== null) throw new TypeError("auth must return true or false");
+    if (!allowed) return refusal(Response.json({ error: "unauthorized" }, { status: 401 }));
+  }
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(given.headers ?? {})) headers.set(name, latin1(value));
+  const about = { connection: given.connection, query: given.query ?? {}, headers };
+  if (stateful) return Held.serve(handler, event, about, context);
+
+  let ending = null;
+  const message = given.type === "message" ? messageOf(given) : undefined;
+  const happened = {
+    ...about,
+    type: given.type,
+    message,
+    session: given.session ?? {},
+    json: () => JSON.parse(typeof message === "string" ? message : Buffer.from(message).toString("utf8")),
+    close(code = 1000, reason = "") {
+      ending = checkClose(code, reason);
+    },
+  };
+  const known = JSON.stringify(happened.session);
+  const result = await handler(happened, context);
+  const { session } = happened;
+  if (typeof session !== "object" || session === null || Array.isArray(session)) throw new TypeError("the session of a WebSocket is an object");
+  if (result instanceof Response) {
+    if (given.type !== "connect" || result.status < 400) throw new TypeError("a WebSocket function only returns a Response to refuse a client at connect");
+    return refusal(result);
+  }
+  return {
+    status: 200,
+    ...(result instanceof Uint8Array ? { payload: null, data: bytes(result).toString("base64") } : { payload: result ?? null }),
+    ...(JSON.stringify(session) !== known ? { session } : {}),
+    ...(ending ? { close: ending } : {}),
+  };
+}
+
 let crashed = null; // set during a call: ends it when the function's background work fails
 
 function crash(error) {
@@ -231,7 +384,10 @@ async function answer(declared, event) {
         reject(error);
       };
     });
-    const work = new Call(declared, event).run().then((result) => encode(result, declared.raw === true, event));
+    const call = new Call(declared, event);
+    const work = declared.websocket
+      ? serveSocket(declared, event, call.context)
+      : call.run().then((result) => encode(result, declared.raw === true, event));
     const fields = await Promise.race([work, failure]);
     reply = `${JSON.stringify({ id: event.id, ...fields, error: null, handler_ms: elapsed(start) })}\n`;
   } catch (e) {
@@ -271,10 +427,15 @@ const ready = `${JSON.stringify({ ready: true, init_ms: elapsed(start) })}\n`;
 process.on("uncaughtException", crash); // rejections nobody handles arrive here as well
 process.on("SIGTERM", () => process.exit(0)); // ignored by default in a container
 write(OUT, ready);
-for await (const line of lines(process.stdin)) {
+const input = new Input(lines(process.stdin));
+for (;;) {
+  const { value: line, done } = await input.peek();
+  if (done) break;
+  input.take();
   if (!line.trim()) continue;
   const event = JSON.parse(line);
   if (event.ping) write(OUT, ready);
+  else if (event.message || event.close) continue; // for a connection whose call is over
   else await answer(declared, event);
 }
 process.exit(0); // timers and connections of the function must not keep it running

@@ -63,12 +63,34 @@ async function call(name, input = {}, options = {}) {
     }
     return request("POST", `/call/${parts.map(encodeURIComponent).join("/")}`, { json: input, timeout: options.timeout });
 }
+/** The open WebSockets of the caller's own project and environment, of one function if it is named. */
+async function connections(name) {
+    const found = await request("GET", "/connections", { query: name ? { function: name } : undefined });
+    return found.connections;
+}
+/**
+ * Sends a message on a WebSocket: text and bytes as they are, other values as JSON.
+ * A connection that is gone is a `CactusError` with status 404.
+ */
+async function send(connection, message) {
+    const json = message instanceof Uint8Array
+        ? { data: Buffer.from(message.buffer, message.byteOffset, message.byteLength).toString("base64") }
+        : { text: typeof message === "string" ? message : JSON.stringify(message) };
+    await request("POST", `/connections/${encodeURIComponent(connection)}`, { json });
+}
+/** Closes a WebSocket. */
+async function disconnect(connection, code = 1000, reason = "") {
+    await request("DELETE", `/connections/${encodeURIComponent(connection)}`, { query: { code: String(code), reason } });
+}
 /**
  * Calls other functions, and Cactus itself. The function needs `network: "cactus"`.
  *
  *     await cactus.call("text-tools/prod/count", { text: "hello" });
  *
+ * It also reaches open WebSockets: `cactus.connections`, `cactus.send` and
+ * `cactus.disconnect`.
+ *
  * Cactus knows which function calls, and for which user, from the pass it hands over
  * with each call. The pass is sent to Cactus and nowhere else.
  */
-export const cactus = Object.freeze({ call, request });
+export const cactus = Object.freeze({ call, request, connections, send, disconnect });

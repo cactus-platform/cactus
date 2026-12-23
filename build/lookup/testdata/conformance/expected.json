@@ -111,5 +111,32 @@
         "team": "core"
       }
     }
+  },
+  {
+    "name": "chat",
+    "args": [],
+    "entries": [
+      {
+        "kind": "websocket",
+        "params": {
+          "path": "/{room}"
+        }
+      }
+    ],
+    "resources": {}
+  },
+  {
+    "name": "talk",
+    "args": [],
+    "entries": [
+      {
+        "kind": "websocket",
+        "params": {
+          "path": "/"
+        }
+      }
+    ],
+    "resources": {},
+    "stateful": true
   }
 ]

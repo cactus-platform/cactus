@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,7 +31,30 @@ type request struct {
 	// {"id", "chunk": "text"} or {"id", "chunk64": "..."}.
 	Stream  bool              `json:"stream"`
 	HTTP    *httpRequest      `json:"http"`
+	// Entry is "websocket" for a function that serves one. Message and Close are
+	// lines for the call of a stateful function.
+	Entry   string   `json:"entry"`
+	Message *message `json:"message"`
+	Close   *closing `json:"close"`
 }
+
+type message struct {
+	Text *string `json:"text"`
+	Data []byte  `json:"data"`
+}
+
+type closing struct {
+	Code   int    `json:"code"`
+	Reason string `json:"reason"`
+}
+
+// socketReply is what a WebSocket function returns to say more than a message.
+type socketReply interface {
+	SocketReply() (message, session any, closeCode int, reason string)
+}
+
+// socketEnd is the end of a stateful function's connection.
+type socketEnd struct{ close *closing }
 
 type httpRequest struct {
 	Method string              `json:"method"`
@@ -65,6 +89,41 @@ type response struct {
 	Error     *failure        `json:"error"`
 	HandlerMS float64         `json:"handler_ms"`
 	HTTP      *httpResponse   `json:"http,omitempty"`
+	Session   json.RawMessage `json:"session,omitempty"`
+	Data      *[]byte         `json:"data,omitempty"` // of a binary message, instead of a payload
+	Close     *closing        `json:"close,omitempty"`
+}
+
+// answer fills in what a WebSocket function returned.
+func (r *response) answer(req request, out any) error {
+	var session any
+	if reply, ok := out.(socketReply); ok {
+		var code int
+		var reason string
+		if out, session, code, reason = reply.SocketReply(); code != 0 {
+			r.Close = &closing{Code: code, Reason: reason}
+		}
+	}
+	if session != nil {
+		b, err := json.Marshal(session)
+		if err != nil {
+			return err
+		}
+		var before struct{ Session json.RawMessage }
+		_ = json.Unmarshal(req.Payload, &before)
+		if !bytes.Equal(b, before.Session) {
+			r.Session = b
+		}
+	}
+	if data, ok := out.([]byte); ok && data != nil {
+		r.Data = &data
+		return nil
+	}
+	b, err := json.Marshal(out)
+	if err == nil {
+		r.Payload = b
+	}
+	return err
 }
 
 // statusCoder lets a result or an error choose the response status.
@@ -84,8 +143,12 @@ func decode(req request, in any) error {
 				merged = map[string]any{}
 			}
 		}
-		for k, v := range req.Params {
-			merged[k] = v
+		if req.Entry == "websocket" { // its input is not the caller's
+			merged["params"] = req.Params
+		} else {
+			for k, v := range req.Params {
+				merged[k] = v
+			}
 		}
 		var err error
 		if body, err = json.Marshal(merged); err != nil {
@@ -127,7 +190,15 @@ func handle(req request, forceDebug bool) (res response) {
 		}
 		return res
 	}
-	if err == nil {
+	if end, ok := out.(*socketEnd); ok && err == nil {
+		res.Close = end.close
+		return res
+	}
+	if err == nil && req.Entry == "websocket" {
+		if err = res.answer(req, out); err == nil {
+			return res
+		}
+	} else if err == nil {
 		var coder statusCoder
 		if c, ok := out.(statusCoder); ok {
 			coder = c
@@ -168,15 +239,19 @@ var send = func(v any) {
 
 var out = json.NewEncoder(protocol)
 
+var in = json.NewDecoder(os.Stdin)
+
+// next reads a line. A stateful function replaces it.
+var next = func(req *request) error { return in.Decode(req) }
+
 func main() {
 	started := time.Now()
-	in := json.NewDecoder(os.Stdin)
 	forceDebug := os.Getenv("CACTUS_DEBUG") == "1"
 	ready := map[string]any{"ready": true, "init_ms": float64(time.Since(started).Microseconds()) / 1000}
 	send(ready)
 	for {
 		var req request
-		if err := in.Decode(&req); err != nil {
+		if err := next(&req); err != nil {
 			if errors.Is(err, io.EOF) {
 				return
 			}
@@ -186,6 +261,9 @@ func main() {
 		if req.Ping {
 			send(ready)
 			continue
+		}
+		if req.Message != nil || req.Close != nil {
+			continue // for a connection whose call is over
 		}
 		start := time.Now()
 		res := handle(req, forceDebug)

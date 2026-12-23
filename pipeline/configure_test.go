@@ -231,3 +231,25 @@ func TestCacheDeclarations(t *testing.T) {
 		}
 	}
 }
+
+func TestSocketDeclarations(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	p := newPipeline(&fakeBuilder{})
+	for options, want := range map[string]string{
+		`stateful=True`: "CFG144] f: stateful is for WebSockets",
+		`entries=[websocket("/"), http("GET", "/")]`:                                "CFG144] f: a WebSocket function has no other entries",
+		`protocol=ApiProtocol.WS, middlewares=[check]`:                              "CFG144] f: middlewares",
+		`protocol=ApiProtocol.WS, cache="5m"`:                                       "CFG142",
+		`protocol=ApiProtocol.WS, stateful=True, resources=Resources(timeout="1h")`: "",
+	} {
+		out, _ := p.Process(context.Background(), crn.New(crn.ServiceProject, "", crn.NewUUID(), crn.TypeProject), "shop", zipOf(t, map[string]string{
+			"app.py": "from cactuskit import *\n@cactuize(" + options + ")\ndef f(event): return {}\n",
+		}))
+		all := strings.Join(out.Diagnostics, "\n")
+		if want == "" && strings.Contains(all, "error") || !strings.Contains(all, want) {
+			t.Errorf("%s: no %q in %q", options, want, all)
+		}
+	}
+}

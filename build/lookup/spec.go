@@ -13,7 +13,7 @@ type Param struct {
 
 // Binding is an entry or exit point declaration, e.g. http POST /orders or kafka orders.in.
 type Binding struct {
-	Kind   string            `json:"kind"` // http, graphql, cli, kafka, cron, webhook, queue, grpc, response, function
+	Kind   string            `json:"kind"` // http, websocket, graphql, cli, kafka, cron, webhook, queue, grpc, response, function
 	Params map[string]string `json:"params,omitempty"`
 }
 
@@ -52,6 +52,8 @@ type Spec struct {
 	Warm             int        `json:"warm,omitempty"`
 	// WarmDeclared tells warm=0 in the code from no value at all.
 	WarmDeclared bool `json:"warm_declared,omitempty"`
+	// Stateful gives every WebSocket connection an instance of its own.
+	Stateful bool `json:"stateful,omitempty"`
 	// Cache is how long a reply to a GET may be served again, such as "5m". Vary
 	// names the request headers the reply depends on: the function gets no others.
 	Cache string   `json:"cache,omitempty"`

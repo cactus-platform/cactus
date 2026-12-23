@@ -97,6 +97,9 @@ func (c *settings) function(s *lookup.Spec) {
 			c.report(lookup.SeverityError, "CFG142", "cache of %s: %v", s.Name, err)
 		}
 	}
+	if err := socket(s); err != nil {
+		c.report(lookup.SeverityError, "CFG144", "%s: %v", s.Name, err)
+	}
 	if err := c.visibility(s); err != nil {
 		c.report(lookup.SeverityError, "CFG134", "visibility of %s: %v", s.Name, err)
 	}
@@ -198,6 +201,23 @@ func cache(s *lookup.Spec) error {
 	}
 	slices.Sort(s.Vary)
 	s.Vary = slices.Compact(s.Vary)
+	return nil
+}
+
+// socket checks a function that serves WebSockets.
+func socket(s *lookup.Spec) error {
+	is := func(b lookup.Binding) bool { return b.Kind == "websocket" }
+	switch {
+	case !slices.ContainsFunc(s.Entries, is):
+		if s.Stateful {
+			return errors.New("stateful is for WebSockets, and the function has none")
+		}
+		return nil
+	case slices.ContainsFunc(s.Entries, func(b lookup.Binding) bool { return !is(b) }):
+		return errors.New("a WebSocket function has no other entries: its input is not that of a request")
+	case len(s.Middlewares) > 0:
+		return errors.New("middlewares run around requests, and would not run for a WebSocket")
+	}
 	return nil
 }
 

@@ -1,7 +1,10 @@
 // Package app declares the functions of expected.json.
 package app
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 type greeting struct {
 	Name string `json:"name,omitempty"`
@@ -36,3 +39,13 @@ func Described(_ context.Context, in struct {
 }) (int, error) {
 	return len(in.Text), nil
 }
+
+type event struct{ Session json.RawMessage }
+
+//cactus:function websocket=true path=/{room}
+func Chat(context.Context, event) (string, error) { return "", nil }
+
+type socket interface{ Send(text string) error }
+
+//cactus:function websocket=true stateful=true
+func Talk(_ context.Context, s socket) error { return s.Send("hi") }

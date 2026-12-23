@@ -12,6 +12,9 @@
 //
 //	//cactus:function
 //	func API(w http.ResponseWriter, r *http.Request)
+//
+// With websocket=true the function takes a cactuskit.SocketEvent, or a type like it.
+// With stateful=true as well it is func(context.Context, Socket) error.
 package goanalyzer
 
 import (
@@ -125,7 +128,7 @@ func analyzeFile(rel string, src []byte, siblings func() map[string]*ast.StructT
 			fail("GO005", "%s must be exported", name)
 		case fn.Type.TypeParams != nil:
 			fail("GO006", "%s must not be generic", name)
-		case !IsHandler(file, fn.Type) && !validSignature(file, fn.Type):
+		case !IsHandler(file, fn.Type) && !validSignature(file, fn.Type) && !IsSocket(file, fn.Type):
 			fail("GO007", "%s must be func(context.Context[, In]) (Out, error) or func(http.ResponseWriter, *http.Request)", name)
 		case seen[strings.ToLower(name)] != "":
 			fail("GO008", "function %s is also declared in %s", name, seen[strings.ToLower(name)])
@@ -135,6 +138,11 @@ func analyzeFile(rel string, src []byte, siblings func() map[string]*ast.StructT
 				fail("GO009", "%s: %v", name, err)
 				continue
 			}
+			socket := spec.Entries[0].Kind == "websocket"
+			if spec.Stateful != IsSocket(file, fn.Type) || socket && IsHandler(file, fn.Type) {
+				fail("GO011", "%s: a function with websocket=true is func(context.Context[, In]) (Out, error), and func(context.Context, Socket) error with stateful=true as well", name)
+				continue
+			}
 			if spec.Attributes, err = attributes(fn.Doc); err != nil {
 				fail("GO010", "%s: %v", name, err)
 				continue
@@ -142,7 +150,9 @@ func analyzeFile(rel string, src []byte, siblings func() map[string]*ast.StructT
 			spec.Description = strings.TrimSpace(fn.Doc.Text())
 			seen[strings.ToLower(name)] = rel
 			spec.Name, spec.File, spec.Line = name, rel, line
-			if !IsHandler(file, fn.Type) {
+			if socket {
+				spec.Args = []lookup.Param{} // its input is not the caller's
+			} else if !IsHandler(file, fn.Type) {
 				spec.Args = arguments(fn.Type, siblings)
 			}
 			res.Controllers = append(res.Controllers, lookup.Controller{Children: []lookup.Spec{spec}})
@@ -222,12 +232,7 @@ func validSignature(file *ast.File, t *ast.FuncType) bool {
 			return false
 		}
 	}
-	sel, ok := params[0].(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Context" {
-		return false
-	}
-	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == importName(file, "context", "context")
+	return isContext(file, params[0])
 }
 
 // IsHandler reports whether t is the signature of an http.HandlerFunc.
@@ -247,6 +252,26 @@ func IsHandler(file *ast.File, t *ast.FuncType) bool {
 	}
 	star, ok := params[1].(*ast.StarExpr)
 	return ok && is(params[0], "ResponseWriter") && is(star.X, "Request")
+}
+
+// IsSocket reports whether t is func(context.Context, Socket) error, whatever the
+// second type is.
+func IsSocket(file *ast.File, t *ast.FuncType) bool {
+	params, results := types(t.Params), types(t.Results)
+	if len(params) != 2 || len(results) != 1 {
+		return false
+	}
+	ident, ok := results[0].(*ast.Ident)
+	return ok && ident.Name == "error" && isContext(file, params[0])
+}
+
+func isContext(file *ast.File, e ast.Expr) bool {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Context" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == importName(file, "context", "context")
 }
 
 // importName is the identifier under which the file imports a package.
@@ -282,6 +307,7 @@ func buildSpec(options string, raw bool) (lookup.Spec, error) {
 	if raw {
 		method, route = "ANY", "/{path...}"
 	}
+	socket, methodGiven := false, false
 	for _, field := range strings.Fields(options) {
 		key, value, ok := strings.Cut(field, "=")
 		if !ok || value == "" {
@@ -290,7 +316,7 @@ func buildSpec(options string, raw bool) (lookup.Spec, error) {
 		var err error
 		switch key {
 		case "method":
-			method = strings.ToUpper(value)
+			method, methodGiven = strings.ToUpper(value), true
 			if !slices.Contains(methods, method) {
 				return spec, fmt.Errorf("unknown method %q", value)
 			}
@@ -307,6 +333,15 @@ func buildSpec(options string, raw bool) (lookup.Spec, error) {
 		case "warm":
 			spec.Warm, err = strconv.Atoi(value)
 			spec.WarmDeclared = true
+		case "websocket", "stateful":
+			if value != "true" && value != "false" {
+				return spec, fmt.Errorf("option %q must be true or false", key)
+			}
+			if key == "websocket" {
+				socket = value == "true"
+			} else {
+				spec.Stateful = value == "true"
+			}
 		case "cache":
 			spec.Cache = value
 		case "vary":
@@ -329,6 +364,16 @@ func buildSpec(options string, raw bool) (lookup.Spec, error) {
 		if err != nil {
 			return spec, fmt.Errorf("option %q needs a number", key)
 		}
+	}
+	if spec.Stateful && !socket {
+		return spec, fmt.Errorf("stateful=true is for WebSockets: add websocket=true")
+	}
+	if socket {
+		if methodGiven {
+			return spec, fmt.Errorf("a WebSocket has a path and no method")
+		}
+		spec.Entries = []lookup.Binding{{Kind: "websocket", Params: map[string]string{"path": route}}}
+		return spec, nil
 	}
 	params := map[string]string{"method": method, "path": route}
 	if raw {

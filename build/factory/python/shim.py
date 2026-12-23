@@ -14,6 +14,15 @@ When the event has "stream", a response whose body is an iterator is sent in par
 before the usual line:
   out: {"id": "...", "stream": {"status": 200, "header": {...}}}
        {"id": "...", "chunk": "text"} or {"id": "...", "chunk64": "..."}, any number
+A WebSocket function gets "entry": "websocket", and a payload with "type" (connect,
+message, disconnect), "connection", "text" or "data" (base64), "session", "query" and
+"headers". Its output has "session" when the function changed it, "data" instead of a
+payload for bytes, and "close": {"code", "reason"} to end the connection.
+A stateful one gets a single event, of type connect, and more lines during its call:
+  in : {"id": "...", "message": {"text": "..."} or {"data": "..."}}, any number
+       {"id": "...", "close": {"code": 1000, "reason": ""}} once the client left
+It answers with "stream" to accept the client, "chunk" or "chunk64" for each message to
+send, and the usual line at the end. Lines for a call that is over are ignored.
 A line {"ping": true} is answered with the same ready line again: a client that
 attaches late (kubectl attach) would otherwise miss the first one.
 
@@ -26,13 +35,16 @@ import inspect
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 
+# Made once: json.dumps with options makes an encoder for every call.
+encode_reply = json.JSONEncoder(default=str).encode
 DEBUG = os.environ.get("CACTUS_DEBUG") == "1"
 # Tells cactuskit what this shim runs: it refuses to load a function whose
 # middlewares would be skipped.
-os.environ["CACTUS_SHIM_FEATURES"] = "middlewares"
+os.environ["CACTUS_SHIM_FEATURES"] = "middlewares,websocket"
 
 
 def load(target):
@@ -393,6 +405,223 @@ def invoke(fn, chain, ev, reply):
     return chain.serve(original, arguments, reply)
 
 
+class Inbox:
+    """
+    The input lines. During the call of a stateful function a thread reads them, so
+    that an async function can wait for one and do other work. A few at most are kept:
+    then the pipe fills up, and the client has to wait.
+    """
+
+    MOST = 16
+
+    def __init__(self, source):
+        self.source = source
+        self.lines, self.changed, self.waiter = [], threading.Condition(), None
+        threading.Thread(target=self.fill, daemon=True).start()
+
+    def fill(self):
+        while True:
+            line = self.source.readline()
+            with self.changed:
+                self.changed.wait_for(lambda: len(self.lines) < self.MOST)
+                self.lines.append(line)
+                self.wake()
+            if not line:
+                return
+
+    def wake(self):  # holding the lock
+        self.changed.notify_all()
+        if self.waiter is not None:
+            loop, event = self.waiter
+            self.waiter = None
+            try:
+                loop.call_soon_threadsafe(event.set)
+            except RuntimeError:
+                pass  # the loop is closed
+
+    def take(self, wanted):
+        """The next line, None when there is none yet or it is not wanted any more."""
+        with self.changed:
+            if not self.lines or not wanted():
+                return None
+            line = self.lines[0]
+            if line:  # the end stays
+                self.lines.pop(0)
+                self.changed.notify_all()
+            return line
+
+    def next(self, wanted=lambda: True):
+        """Waits for a line. "" is the end of the input."""
+        with self.changed:
+            self.changed.wait_for(lambda: self.lines or not wanted())
+            return self.take(wanted)
+
+    async def next_async(self, wanted):
+        import asyncio
+
+        while wanted():
+            event = asyncio.Event()
+            with self.changed:
+                line = self.take(wanted)
+                if line is not None:
+                    return line
+                self.waiter = (asyncio.get_running_loop(), event)
+            await event.wait()
+        return None
+
+
+class Link:
+    """A connection, for the cactuskit.Socket of the call that serves it."""
+
+    def __init__(self, inbox, out, call):
+        self.inbox, self.out, self.id = inbox, out, call
+        self.accepted, self.over, self.closed, self.ending = False, False, None, None
+        self.lock = threading.RLock()
+
+    def write(self, line):
+        with self.lock:  # a function may send from several threads
+            if self.over:
+                raise RuntimeError("the call of this WebSocket is over")
+            self.out.write(json.dumps({"id": self.id, **line}) + "\n")
+            self.out.flush()
+
+    def accept(self):
+        with self.lock:
+            if not self.accepted:
+                self.write({"stream": {"status": 101}})
+                self.accepted = True
+
+    def send(self, message):
+        self.accept()
+        if isinstance(message, str):
+            self.write({"chunk": message})
+        else:
+            self.write({"chunk64": base64.b64encode(message).decode("ascii")})
+
+    def waiting(self):
+        return self.closed is None and not self.over
+
+    def read(self, line):
+        """The message of an input line, None for anything else."""
+        if line == "":
+            self.closed = (1006, "")
+        event = json.loads(line) if line and line.strip() else {}
+        if event.get("id") != self.id:
+            return None
+        if event.get("close"):
+            self.closed = (event["close"].get("code", 1006), event["close"].get("reason", ""))
+        return message_of(event["message"]) if "message" in event else None
+
+    def receive(self):
+        self.accept()
+        while self.waiting():
+            message = self.read(self.inbox.next(self.waiting))
+            if message is not None:
+                return message
+        return None
+
+    async def receive_async(self):
+        self.accept()
+        while self.waiting():
+            message = self.read(await self.inbox.next_async(self.waiting))
+            if message is not None:
+                return message
+        return None
+
+    def close(self, code, reason):
+        self.ending = {"code": code, "reason": reason}
+        self.end((code, reason))
+
+    def end(self, how=None):
+        """Nothing is received any more, and without how nothing is sent either."""
+        with self.inbox.changed:
+            if how is None:
+                self.over = True
+            elif self.closed is None:
+                self.closed = how
+            self.inbox.wake()
+
+
+def message_of(event):
+    text = event.get("text")
+    return text if text is not None else base64.b64decode(event.get("data") or "")
+
+
+class Sockets:
+    """Runs a WebSocket function."""
+
+    def __init__(self, fn, controller, inbox, out):
+        from cactuskit import runtime as kit
+
+        if getattr(controller, "_cactus_middlewares", ()):
+            raise RuntimeError("middlewares run around requests; move the WebSocket function out of this controller")
+        declaration = fn._cactus_runtime
+        call = declaration["call"]
+        self.call = call.__get__(controller) if controller is not None else call
+        self.auth, self.stateful = declaration["auth"], declaration["socket"] == "stateful"
+        self.kit, self.inbox, self.out = kit, inbox, out
+
+    def invoke(self, ev):
+        """The fields of the reply."""
+        if ev.get("entry") != "websocket":
+            raise RuntimeError("this function only takes WebSockets")
+        given = ev.get("payload") or {}
+        kind = given.get("type")
+        if kind == "connect" and self.auth is not None:
+            self.kit.set_request(build_request(ev))
+            allowed = self.kit.run_auth(self.auth)
+            if not (wait(allowed) if inspect.isawaitable(allowed) else allowed):
+                return self.answer(self.kit.unauthorized())
+        about = {"params": dict(ev.get("params") or {}), "query": given.get("query") or {},
+                 "headers": given.get("headers") or {}}
+        if self.stateful:
+            return self.hold(ev, given, about)
+        before = given.get("session")
+        event = self.kit.SocketEvent(type=kind, connection=given.get("connection"), session=before or {},
+                                     message=message_of(given) if kind == "message" else None, **about)
+        known = json.dumps(event.session)
+        res = self.answer(self.result(event), kind == "connect")
+        if not isinstance(event.session, dict):
+            raise TypeError("the session of a WebSocket is a dict")
+        if json.dumps(event.session) != known:
+            res["session"] = event.session
+        if event.closing:
+            res["close"] = dict(zip(("code", "reason"), event.closing))
+        return res
+
+    def result(self, argument):
+        result = self.call(argument)
+        return wait(result) if inspect.isawaitable(result) else result
+
+    def hold(self, ev, given, about):
+        link = Link(self.inbox, self.out, ev.get("id"))
+        try:
+            result = self.result(self.kit.Socket(link, given.get("connection"), **about))
+            if not link.accepted:
+                refusal = self.answer(result, True)
+                if refusal["status"] >= 400:
+                    return refusal
+                link.accept()
+        finally:
+            link.end()
+        return {"status": 200, "payload": None, "close": link.ending}
+
+    def answer(self, result, refusable=True):
+        """The reply for what the function returned."""
+        if isinstance(result, bytes):
+            return {"status": 200, "payload": None, "data": base64.b64encode(result).decode("ascii")}
+        response = self.kit.to_response(result)
+        if not whole(response):
+            raise TypeError("a WebSocket function returns one message; to send several, make it stateful")
+        if getattr(response, "_cactus_raw", False):
+            if not refusable or int(response.status) < 400:
+                raise TypeError("a WebSocket function only returns a Response to refuse a client at connect")
+            status, raw = encode_raw(response)
+            return {"status": status, "payload": None, "http": raw}
+        status, payload = unwrap(response)
+        return {"status": status, "payload": payload}
+
+
 def hand_over(identity):
     """Gives cactuskit the pass of the current call. A version that cannot call
     Cactus does not have the module."""
@@ -408,6 +637,19 @@ def encode_raw(response):
                     "body": base64.b64encode(body).decode("ascii")}
 
 
+def answer(fn, chain, ev, out):
+    """The fields of the reply to a request."""
+    reply = Reply(out, ev)
+    result = invoke(fn, chain, ev, reply)
+    if reply.streamed:
+        return {"status": int(result.status), "payload": None}
+    if getattr(result, "_cactus_raw", False):
+        status, raw = encode_raw(result)
+        return {"status": status, "payload": None, "http": raw}
+    status, body = unwrap(result)
+    return {"status": status, "payload": body}
+
+
 def main():
     # The protocol owns the real stdout. Duplicate it, then point fd 1 (and so
     # print() and C-level writes) at stderr: user output becomes log lines and can
@@ -417,11 +659,14 @@ def main():
     sys.stdout = sys.stderr
     t0 = time.perf_counter()
     module, fn, controller = load(os.environ["CACTUS_TARGET"])
-    chain = chain_of(module, fn, controller)
+    socket = getattr(fn, "_cactus_runtime", {}).get("socket")
+    inbox = Inbox(sys.stdin) if socket == "stateful" else None
+    sockets = Sockets(fn, controller, inbox, out) if socket else None
+    chain = None if socket else chain_of(module, fn, controller)
     ready = json.dumps({"ready": True, "init_ms": round((time.perf_counter() - t0) * 1000, 3)}) + "\n"
     out.write(ready)
     out.flush()
-    for line in sys.stdin:
+    for line in sys.stdin if inbox is None else iter(inbox.next, ""):
         line = line.strip()
         if not line:
             continue
@@ -430,19 +675,14 @@ def main():
             out.write(ready)
             out.flush()
             continue
+        if "message" in ev or "close" in ev:
+            continue  # for a connection whose call is over
         hand_over(ev.get("identity"))
         start = time.perf_counter()
         try:
-            reply = Reply(out, ev)
-            result = invoke(fn, chain, ev, reply)
-            if reply.streamed:
-                res = {"id": ev.get("id"), "status": int(result.status), "payload": None, "error": None}
-            elif getattr(result, "_cactus_raw", False):
-                status, raw = encode_raw(result)
-                res = {"id": ev.get("id"), "status": status, "payload": None, "http": raw, "error": None}
-            else:
-                status, body = unwrap(result)
-                res = {"id": ev.get("id"), "status": status, "payload": body, "error": None}
+            fields = sockets.invoke(ev) if sockets is not None else answer(fn, chain, ev, out)
+            res = fields
+            res["id"], res["error"] = ev.get("id"), None
         except Exception as e:  # sanitized unless debug is on
             err = {"code": "handler_error", "message": "function raised an exception"}
             if DEBUG or ev.get("debug"):
@@ -457,7 +697,7 @@ def main():
         # separate pipes and arrive in no fixed order).
         sys.stderr.write("\x1fcactus-done " + str(ev.get("id")) + "\n")
         sys.stderr.flush()
-        out.write(json.dumps(res, default=str) + "\n")
+        out.write(encode_reply(res) + "\n")
         out.flush()
 
 

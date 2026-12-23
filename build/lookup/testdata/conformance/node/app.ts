@@ -38,3 +38,8 @@ function getItem({ id }: { id: string }) {
 }
 
 export { item };
+
+export const chat = cactuize({ websocket: true, path: "/{room}" }, ({ message }) => message);
+export const talk = cactuize({ websocket: true, stateful: true }, async (socket) => {
+  for await (const message of socket) socket.send(message);
+});
