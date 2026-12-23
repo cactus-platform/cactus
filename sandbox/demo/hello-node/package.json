@@ -1,0 +1,5 @@
+{
+  "name": "hello-node",
+  "private": true,
+  "type": "module"
+}
