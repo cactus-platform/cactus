@@ -55,7 +55,7 @@ func TestRender(t *testing.T) {
 			t.Errorf("must skip %s", p)
 		}
 	}
-	if r := paths["requirements.txt"]; !strings.Contains(r, "requests==2.32.0") || !strings.Contains(r, "cactuskit") {
+	if r := paths["requirements.txt"]; !strings.Contains(r, "requests==2.32.0") || !strings.Contains(r, "\ncactuskit>=0.5,<1\n") {
 		t.Fatalf("requirements: %q", r)
 	}
 }
