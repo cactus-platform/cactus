@@ -42,15 +42,17 @@ type Spec struct {
 	Pre         []string  `json:"pre,omitempty"`
 	Post        []string  `json:"post,omitempty"`
 	Middlewares []string  `json:"middlewares,omitempty"`
-	Then        []string  `json:"then,omitempty"`
-	Auth        string    `json:"auth,omitempty"`
-	Isolation   string    `json:"isolation,omitempty"`
-	Network     string    `json:"network,omitempty"`
-	Optimize    string    `json:"optimize,omitempty"`
-	Warm        int       `json:"warm,omitempty"`
-	Resources   Resources `json:"resources,omitempty"`
-	RenamedFrom string    `json:"renamed_from,omitempty"`
-	ID          string    `json:"id,omitempty"` // explicit uuid pinned in code
+	// MiddlewareGroups lists the Middlewares that run at the same time.
+	MiddlewareGroups [][]string `json:"middleware_groups,omitempty"`
+	Then             []string   `json:"then,omitempty"`
+	Auth             string     `json:"auth,omitempty"`
+	Isolation        string     `json:"isolation,omitempty"`
+	Network          string     `json:"network,omitempty"`
+	Optimize         string     `json:"optimize,omitempty"`
+	Warm             int        `json:"warm,omitempty"`
+	Resources        Resources  `json:"resources,omitempty"`
+	RenamedFrom      string     `json:"renamed_from,omitempty"`
+	ID               string     `json:"id,omitempty"` // explicit uuid pinned in code
 }
 
 // Controller is a tree node: a class whose methods are functions.
