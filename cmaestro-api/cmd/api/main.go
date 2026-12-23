@@ -1,16 +1,16 @@
 package main
 
 import (
-	httptransport "cmaestro-api/internal/api/transport/http"
-	"cmaestro-api/internal/bootstrap"
-	cregistry "cmastero-registry"
 	"context"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
-	cmaestro_db "github.com/cactus-platform/cmaestro-core/storage/keyval"
+	httptransport "cmaestro-api/internal/api/transport/http"
+	"cmaestro-api/internal/bootstrap"
 )
 
 /*
@@ -60,40 +60,36 @@ func main() {
 	// All these previous methods could be authenticated and authorised (feature available later)
 	// ******************************************************************************************
 
-	if err := http.ListenAndServe(listenAddr(), r); err != nil {
+	if err := serve(ctx, &http.Server{Addr: listenAddr(), Handler: r}); err != nil {
+		log.Print(err)
+	}
+	// Stops the function instances: pods in particular outlive this process.
+	if err := app.Close(); err != nil {
 		log.Fatal(err)
 	}
+}
 
-	/*cactuizedFunctions := cingest.Ingest(`from cactuskit import ApiMethod, ApiProtocol, HttpStatus, cactuize
+// drainTimeout is how long calls in progress may take to finish on shutdown. It
+// leaves time to stop the instances within Kubernetes' 30s grace period.
+const drainTimeout = 15 * time.Second
 
-	@cactuize()
-	def simple_entrypoint():
-	    return f"Hello World from {simple_entrypoint}"`)
-
-		//fmt.Println(cactuizedFunctions)*/
-
-	registry := cregistry.New("http://localhost:5001", nil, nil)
-	catalog, _ := registry.GetCatalog()
-	fmt.Println("Catalog : ", catalog)
-	//dig, err := registry.GetDigest("registry", "latest")
-	//fmt.Println(dig, err)
-	//status, err := registry.RemoveTag("registry", "latest")
-	//fmt.Println("Has been deleted?", status, err)
-
-	db, _ := cmaestro_db.New(cmaestro_db.Config{
-		Addr:     "localhost:6379",
-		Password: "",
-		DB:       0,
-	})
-
-	db.Set("hello", "world", -1)
-	if err != nil {
-		return
+// serve runs srv until it fails or the process is told to stop (SIGTERM, ^C),
+// then lets the calls in progress finish.
+func serve(ctx context.Context, srv *http.Server) error {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	failed := make(chan error, 1)
+	go func() { failed <- srv.ListenAndServe() }()
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
 	}
-
-	k := "hello"
-	v, err := db.Get(k)
-	fmt.Printf("Value as key='{%s}' %s | err={%v}", k, v, err)
+	stop() // a second signal ends the process at once
+	log.Print("shutting down")
+	drain, cancel := context.WithTimeout(context.Background(), drainTimeout)
+	defer cancel()
+	return srv.Shutdown(drain)
 }
 
 // note: v1.UsersList handles the `/api/v1/users` route

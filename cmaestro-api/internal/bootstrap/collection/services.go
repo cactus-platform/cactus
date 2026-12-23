@@ -31,6 +31,7 @@ import (
 	"github.com/cactus-platform/cactus/serve/sandbox"
 	"github.com/cactus-platform/cactus/source/change"
 	"github.com/cactus-platform/cactus/source/projectsync"
+	"github.com/cactus-platform/cmaestro-core/models"
 	coreServices "github.com/cactus-platform/cmaestro-core/services"
 )
 
@@ -53,6 +54,49 @@ type Services struct {
 	Secrets envconn.Registry
 	// Catalog retires environments.
 	Catalog catalog.Catalog
+
+	close func()
+}
+
+// Close stops the function instances this API runs.
+func (s *Services) Close() error {
+	s.close()
+	return nil
+}
+
+// warmInterval is how often warm functions are checked: how soon a crashed
+// instance is replaced and a rotated secret reaches the warm ones.
+const warmInterval = 30 * time.Second
+
+// warmEnvironments starts the functions that every environment keeps warm, after
+// the API itself restarted.
+func warmEnvironments(ctx context.Context, projects interface {
+	List(ctx context.Context) ([]*models.Repository, error)
+}, aliases interface {
+	ListAliases(ctx context.Context, projectID uuid.UUID) ([]models.CatalogAlias, error)
+}, invoker interface {
+	KeepWarm(ctx context.Context, project crn.CRN, alias string) error
+}) {
+	list, err := projects.List(ctx)
+	if err != nil {
+		log.Printf("warm: listing projects: %v", err)
+		return
+	}
+	for _, p := range list {
+		served, err := aliases.ListAliases(ctx, p.ID)
+		if err != nil {
+			log.Printf("warm: listing the environments of %s: %v", p.ID, err)
+			continue
+		}
+		for _, a := range served {
+			if a.Kind != string(catalog.AliasEnv) {
+				continue
+			}
+			if err := invoker.KeepWarm(ctx, ingest.ProjectCRN(p.ID), a.Name); err != nil {
+				log.Printf("warm: %s/%s: %v", p.ID, a.Name, err)
+			}
+		}
+	}
 }
 
 func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns *Connections, repos *Repositories) (*Services, error) {
@@ -82,10 +126,11 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	store := ingest.CatalogStore{Repo: repos.Catalog}
 	secrets := secretRegistry(repos)
 	logs := &telemetry.Memory{}
+	pool := &sandbox.Pool{Provider: sandbox.ProcessProvider{}}
 	invoker := &invoke.Invoker{
 		Aliases:  catalog.Catalog{Store: store},
 		Versions: invoke.CatalogTargets{Store: store},
-		Runner:   &sandbox.Pool{Provider: sandbox.ProcessProvider{}},
+		Runner:   pool,
 		Launch:   launcher(),
 		Logs:     logs,
 		Env:      ingest.EnvSource{Catalog: catalog.Catalog{Store: store}, Registry: secrets},
@@ -105,6 +150,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Status:    ingestSvc,
 		Catalog:   catalog.Catalog{Store: ingest.CatalogStore{Repo: repos.Catalog}},
 		Secrets:   secrets,
+		Live:      invoker.KeepWarm,
 	}
 
 	guard, err := newGuard(repos)
@@ -112,7 +158,17 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		return nil, err
 	}
 
+	warmCtx, stop := context.WithCancel(context.Background())
+	go func() {
+		warmEnvironments(warmCtx, repositorySvc, repos.Project, invoker)
+		invoker.Maintain(warmCtx, warmInterval)
+	}()
+
 	return &Services{
+		close: func() {
+			stop()
+			pool.Close()
+		},
 		Guard:      guard,
 		Catalog:    catalog.Catalog{Store: store},
 		Secrets:    secrets,
