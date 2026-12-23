@@ -83,6 +83,19 @@ func Compile(targets []Target) (*Table, error) {
 	return &Table{routes: routes}, nil
 }
 
+// Targets returns each function of the table once.
+func (t *Table) Targets() []Target {
+	seen := map[string]bool{}
+	var out []Target
+	for _, r := range t.routes {
+		if id := r.Target.Version.String(); !seen[id] {
+			seen[id] = true
+			out = append(out, r.Target)
+		}
+	}
+	return out
+}
+
 // Routes returns the compiled routes, most specific first.
 func (t *Table) Routes() []Route { return append([]Route(nil), t.routes...) }
 
