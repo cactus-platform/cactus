@@ -52,7 +52,7 @@ Postgres, Redis, S3 or OpenBao.
 
 ### 1. Ingest source code
 
-The system starts by ingesting a file, such as a Python module.
+The system starts by ingesting a project in Python, Node.js or Go. In Python:
 
 ```py
 from cactuskit import ApiMethod, ApiProtocol, HttpStatus, cactuize
@@ -71,6 +71,26 @@ def entrypoint(name):
         "content": f"Hello {name}",
     }
 ```
+
+In TypeScript, which needs no build step:
+
+```ts
+import { cactuize } from "cactuskit";
+
+export const entrypoint = cactuize({ method: "POST" }, ({ name }: { name: string }) =>
+  Response.json({ content: `Hello ${name}` }, { status: 201 }),
+);
+```
+
+And in Go:
+
+```go
+//cactus:function
+func Entrypoint(ctx context.Context, in Input) (Output, error) { ... }
+```
+
+Each language has a guide in [cactuskit](https://github.com/qerdinger/cactuskit). The words used in
+this project are in the [glossary](GLOSSARY.md), and its decisions in [docs/adr](docs/adr).
 
 ### 2. Validate configuration
 
@@ -134,7 +154,7 @@ Scheduler workers consume those events and handle execution:
 | **cactus** | This repository: API, CLI, build pipeline, deployment |
 | [core](https://github.com/cactus-platform/core) | Shared models, repositories, services and storage clients (`cmaestro-core`, private) |
 | [scheduler](https://github.com/cactus-platform/scheduler) | Consumes invocation events and runs functions as pods (early foundation) |
-| [cactuskit](https://github.com/qerdinger/cactuskit) | Python SDK: the `@cactuize` decorator and response helpers |
+| [cactuskit](https://github.com/qerdinger/cactuskit) | Libraries for Python, Node.js and Go, their guides, and the contract they share |
 | [website](https://github.com/cactus-platform/website) | Marketing site (Next.js) |
 
 ## Modules in this repository

@@ -13,6 +13,7 @@ export PATH="$PWD/bin:$PATH"
 |---|---|
 | `hello-world` | one GET and one POST function, logs |
 | `hello-go` | the same in Go, declared with `//cactus:function` (no SDK), plus a `net/http` app serving every method and path |
+| `hello-node` | TypeScript: routes, statuses, `auth`, middlewares in order and in parallel, raw HTTP |
 | `text-tools` | several functions, input checks, error statuses |
 | `greeter-with-secrets` | environment variables and a secret |
 | `slugify` | a dependency from `requirements.txt` |
@@ -72,6 +73,16 @@ cactus invoke prod "fib_memo?n=900"    # memoized: much larger n, far less work
 cactus invoke prod "nqueens?n=10"
 ```
 
+### hello-node
+
+```sh
+cd sandbox/demo/hello-node
+cactus deploy . --name hello-node
+cactus invoke prod "hello?name=cactus"
+cactus invoke prod order/0             # 404, chosen by the function
+curl -H 'X-Api-Key: demo' -H 'X-User: ada' "$CACTUS_API/run/<project id>/prod/me"
+```
+
 ### stress
 
 ```sh
@@ -85,10 +96,5 @@ cactus invoke prod "burn?seconds=40"   # answers 504 after 30s
 
 ## Limits
 
-The demos use only what the published `cactuskit` (0.2.0) offers: `cactuize`, `ApiMethod`,
-`HttpStatus` and `make_res`. Controllers, `entries=[...]` and `Resources` exist in the
-cactuskit repository but are not released, so a function using them fails to start.
-
-`resources` in `cactus.yaml` (cpu, memory, timeout, concurrency) is checked but not applied
-yet: every function gets a 30s timeout and, locally, no memory or CPU limit. That is why the
-heavy demos cap their inputs.
+The Python demos install `cactuskit` from PyPI. Middlewares, `async def` functions and the 401 of
+`auth` need version 0.4 there.

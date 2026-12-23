@@ -32,7 +32,7 @@ case "${1:-up}" in
   *) die "unknown command '$1' (try ./run.sh help)" ;;
 esac
 
-for tool in docker go python3 curl openssl portless; do
+for tool in docker go python3 node curl openssl portless; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
 done
 docker info >/dev/null 2>&1 || die "docker is not running"

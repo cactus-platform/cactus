@@ -15,13 +15,15 @@ RUN --mount=type=secret,id=gh_token \
 
 FROM docker:27.3.1-cli AS docker
 FROM registry.k8s.io/kubectl:v1.31.2 AS kubectl
+FROM node:24-slim AS node
 
-# What the API shells out to: python3 (source analysis), the docker client (image
+# What the API shells out to: python3 and node (source analysis), the docker client (image
 # builds against DOCKER_HOST, or docker sandbox) and kubectl (pod sandbox).
 FROM python:3.12-slim
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin cactus
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /out/cmaestro-api /usr/local/bin/cmaestro-api
 USER 10001
 ENV HOME=/tmp PORT=8080

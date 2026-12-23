@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end smoke test: upload a ZIP -> build images -> call the functions.
-# Needs docker (with compose), go, curl, zip and python3. Everything it starts is
+# Needs docker (with compose), go, curl, zip, python3 and node. Everything it starts is
 # removed on exit. Usage: devtools/smoke/smoke.sh [--keep]
 set -euo pipefail
 
@@ -149,6 +149,26 @@ printf '%s\n' "$LOGS" | grep -q 'authenticating with \*\*\*' || { printf '%s\n' 
 if printf '%s' "$LOGS" | grep -q "$SECRET_VALUE"; then fail "SECRET LEAKED into the log stream"; fi
 if printf '%s\n' "$LOGS" | grep '^data:' | grep -qv '"invocation":"[^"]'; then fail "a log line is not attributed to an invocation"; fi
 printf '%s\n' "$LOGS" | grep '^data:' | head -3
+
+log "a Node.js project"
+(cd "$ROOT/sandbox/demo/hello-node" && zip -qr "$WORK/node.zip" . -x 'node_modules/*' .cactus-project)
+RESP="$(curl -sf -H "$AUTHH" -F "platform.cactus.repository.name=smoke-node-$$" -F "platform.cactus.repository.source=@$WORK/node.zip" "$API/api/v1/repositories/")" || fail "upload of the Node.js project rejected"
+SMOKE_REPO="$REPO"
+REPO="$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["repository"]["id"])')"
+wait_status ready
+NODE_RUN="$API/run/$REPO/prod"
+REPO="$SMOKE_REPO"
+OUT="$(curl -sf "$NODE_RUN/hello?name=node")" || fail "GET hello of the Node.js project failed"
+[ "$OUT" = '{"hello":"node"}' ] || fail "unexpected Node.js response: $OUT"
+[ "$(code "$NODE_RUN/order/0")" = 404 ] || fail "the status of a Response must reach the client"
+[ "$(code -X DELETE "$NODE_RUN/order/7")" = 200 ] || fail "the second route of a function must answer"
+[ "$(code "$NODE_RUN/me")" = 401 ] || fail "auth must refuse a call without a key"
+[ "$(code -H 'X-Api-Key: demo' "$NODE_RUN/me")" = 401 ] || fail "a parallel check must refuse a call without a user"
+OUT="$(curl -sf -H 'X-Api-Key: demo' -H 'X-User: ada' "$NODE_RUN/me")" || fail "GET me failed"
+printf '%s' "$OUT" | grep -q '"name":"ada"' || fail "the values of parallel checks must reach the function: $OUT"
+OUT="$(curl -sf -X PUT "$NODE_RUN/web/a%20b")" || fail "the raw function failed"
+[ "$OUT" = "PUT /a%20b" ] || fail "unexpected raw response: $OUT"
+echo "Node.js: input, statuses, routes, auth, middlewares and raw HTTP work"
 
 log "git webhooks"
 # A fake GitHub API serves the "commit": the sample app with a changed function.
