@@ -17,6 +17,16 @@ def relay():
     return cactus.call("count")
 
 @cactuize()
+def events(request: Request):
+    yield "one"
+    yield "é"
+
+@cactuize()
+async def broken(request: Request):
+    yield "one"
+    raise ValueError("secret detail")
+
+@cactuize()
 def greet(name: str):
     return {"hello": name}
 

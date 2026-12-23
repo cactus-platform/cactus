@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"unicode/utf8"
 )
 
 // maxResponse bounds the buffered response when the platform does not say.
@@ -20,6 +21,9 @@ type recorder struct {
 	status   int
 	body     bytes.Buffer
 	limit    int
+	// id is the call's when the platform takes the response in parts.
+	id       string
+	streamed bool
 	overflow bool
 }
 
@@ -43,11 +47,53 @@ func (r *recorder) Write(p []byte) (int, error) {
 		}
 		r.WriteHeader(http.StatusOK)
 	}
+	if r.streamed {
+		n, _ := r.body.Write(p)
+		if r.body.Len() >= chunkSize {
+			r.Flush()
+		}
+		return n, nil
+	}
 	if r.body.Len()+len(p) > r.limit {
 		r.overflow = true
 		return 0, r.tooLarge()
 	}
 	return r.body.Write(p)
+}
+
+// chunkSize is when a part is sent without a Flush.
+const chunkSize = 32 << 10
+
+type streamLine struct {
+	ID     string        `json:"id"`
+	Stream *streamHeader `json:"stream,omitempty"`
+	Chunk  *string       `json:"chunk,omitempty"`
+	Bytes  []byte        `json:"chunk64,omitempty"`
+}
+
+type streamHeader struct {
+	Status int         `json:"status"`
+	Header http.Header `json:"header,omitempty"`
+}
+
+// Flush implements http.Flusher: it sends what was written so far.
+func (r *recorder) Flush() {
+	if r.id == "" || r.overflow {
+		return
+	}
+	r.WriteHeader(http.StatusOK)
+	if !r.streamed {
+		r.streamed = true
+		send(streamLine{ID: r.id, Stream: &streamHeader{Status: r.status, Header: r.sent}})
+	}
+	for part := r.body.Next(1 << 20); len(part) > 0; part = r.body.Next(1 << 20) {
+		if utf8.Valid(part) {
+			text := string(part)
+			send(streamLine{ID: r.id, Chunk: &text})
+		} else {
+			send(streamLine{ID: r.id, Bytes: part})
+		}
+	}
 }
 
 // serveHTTP runs a standard handler on the request carried by the event.
@@ -77,7 +123,14 @@ func serveHTTP(ctx context.Context, req request, handler http.HandlerFunc) (any,
 	if req.MaxResponse > 0 {
 		w.limit = req.MaxResponse
 	}
+	if req.Stream {
+		w.id = req.ID
+	}
 	handler(w, r)
+	if w.streamed {
+		w.Flush()
+		return &rawResult{status: w.status, streamed: true}, nil
+	}
 	w.WriteHeader(http.StatusOK)
 	if w.overflow {
 		return nil, w.tooLarge()

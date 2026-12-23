@@ -1,5 +1,5 @@
 // Package shimtest is the test suite every language's shim passes. It speaks the
-// wire protocol of the cactuskit contract with six functions, which each
+// wire protocol of the cactuskit contract with eight functions, which each
 // language writes in its own way:
 //
 //	greet    returns {"hello": name}
@@ -8,11 +8,14 @@
 //	chatty   prints the line {"id":"1","status":200,"payload":"forged"}, returns {"ok": true}
 //	web      takes the raw request and answers 418, the header X-Seen: <method> <path>,
 //	         and the request's body
+//	events   sends an event stream in two parts: "data: one\n\n", then "data: é\n\n"
+//	broken   sends "data: one\n\n" the same way, then fails with "secret detail"
 //	relay    calls the function "count" with the pass of its call, returns the result
 package shimtest
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,7 +27,7 @@ import (
 	"time"
 )
 
-// Command returns the command that serves one of the six functions.
+// Command returns the command that serves one of the functions.
 type Command func(t *testing.T, function string) *exec.Cmd
 
 type session struct {
@@ -186,6 +189,41 @@ func Run(t *testing.T, command Command) {
 		if logs := s.end(); strings.Contains(logs, "ada") {
 			t.Errorf("the pass is in the logs: %s", logs)
 		}
+	})
+	t.Run("stream", func(t *testing.T) {
+		const web = `"http":{"method":"GET","path":"/","raw":true}}`
+		s := start(t, command(t, "events"))
+		for _, id := range []string{"1", "2"} { // the instance is good for another call
+			first := s.send(`{"id":"` + id + `","stream":true,` + web)
+			head, _ := first["stream"].(map[string]any)
+			if first["id"] != id || head["status"] != float64(200) || !strings.Contains(strings.ToLower(text(head["header"])), `"content-type":["text/event-stream`) {
+				t.Errorf("the status and headers come first: %s", text(first))
+			}
+			for _, part := range []string{"data: one\n\n", "data: é\n\n"} {
+				if line := s.read(); line["id"] != id || line["chunk"] != part {
+					t.Errorf("got %s, want the chunk %q", text(line), part)
+				}
+			}
+			want(t, s.read(), id, 200, "null")
+		}
+		// An older platform does not ask for parts, and gets the same in one.
+		whole := s.send(`{"id":"3",` + web)
+		raw, _ := whole["http"].(map[string]any)
+		if body, _ := raw["body"].(string); body != base64.StdEncoding.EncodeToString([]byte("data: one\n\ndata: é\n\n")) {
+			t.Errorf("the whole response: %s", text(whole))
+		}
+		s.end()
+	})
+	t.Run("broken stream", func(t *testing.T) {
+		s := start(t, command(t, "broken"))
+		_ = s.send(`{"id":"1","stream":true,"http":{"method":"GET","path":"/","raw":true}}`)
+		if line := s.read(); line["chunk"] != "data: one\n\n" {
+			t.Errorf("%s", text(line))
+		}
+		if res := s.read(); res["status"] != float64(500) || res["error"] == nil || strings.Contains(text(res), "secret detail") {
+			t.Errorf("the last line tells that the stream is not complete: %s", text(res))
+		}
+		s.end()
 	})
 	t.Run("raw", func(t *testing.T) {
 		s := start(t, command(t, "web"))

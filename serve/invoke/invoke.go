@@ -9,6 +9,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cactus-platform/cactus/access"
@@ -119,11 +120,12 @@ type Invoker struct {
 	warmMu sync.Mutex
 	warm   map[string]*warmEnv // "<project>/<alias>" -> what KeepWarm holds
 
-	fps    map[string]fpState // "<project>/<alias>" -> last seen fingerprint
-	reds   sync.Map           // pool key -> func(string) string, set when an instance starts
-	mu     sync.Mutex
-	tables map[crn.CRN]*endpoint.Table // releases are immutable, so tables are cacheable
-	limits map[string]chan struct{}
+	fps     map[string]fpState // "<project>/<alias>" -> last seen fingerprint
+	reds    sync.Map           // pool key -> func(string) string, set when an instance starts
+	mu      sync.Mutex
+	tables  map[crn.CRN]*endpoint.Table // releases are immutable, so tables are cacheable
+	limits  map[string]chan struct{}
+	streams map[string]int // open ones, by pool key
 	// flights are the calls with a cached function that run now, by cache key.
 	flights map[string]*flight
 }
@@ -240,6 +242,7 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	if c.shared() {
 		known := ev.Headers["if-none-match"]
 		c.anonymize()
+		c.ev.Stream = nil                                    // the reply is for more than this caller
 		declared, _ := time.ParseDuration(target.Spec.Cache) // checked when it was deployed
 		if ttl := min(declared, set.Duration(settings.CacheMaxTTL)); ttl > 0 && i.Cache != nil && !ev.Debug {
 			return i.throughCache(ctx, c, ttl, known)
@@ -281,10 +284,22 @@ func (i *Invoker) run(ctx context.Context, c *call) (endpoint.Result, error) {
 		ev.Identity = ""
 	}
 
+	var open *openStream
+	if ev.Stream != nil {
+		open = &openStream{Stream: ev.Stream, invoker: i, key: c.key, max: set.Int(settings.StreamMaxOpen)}
+		ev.Stream = open
+		defer open.done()
+	}
 	start := time.Now()
 	res, kind, err := i.Runner.Invoke(cctx, c.key, c.newSpec(), ev)
-	if err != nil {
-		res = endpoint.Result{ID: ev.ID, Status: 502, Error: &endpoint.Error{Code: "unavailable", Message: "function is unavailable"}}
+	switch {
+	case errors.Is(err, errTooManyStreams):
+		res = fail(429, "too_many_requests", "too many open streams of this function").Result
+		res.ID = ev.ID
+	case res.Streamed && ctx.Err() != nil && (err != nil || res.Error != nil):
+		res = endpoint.Result{ID: ev.ID, Status: 499, Streamed: true, Error: &endpoint.Error{Code: "canceled", Message: "the client left"}}
+	case err != nil:
+		res = endpoint.Result{ID: ev.ID, Status: 502, Streamed: res.Streamed, Error: &endpoint.Error{Code: "unavailable", Message: "function is unavailable"}}
 		if ev.Debug {
 			res.Error.Message = err.Error()
 		}
@@ -356,7 +371,8 @@ func (i *Invoker) instance(ctx context.Context, project crn.CRN, alias string, t
 			return "", nil, err
 		}
 	}
-	key, _ := i.Launch(target, envNames)
+	key, first := i.Launch(target, envNames)
+	var taken atomic.Bool // the first spec names one instance too
 	// Instances are never shared between aliases: each has its own environment.
 	envID := project.ID.String() + "/" + alias
 	key += "@" + envID
@@ -364,7 +380,10 @@ func (i *Invoker) instance(ctx context.Context, project crn.CRN, alias string, t
 		key += "#" + i.envFingerprint(ctx, project, alias, envID, set.Duration(settings.EnvRefresh))
 	}
 	return key, func() sandbox.LaunchSpec {
-		_, spec := i.Launch(target, envNames)
+		spec := first
+		if taken.Swap(true) {
+			_, spec = i.Launch(target, envNames)
+		}
 		spec.Keep = &sandbox.Keep{MaxIdle: set.Int(settings.PoolMaxIdle), IdleTTL: set.Duration(settings.PoolIdleTTL)}
 		if i.Env != nil {
 			spec.EnvFunc = func(ctx context.Context) ([]string, error) {

@@ -150,6 +150,7 @@ func TestCacheStoresOnlyWhatItMay(t *testing.T) {
 		"private": {raw("cache-control", "Private, max-age=5"), 0},
 		"cookie":  {raw("set-cookie", "a=b"), 0},
 		"vary":    {raw("Vary", "*"), 0},
+		"events":  {raw("Content-Type", "text/event-stream"), 0},
 		"404":     {endpoint.Result{Status: 404}, 0},
 		"error":   {endpoint.Result{Status: 500, Error: &endpoint.Error{Code: "x"}}, 0},
 		"large":   {endpoint.Result{Status: 200, Payload: json.RawMessage(`"` + strings.Repeat("a", 2<<20) + `"`)}, 0},

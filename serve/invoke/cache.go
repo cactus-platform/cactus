@@ -210,6 +210,9 @@ func fitnessOf(r endpoint.Result) fitness {
 				return personal
 			}
 		}
+		if strings.HasPrefix(strings.ToLower(h.Get("Content-Type")), "text/event-stream") {
+			return personal
+		}
 		if len(h.Values("Set-Cookie")) > 0 || slices.Contains(h.Values("Vary"), "*") {
 			return personal
 		}

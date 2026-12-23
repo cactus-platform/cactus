@@ -182,13 +182,13 @@ func (c *Client) Bind(ctx context.Context, id, provider, owner, name string) err
 // Reply is the answer of a function.
 type Reply struct {
 	Status       int
-	Body         []byte
 	InvocationID string
 }
 
 // Invoke calls a function through the gateway. alias may be "prod", a tag, or
-// "preview/<owner>/<name>/<pr>".
-func (c *Client) Invoke(ctx context.Context, project, alias, method, path string, payload []byte, debug bool) (Reply, error) {
+// "preview/<owner>/<name>/<pr>". The body goes to out as it arrives: a stream
+// lasts for as long as the function allows.
+func (c *Client) Invoke(ctx context.Context, project, alias, method, path string, payload []byte, debug bool, out io.Writer) (Reply, error) {
 	u := c.url("/run/" + url.PathEscape(project) + "/" + strings.Trim(alias, "/") + "/" + strings.TrimLeft(path, "/"))
 	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(payload))
 	if err != nil {
@@ -200,13 +200,20 @@ func (c *Client) Invoke(ctx context.Context, project, alias, method, path string
 	if debug {
 		req.Header.Set("X-Cactus-Debug", "1")
 	}
-	resp, err := c.do(req)
+	patient := *c
+	if patient.HTTP == nil {
+		patient.HTTP = &http.Client{}
+	}
+	resp, err := patient.do(req)
 	if err != nil {
 		return Reply{}, err
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	return Reply{Status: resp.StatusCode, Body: b, InvocationID: resp.Header.Get("X-Cactus-Invocation-Id")}, nil
+	r := Reply{Status: resp.StatusCode, InvocationID: resp.Header.Get("X-Cactus-Invocation-Id")}
+	if _, err := io.Copy(out, resp.Body); err != nil {
+		return r, fmt.Errorf("the reply is not complete: %w", err)
+	}
+	return r, nil
 }
 
 // LogLine is one line of function output.

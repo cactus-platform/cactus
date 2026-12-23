@@ -6,7 +6,7 @@
 // or a child process prints is a log line and can never corrupt a reply.
 //
 // Around the function run, in this order: its auth check, then its middlewares.
-import { Buffer } from "node:buffer";
+import { Buffer, isUtf8 } from "node:buffer";
 import { writeSync } from "node:fs";
 import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -164,17 +164,46 @@ class Call {
   }
 }
 
+const CHUNK = 1 << 20; // a protocol line has a limit; larger parts are cut
+
+// hasParts reports whether a response is meant to arrive while it is written.
+function hasParts(response) {
+  const type = response.headers.get("content-type") ?? "";
+  return response.body !== null && (/^(text\/event-stream|application\/x-ndjson)\b/i.test(type) || response.headers.get("x-accel-buffering") === "no");
+}
+
+function headerOf(response) {
+  const header = {};
+  for (const [name, value] of response.headers) (header[name] ??= []).push(Buffer.from(value, "latin1").toString("utf8"));
+  return header;
+}
+
+// stream sends a response in parts, before the reply that ends the call.
+async function stream(event, response) {
+  const send = (line) => write(OUT, `${JSON.stringify({ id: event.id, ...line })}\n`);
+  send({ stream: { status: response.status, header: headerOf(response) } });
+  for await (const part of response.body) {
+    const data = Buffer.from(part.buffer, part.byteOffset, part.byteLength);
+    for (let i = 0; i < data.length; i += CHUNK) {
+      const piece = data.subarray(i, i + CHUNK);
+      send(isUtf8(piece) ? { chunk: piece.toString("utf8") } : { chunk64: piece.toString("base64") });
+    }
+  }
+  return { status: response.status, payload: null };
+}
+
 // encode returns the reply's fields for what a function returned.
-async function encode(result, raw, limit = MAX_RESPONSE) {
+async function encode(result, raw, event) {
+  const limit = event.max_response || MAX_RESPONSE;
   if (!(result instanceof Response)) {
     if (raw) throw new TypeError("a function with raw: true must return a Response");
     return { status: 200, payload: result ?? null };
   }
+  if (result.status < 200) throw new TypeError("the function returned Response.error()");
+  if (event.stream && hasParts(result)) return stream(event, result);
   const body = Buffer.from(await result.arrayBuffer());
   if (body.length > limit) throw new RangeError(`response is larger than ${limit} bytes (call.max_response)`);
-  if (result.status < 200) throw new TypeError("the function returned Response.error()");
-  const header = {};
-  for (const [name, value] of result.headers) (header[name] ??= []).push(Buffer.from(value, "latin1").toString("utf8"));
+  const header = headerOf(result);
   const names = Object.keys(header);
   if (!raw && names.length === 1 && /^application\/json\b/.test(header["content-type"]?.[0]) && body.length > 0) {
     return { status: result.status, payload: JSON.parse(body.toString("utf8")) };
@@ -202,7 +231,7 @@ async function answer(declared, event) {
         reject(error);
       };
     });
-    const work = new Call(declared, event).run().then((result) => encode(result, declared.raw === true, event.max_response));
+    const work = new Call(declared, event).run().then((result) => encode(result, declared.raw === true, event));
     const fields = await Promise.race([work, failure]);
     reply = `${JSON.stringify({ id: event.id, ...fields, error: null, handler_ms: elapsed(start) })}\n`;
   } catch (e) {

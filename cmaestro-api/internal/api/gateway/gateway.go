@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/serve/endpoint"
@@ -183,7 +184,22 @@ func (h *Handler) invoke(w http.ResponseWriter, r *http.Request, req invoke.Requ
 		Headers: headers,
 		Debug:   r.Header.Get("X-Cactus-Debug") == "1",
 	}
-	resp, err := h.Invoker.Invoke(r.Context(), req)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	req.Event.ID = crn.NewUUID().String()
+	out := &stream{w: w, out: http.NewResponseController(w), invocation: req.Event.ID, leave: cancel, beat: func() time.Duration {
+		set, _ := req.Settings() // read by now, and the default is fine otherwise
+		return set.Duration(settings.StreamHeartbeat)
+	}}
+	defer out.close()
+	req.Event.Stream = out
+	resp, err := h.Invoker.Invoke(ctx, req)
+	if resp.Result.Streamed {
+		if err != nil || resp.Result.Error != nil {
+			panic(http.ErrAbortHandler) // the only way left to tell the client that something is missing
+		}
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "internal error")
 		return
@@ -215,13 +231,13 @@ func (h *Handler) invoke(w http.ResponseWriter, r *http.Request, req invoke.Requ
 		writeRaw(w, st, res.HTTP)
 		return
 	}
-	out := res.Payload
-	if len(out) == 0 {
-		out = json.RawMessage("null")
+	value := res.Payload
+	if len(value) == 0 {
+		value = json.RawMessage("null")
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(st)
-	_, _ = w.Write(out)
+	_, _ = w.Write(value)
 }
 
 // rawHeader is the request header as functions taking the raw request see it.

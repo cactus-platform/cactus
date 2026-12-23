@@ -10,6 +10,10 @@ A first line {"ready": true, "init_ms": 12.3} is written once the function is lo
 HTTP events also carry "http": {"method", "path", "query", ...}. When "raw" is
 set, the function's parameter annotated Request receives a cactuskit.Request.
 A returned cactuskit.Response becomes "http": {"header", "body"} in the output.
+When the event has "stream", a response whose body is an iterator is sent in parts,
+before the usual line:
+  out: {"id": "...", "stream": {"status": 200, "header": {...}}}
+       {"id": "...", "chunk": "text"} or {"id": "...", "chunk64": "..."}, any number
 A line {"ping": true} is answered with the same ready line again: a client that
 attaches late (kubectl attach) would otherwise miss the first one.
 
@@ -113,11 +117,17 @@ class Chain:
                 raise RuntimeError(f"middleware {name_of(step)!r} must be async: it runs before async code")
         return later or is_async(self.auth)
 
-    def serve(self, request, arguments):
-        """The function's response to request; arguments(request) are its kwargs."""
+    def serve(self, request, arguments, reply):
+        """The function's response to request; arguments(request) are its kwargs.
+        A streamed one is sent from here, where context() is still the call's."""
         if self.asynchronous:
-            return wait(self.run_async(0, request, arguments, first=True))
-        return self.run(0, request, arguments, first=True)
+            return wait(self.serve_async(request, arguments, reply))
+        result = self.run(0, request, arguments, first=True)
+        return result if whole(result) else reply.stream(result)
+
+    async def serve_async(self, request, arguments, reply):
+        result = await self.run_async(0, request, arguments, first=True)
+        return result if whole(result) else await reply.stream_async(result)
 
     def run(self, i, request, arguments, first=False):
         self.kit.set_request(request)
@@ -284,14 +294,92 @@ def json_arguments(payload, params):
     return kwargs
 
 
-def invoke(fn, chain, ev):
+CHUNK = 1 << 20  # a protocol line has a limit; larger parts are cut
+
+
+def whole(response):
+    return getattr(response, "chunks", None) is None
+
+
+class Reply:
+    """
+    Sends the parts of a response whose body is an iterator (its "chunks").
+    A platform that did not ask for parts gets them as one body.
+    """
+
+    streamed = False
+    size = 0
+
+    def __init__(self, out, ev):
+        self.out, self.ev = out, ev
+
+    def send(self, line):
+        self.out.write(json.dumps({"id": self.id, **line}) + "\n")
+        self.out.flush()
+
+    def begin(self, response):
+        self.id, self.wanted, self.limit = self.ev.get("id"), self.ev.get("stream"), self.ev.get("max_response")
+        self.parts = []
+        if self.wanted:
+            status, headers = response.head()
+            self.send({"stream": {"status": status, "header": {k: [v] for k, v in headers.items()}}})
+            self.streamed = True
+
+    def part(self, data):
+        if not isinstance(data, (str, bytes)):
+            raise TypeError(f"a streamed body is made of str and bytes, not {type(data).__name__}")
+        if not self.wanted:
+            data = data.encode("utf-8") if isinstance(data, str) else data
+            self.size += len(data)
+            if self.limit and self.size > self.limit:
+                raise ValueError(f"response is larger than {self.limit} bytes (call.max_response)")
+            self.parts.append(data)
+            return
+        for i in range(0, len(data), CHUNK):
+            piece = data[i:i + CHUNK]
+            if isinstance(piece, str):
+                self.send({"chunk": piece})
+            else:
+                self.send({"chunk64": base64.b64encode(piece).decode("ascii")})
+
+    def end(self, response):
+        """What is left to answer with after the last part."""
+        status, headers = response.head()
+        return type(response)(b"" if self.streamed else b"".join(self.parts), status, headers)
+
+    def stream(self, response):
+        self.begin(response)
+        if hasattr(response.chunks, "__aiter__"):
+            wait(self.drain(response.chunks))
+        else:
+            for data in response.chunks:
+                self.part(data)
+        return self.end(response)
+
+    async def stream_async(self, response):
+        self.begin(response)
+        if hasattr(response.chunks, "__aiter__"):
+            await self.drain(response.chunks)
+        else:
+            for data in response.chunks:
+                self.part(data)
+        return self.end(response)
+
+    async def drain(self, chunks):
+        async for data in chunks:
+            self.part(data)
+
+
+def invoke(fn, chain, ev, reply):
     raw = (ev.get("http") or {}).get("raw")
     if chain is None:
         if raw:
             result = fn(**raw_arguments(fn, build_request(ev)))
         else:
             result = fn(**json_arguments(ev.get("payload"), ev.get("params")))
-        return wait(result) if inspect.isawaitable(result) else result
+        if inspect.isawaitable(result):
+            result = wait(result)
+        return result if whole(result) else reply.stream(result)
 
     original = build_request(ev)
 
@@ -302,7 +390,7 @@ def invoke(fn, chain, ev):
         payload = ev.get("payload") if request.body is original.body else request.json()
         return json_arguments(payload, request.path_params)
 
-    return chain.serve(original, arguments)
+    return chain.serve(original, arguments, reply)
 
 
 def hand_over(identity):
@@ -345,8 +433,11 @@ def main():
         hand_over(ev.get("identity"))
         start = time.perf_counter()
         try:
-            result = invoke(fn, chain, ev)
-            if getattr(result, "_cactus_raw", False):
+            reply = Reply(out, ev)
+            result = invoke(fn, chain, ev, reply)
+            if reply.streamed:
+                res = {"id": ev.get("id"), "status": int(result.status), "payload": None, "error": None}
+            elif getattr(result, "_cactus_raw", False):
                 status, raw = encode_raw(result)
                 res = {"id": ev.get("id"), "status": status, "payload": None, "http": raw, "error": None}
             else:

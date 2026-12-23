@@ -26,7 +26,8 @@ every call, before the cache is read. `auth` and middlewares run inside the func
 reply does not reach, so a deploy refuses them together with `cache`.
 
 A function can still refuse for one reply, by answering with `Cache-Control: no-store` (or `private`, or
-`no-cache`). Replies that set cookies and streams are never kept.
+`no-cache`). Replies that set cookies and event streams are never kept,
+and a function with a cache answers in one piece, not in parts.
 
 When many callers ask for the same missing reply at once, the function runs once for all of them.
 

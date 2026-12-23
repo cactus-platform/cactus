@@ -133,7 +133,13 @@ func project(t *testing.T, source string) func(t *testing.T, function string) *e
 
 func TestShimSuite(t *testing.T) {
 	shimtest.Run(t, project(t, `
-import { cactuize, cactus } from "cactuskit";
+import { cactuize, cactus, events as eventsOf } from "cactuskit";
+
+export const events = cactuize({ raw: true }, () => eventsOf(["one", "é"]));
+export const broken = cactuize({ raw: true }, () => eventsOf((async function* () {
+  yield "one";
+  throw new Error("secret detail");
+})()));
 
 export const greet = cactuize({}, ({ name }: { name: string }) => ({ hello: name }));
 export const created = cactuize({}, async () => Response.json({ ok: true }, { status: 201 }));

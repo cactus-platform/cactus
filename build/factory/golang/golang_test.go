@@ -295,6 +295,22 @@ func Relay(ctx context.Context) (json.RawMessage, error) {
 }
 
 //cactus:function
+func Events(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, data := range []string{"one", "é"} {
+		io.WriteString(w, "data: "+data+"\n\n")
+		w.(http.Flusher).Flush()
+	}
+}
+
+//cactus:function
+func Broken(w http.ResponseWriter, r *http.Request) {
+	io.WriteString(w, "data: one\n\n")
+	http.NewResponseController(w).Flush()
+	panic("secret detail")
+}
+
+//cactus:function
 func Web(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Seen", r.Method+" "+r.URL.Path)
 	w.WriteHeader(418)

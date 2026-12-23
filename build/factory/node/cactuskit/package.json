@@ -1,6 +1,6 @@
 {
   "name": "cactuskit",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Declare Node.js functions for the Cactus platform",
   "license": "MIT",
   "author": "qerdinger",

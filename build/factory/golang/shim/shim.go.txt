@@ -25,6 +25,10 @@ type request struct {
 	Ping    bool              `json:"ping"`
 	// MaxResponse limits a response that is not streamed. Zero is the default.
 	MaxResponse int `json:"max_response"`
+	// Stream says that the response may be sent in parts, with these lines before
+	// the usual one: {"id", "stream": {"status", "header"}}, then any number of
+	// {"id", "chunk": "text"} or {"id", "chunk64": "..."}.
+	Stream  bool              `json:"stream"`
 	HTTP    *httpRequest      `json:"http"`
 }
 
@@ -43,8 +47,9 @@ type httpResponse struct {
 
 // rawResult is a response whose status, headers and body the function chose.
 type rawResult struct {
-	status int
-	http   httpResponse
+	status   int
+	http     httpResponse
+	streamed bool // sent already
 }
 
 type failure struct {
@@ -116,7 +121,10 @@ func handle(req request, forceDebug bool) (res response) {
 
 	out, err := invoke(ctx, req)
 	if raw, ok := out.(*rawResult); ok && err == nil {
-		res.Status, res.HTTP = raw.status, &raw.http
+		res.Status = raw.status
+		if !raw.streamed {
+			res.HTTP = &raw.http
+		}
 		return res
 	}
 	if err == nil {
@@ -150,18 +158,21 @@ func handle(req request, forceDebug bool) (res response) {
 	return res
 }
 
+// send writes one line of the protocol.
+var send = func(v any) {
+	if err := out.Encode(v); err != nil {
+		fmt.Fprintln(os.Stderr, "cactus: write:", err)
+		os.Exit(1)
+	}
+}
+
+var out = json.NewEncoder(protocol)
+
 func main() {
 	started := time.Now()
 	in := json.NewDecoder(os.Stdin)
-	out := json.NewEncoder(protocol)
 	forceDebug := os.Getenv("CACTUS_DEBUG") == "1"
 	ready := map[string]any{"ready": true, "init_ms": float64(time.Since(started).Microseconds()) / 1000}
-	send := func(v any) {
-		if err := out.Encode(v); err != nil {
-			fmt.Fprintln(os.Stderr, "cactus: write:", err)
-			os.Exit(1)
-		}
-	}
 	send(ready)
 	for {
 		var req request
