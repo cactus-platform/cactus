@@ -171,20 +171,6 @@ func TestPoolDropsDeadAndExpired(t *testing.T) {
 	}
 }
 
-func TestPrewarm(t *testing.T) {
-	pool := &Pool{Provider: ProcessProvider{}}
-	defer pool.Close()
-	if err := pool.Prewarm(context.Background(), "k", spec(t, "C.echo", nil), 2); err != nil {
-		t.Fatal(err)
-	}
-	if pool.Idle("k") != 2 {
-		t.Fatalf("idle = %d", pool.Idle("k"))
-	}
-	if _, kind, _ := pool.Invoke(context.Background(), "k", spec(t, "C.echo", nil), event("1", `{"x":1}`, false)); kind != StartWarm {
-		t.Fatal("prewarmed instance must be warm")
-	}
-}
-
 func TestPrintInFunctionDoesNotBreakProtocol(t *testing.T) {
 	logs := &syncBuf{}
 	inst, err := ProcessProvider{}.Launch(context.Background(), spec(t, "C.chatty", logs))
@@ -290,8 +276,8 @@ func TestPoolRetireAndSweep(t *testing.T) {
 	pool := &Pool{Provider: ProcessProvider{}, IdleTTL: time.Minute, Now: func() time.Time { return now }}
 	defer pool.Close()
 	s := spec(t, "C.echo", nil)
-	pool.Prewarm(context.Background(), "fn@a#v1", s, 1)
-	pool.Prewarm(context.Background(), "fn@b#v1", s, 1)
+	park(t, pool, "fn@a#v1", s)
+	park(t, pool, "fn@b#v1", s)
 
 	pool.RetireMatching(func(k string) bool { return strings.HasSuffix(k, "@a#v1") })
 	if pool.Idle("fn@a#v1") != 0 || pool.Idle("fn@b#v1") != 1 {
@@ -299,7 +285,7 @@ func TestPoolRetireAndSweep(t *testing.T) {
 	}
 
 	now = now.Add(2 * time.Minute) // fn@b#v1 is never used again; releasing elsewhere sweeps it
-	pool.Prewarm(context.Background(), "fn@c#v1", s, 1)
+	park(t, pool, "fn@c#v1", s)
 	if pool.Idle("fn@b#v1") != 0 || pool.Idle("fn@c#v1") != 1 {
 		t.Fatalf("sweep: b=%d c=%d", pool.Idle("fn@b#v1"), pool.Idle("fn@c#v1"))
 	}

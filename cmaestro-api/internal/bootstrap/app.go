@@ -72,6 +72,7 @@ func New(ctx context.Context, staticCfg *config.StaticConfig, runtimeCfg *config
 	}
 	log.Printf("Services: ok")
 	app.Services = svcs
+	app.addCloser("function instances", svcs)
 
 	success = true
 	log.Printf("Application created!")

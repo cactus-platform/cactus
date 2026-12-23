@@ -57,6 +57,8 @@ type procInstance struct {
 	current atomic.Value // string: id of the running invocation
 	done    chan string  // invocation ids whose log lines have all been read
 
+	exited atomic.Bool // the process closed its stdout: it is gone or useless
+
 	mu   sync.Mutex // serializes Invoke
 	dead bool
 }
@@ -137,6 +139,7 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 		for sc.Scan() {
 			inst.lines <- sc.Text()
 		}
+		inst.exited.Store(true)
 	}()
 
 	wait := p.ReadyTimeout
@@ -180,7 +183,12 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 
 func (i *procInstance) InitTime() time.Duration { return i.init }
 
+// Dead also notices a process that ended by itself between calls (a crash in
+// background work, an out-of-memory kill), so the pool never hands it out.
 func (i *procInstance) Dead() bool {
+	if i.exited.Load() {
+		return true
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return i.dead

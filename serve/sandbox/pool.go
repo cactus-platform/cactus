@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"log"
 	"sync"
 	"time"
 
@@ -13,16 +14,33 @@ type idle struct {
 	since time.Time
 }
 
+// MaxWarm bounds how many instances KeepWarm holds per key: they use memory all
+// the time, so one function must not be able to claim a whole host.
+const MaxWarm = 16
+
 // Pool keeps idle instances per key (a function version) so repeat calls are
 // warm. Instances are never shared between concurrent invocations.
 type Pool struct {
 	Provider Provider
-	MaxIdle  int           // idle instances kept per key (default 4)
+	MaxIdle  int           // idle instances kept per key (default 4), more if KeepWarm asks
 	IdleTTL  time.Duration // idle instances older than this are closed (default 5m)
 	Now      func() time.Time
 
-	mu   sync.Mutex
-	idle map[string][]idle
+	mu     sync.Mutex
+	idle   map[string][]idle // oldest first
+	busy   map[string]int    // instances serving a call
+	warm   map[string]*warm
+	closed bool
+	fills  sync.WaitGroup
+}
+
+// warm is the number of instances to keep alive for a key.
+type warm struct {
+	n        int
+	newSpec  func() LaunchSpec
+	filling  bool // one goroutine launches at a time
+	failures int
+	retry    time.Time // no launch before this, after failures
 }
 
 func (p *Pool) now() time.Time {
@@ -43,32 +61,86 @@ func (p *Pool) limits() (int, time.Duration) {
 	return max, ttl
 }
 
-// Acquire returns a warm instance when one is idle, otherwise launches one.
-func (p *Pool) Acquire(ctx context.Context, key string, spec LaunchSpec) (Instance, StartKind, error) {
+// target is how many instances of key are kept warm. Callers hold mu.
+func (p *Pool) target(key string) int {
+	if w := p.warm[key]; w != nil {
+		return w.n
+	}
+	return 0
+}
+
+// sweep removes the idle instances of key that exited or are too old and
+// returns them for closing. Age never takes a key below its warm target.
+// Callers hold mu.
+func (p *Pool) sweep(key string) []Instance {
 	_, ttl := p.limits()
-	p.mu.Lock()
-	var expired []Instance
 	list := p.idle[key]
-	for len(list) > 0 {
-		last := list[len(list)-1]
-		list = list[:len(list)-1]
-		if last.inst.Dead() || p.now().Sub(last.since) > ttl {
-			expired = append(expired, last.inst)
-			continue
+	var gone []Instance
+	alive := list[:0]
+	for _, e := range list {
+		if e.inst.Dead() {
+			gone = append(gone, e.inst)
+		} else {
+			alive = append(alive, e)
 		}
-		p.idle[key] = list
-		p.mu.Unlock()
-		closeAll(expired)
-		return last.inst, StartWarm, nil
 	}
-	if p.idle != nil {
-		p.idle[key] = list
+	spare := len(alive) + p.busy[key] - p.target(key)
+	kept := alive[:0]
+	for _, e := range alive { // oldest first
+		if spare > 0 && p.now().Sub(e.since) > ttl {
+			gone = append(gone, e.inst)
+			spare--
+		} else {
+			kept = append(kept, e)
+		}
 	}
+	p.setIdle(key, kept)
+	return gone
+}
+
+func (p *Pool) setIdle(key string, list []idle) {
+	if len(list) == 0 {
+		delete(p.idle, key)
+		return
+	}
+	if p.idle == nil {
+		p.idle = map[string][]idle{}
+	}
+	p.idle[key] = list
+}
+
+// serving counts an instance in or out of use. Callers hold mu.
+func (p *Pool) serving(key string, delta int) {
+	if p.busy == nil {
+		p.busy = map[string]int{}
+	}
+	if p.busy[key] += delta; p.busy[key] <= 0 {
+		delete(p.busy, key)
+	}
+}
+
+// Acquire returns a warm instance when one is idle, otherwise launches one.
+// Every acquired instance must be given back with Release.
+func (p *Pool) Acquire(ctx context.Context, key string, spec LaunchSpec) (Instance, StartKind, error) {
+	p.mu.Lock()
+	gone := p.sweep(key)
+	var inst Instance
+	if list := p.idle[key]; len(list) > 0 {
+		inst = list[len(list)-1].inst
+		p.setIdle(key, list[:len(list)-1])
+	}
+	p.serving(key, 1)
 	p.mu.Unlock()
-	closeAll(expired)
+	closeAll(gone)
+	if inst != nil {
+		return inst, StartWarm, nil
+	}
 
 	inst, err := p.Provider.Launch(ctx, spec)
 	if err != nil {
+		p.mu.Lock()
+		p.serving(key, -1)
+		p.mu.Unlock()
 		return nil, "", err
 	}
 	return inst, StartCold, nil
@@ -77,43 +149,123 @@ func (p *Pool) Acquire(ctx context.Context, key string, spec LaunchSpec) (Instan
 // Release returns an instance to the pool, or closes it when it is dead or the
 // pool for key is full.
 func (p *Pool) Release(key string, inst Instance) {
-	max, _ := p.limits()
-	if inst.Dead() {
-		_ = inst.Close()
-		return
-	}
-	_, ttl := p.limits()
+	dead := inst.Dead()
 	p.mu.Lock()
-	if p.idle == nil {
-		p.idle = map[string][]idle{}
-	}
+	p.serving(key, -1)
 	// Keys that are never used again (a rotated secret, a replaced release) would
-	// otherwise keep their idle instances forever: sweep every expired one.
-	var expired []Instance
-	for k, l := range p.idle {
-		kept := l[:0]
-		for _, e := range l {
-			if p.now().Sub(e.since) > ttl {
-				expired = append(expired, e.inst)
-			} else {
-				kept = append(kept, e)
-			}
-		}
-		if len(kept) == 0 {
-			delete(p.idle, k)
-		} else {
-			p.idle[k] = kept
-		}
+	// otherwise keep their idle instances forever: sweep every key.
+	var gone []Instance
+	for k := range p.idle {
+		gone = append(gone, p.sweep(k)...)
 	}
-	if len(p.idle[key]) >= max {
-		p.mu.Unlock()
-		closeAll(expired)
-		_ = inst.Close()
+	if dead || !p.add(key, inst) {
+		gone = append(gone, inst)
+	}
+	p.fill(key) // replaces an instance that died, e.g. on a timeout
+	p.mu.Unlock()
+	closeAll(gone)
+}
+
+// add makes inst idle, unless the pool is closed or has enough. Callers hold mu.
+func (p *Pool) add(key string, inst Instance) bool {
+	max, _ := p.limits()
+	if n := p.target(key); n > max {
+		max = n
+	}
+	if p.closed || len(p.idle[key]) >= max {
+		return false
+	}
+	p.setIdle(key, append(p.idle[key], idle{inst: inst, since: p.now()}))
+	return true
+}
+
+// KeepWarm keeps n instances of key alive, counting those serving a call (the
+// "warm=N" setting). They are launched in the background, replaced when they
+// die and exempt from IdleTTL. newSpec returns a spec per launch, because a spec
+// names the one container or pod it starts. n <= 0 stops keeping them; the idle
+// ones then age out. Calling it again with the same n replaces what died.
+func (p *Pool) KeepWarm(key string, newSpec func() LaunchSpec, n int) {
+	if n > MaxWarm {
+		log.Printf("sandbox: %s asks for %d warm instances, keeping %d", key, n, MaxWarm)
+		n = MaxWarm
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if n <= 0 {
+		delete(p.warm, key)
 		return
 	}
-	p.idle[key] = append(p.idle[key], idle{inst: inst, since: p.now()})
+	w := p.warm[key]
+	if w == nil {
+		w = &warm{}
+		if p.warm == nil {
+			p.warm = map[string]*warm{}
+		}
+		p.warm[key] = w
+	}
+	w.n, w.newSpec = n, newSpec
+	p.fill(key)
+}
+
+// fill launches what key misses, in the background. Callers hold mu.
+func (p *Pool) fill(key string) {
+	w := p.warm[key]
+	if w == nil || w.filling || p.closed || p.now().Before(w.retry) || !p.short(key, w) {
+		return
+	}
+	w.filling = true
+	p.fills.Add(1)
+	go func() {
+		defer p.fills.Done()
+		for p.launchOne(key, w) {
+		}
+	}()
+}
+
+// short reports whether key has fewer live instances than w asks for.
+func (p *Pool) short(key string, w *warm) bool {
+	live := p.busy[key]
+	for _, e := range p.idle[key] {
+		if !e.inst.Dead() {
+			live++
+		}
+	}
+	return live < w.n
+}
+
+// launchOne starts one instance for w and reports whether to go on.
+func (p *Pool) launchOne(key string, w *warm) bool {
+	p.mu.Lock()
+	if p.closed || p.warm[key] != w || !p.short(key, w) {
+		w.filling = false
+		p.mu.Unlock()
+		return false
+	}
+	newSpec := w.newSpec
 	p.mu.Unlock()
-	closeAll(expired)
+
+	inst, err := p.Provider.Launch(context.Background(), newSpec()) // bounded by the provider's ready timeout
+
+	p.mu.Lock()
+	if err != nil {
+		w.failures++
+		wait := min(5*time.Second<<min(w.failures-1, 6), 5*time.Minute)
+		w.retry, w.filling = p.now().Add(wait), false
+		p.mu.Unlock()
+		log.Printf("sandbox: warming %s failed, next try in %s: %v", key, wait, err)
+		return false
+	}
+	w.failures = 0
+	// The target may be gone by now: the release was replaced or a secret rotated.
+	kept := p.warm[key] == w && p.add(key, inst)
+	if !kept {
+		w.filling = false
+	}
+	p.mu.Unlock()
+	if !kept {
+		_ = inst.Close()
+	}
+	return kept
 }
 
 // Invoke runs ev on a pooled instance and reports whether the start was cold.
@@ -127,23 +279,6 @@ func (p *Pool) Invoke(ctx context.Context, key string, spec LaunchSpec, ev endpo
 	return res, kind, err
 }
 
-// Prewarm launches instances until n are idle for key (the "warm=N" setting).
-func (p *Pool) Prewarm(ctx context.Context, key string, spec LaunchSpec, n int) error {
-	for {
-		p.mu.Lock()
-		have := len(p.idle[key])
-		p.mu.Unlock()
-		if have >= n {
-			return nil
-		}
-		inst, err := p.Provider.Launch(ctx, spec)
-		if err != nil {
-			return err
-		}
-		p.Release(key, inst)
-	}
-}
-
 // Idle reports how many idle instances are kept for key.
 func (p *Pool) Idle(key string) int {
 	p.mu.Lock()
@@ -152,7 +287,7 @@ func (p *Pool) Idle(key string) int {
 }
 
 // RetireMatching closes the idle instances of every key for which match is
-// true. Instances currently serving are not touched; they are closed instead of
+// true and stops keeping those keys warm. Instances currently serving are not touched; they are closed instead of
 // pooled if the key is retired again, or age out through IdleTTL.
 func (p *Pool) RetireMatching(match func(key string) bool) {
 	p.mu.Lock()
@@ -166,13 +301,21 @@ func (p *Pool) RetireMatching(match func(key string) bool) {
 		}
 		delete(p.idle, k)
 	}
+	for k := range p.warm {
+		if match(k) {
+			delete(p.warm, k)
+		}
+	}
 	p.mu.Unlock()
 	closeAll(gone)
 }
 
-// Close closes every idle instance.
+// Close closes every idle instance. The pool then keeps none: those serving a
+// call are closed when it ends.
 func (p *Pool) Close() {
 	p.mu.Lock()
+	p.closed = true
+	p.warm = nil
 	var all []Instance
 	for k, l := range p.idle {
 		for _, i := range l {
@@ -182,10 +325,17 @@ func (p *Pool) Close() {
 	}
 	p.mu.Unlock()
 	closeAll(all)
+	p.fills.Wait() // a launch in progress closes its instance itself
 }
 
 func closeAll(list []Instance) {
+	var wg sync.WaitGroup
 	for _, i := range list {
-		_ = i.Close()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = i.Close()
+		}()
 	}
+	wg.Wait()
 }

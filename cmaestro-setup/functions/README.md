@@ -20,3 +20,5 @@ The API needs `kubectl` in its image and a service account bound by `rbac.yaml`
   input, never on a command line, and are deleted with the pod.
 - Pods and secrets carry the label `cactus.dev/function=true`; a pod orphaned by a crashed
   API can be swept with `kubectl delete pod,secret -l cactus.dev/function=true -n cactus-functions`.
+- Functions with `warm: N` keep N pods per environment running, whether they are called or not.
+  The API stops them when it shuts down (SIGTERM) and starts them again when it comes back.

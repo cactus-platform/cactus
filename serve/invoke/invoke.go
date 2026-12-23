@@ -102,6 +102,9 @@ type Invoker struct {
 	// Record receives one Record per invocation that reached a function. Optional.
 	Record func(Record)
 
+	warmMu sync.Mutex
+	warm   map[string]*warmEnv // "<project>/<alias>" -> what KeepWarm holds
+
 	fps    map[string]fpState // "<project>/<alias>" -> last seen fingerprint
 	reds   sync.Map           // pool key -> func(string) string, set when an instance starts
 	mu     sync.Mutex
@@ -175,47 +178,11 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	ev.HTTP = &line
 	ev.Debug = ev.Debug && i.AllowDebug != nil && i.AllowDebug(req.Alias)
 
-	var envNames []string
-	if i.Env != nil {
-		var err error
-		if envNames, err = i.Env.Names(ctx, req.Project, req.Alias); err != nil {
-			return fail(502, "unavailable", "environment cannot be resolved"), nil
-		}
+	key, newSpec, err := i.instance(ctx, req.Project, req.Alias, target)
+	if err != nil {
+		return fail(502, "unavailable", "environment cannot be resolved"), nil
 	}
-	key, spec := i.Launch(target, envNames)
-	// Instances are never shared between aliases: each has its own environment.
-	envID := req.Project.ID.String() + "/" + req.Alias
-	key += "@" + envID
-	if i.Env != nil && len(envNames) > 0 {
-		key += "#" + i.envFingerprint(ctx, req.Project, req.Alias, envID)
-	}
-	if i.Env != nil {
-		project, alias := req.Project, req.Alias
-		spec.EnvFunc = func(ctx context.Context) ([]string, error) {
-			vars, err := i.Env.Resolve(ctx, project, alias)
-			if err != nil {
-				return nil, err
-			}
-			i.reds.Store(key, envconn.Redactor(vars.Secrets))
-			out := make([]string, 0, len(vars.Env))
-			for k, v := range vars.Env {
-				out = append(out, k+"="+v)
-			}
-			return out, nil
-		}
-	}
-	redact := func(s string) string {
-		if f, ok := i.reds.Load(key); ok {
-			return f.(func(string) string)(s)
-		}
-		return s
-	}
-	if i.Logs != nil {
-		project, name, version := req.Project, target.Spec.Name, target.Version
-		spec.LogSink = func(invocation, line string) {
-			i.Logs.Publish(telemetry.LogLine{Project: project, Function: name, Version: version, Invocation: invocation, Message: redact(line)})
-		}
-	}
+	redact := i.redactor(key)
 	release2, ok := i.acquire(key, target.Spec.Resources.MaxConcurrency)
 	if !ok {
 		return fail(429, "too_many_requests", "function concurrency limit reached"), nil
@@ -232,7 +199,7 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	defer cancel()
 
 	start := time.Now()
-	res, kind, err := i.Runner.Invoke(cctx, key, spec, ev)
+	res, kind, err := i.Runner.Invoke(cctx, key, newSpec(), ev)
 	if err != nil {
 		res = endpoint.Result{ID: ev.ID, Status: 502, Error: &endpoint.Error{Code: "unavailable", Message: "function is unavailable"}}
 		if ev.Debug {
@@ -259,6 +226,59 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 		i.Record(rec)
 	}
 	return Response{Result: res}, nil
+}
+
+// instance tells how to run target for an alias: the pool key its instances
+// share, and a fresh launch spec per instance (a spec names one container).
+func (i *Invoker) instance(ctx context.Context, project crn.CRN, alias string, target endpoint.Target) (string, func() sandbox.LaunchSpec, error) {
+	var envNames []string
+	if i.Env != nil {
+		var err error
+		if envNames, err = i.Env.Names(ctx, project, alias); err != nil {
+			return "", nil, err
+		}
+	}
+	key, _ := i.Launch(target, envNames)
+	// Instances are never shared between aliases: each has its own environment.
+	envID := project.ID.String() + "/" + alias
+	key += "@" + envID
+	if i.Env != nil && len(envNames) > 0 {
+		key += "#" + i.envFingerprint(ctx, project, alias, envID)
+	}
+	return key, func() sandbox.LaunchSpec {
+		_, spec := i.Launch(target, envNames)
+		if i.Env != nil {
+			spec.EnvFunc = func(ctx context.Context) ([]string, error) {
+				vars, err := i.Env.Resolve(ctx, project, alias)
+				if err != nil {
+					return nil, err
+				}
+				i.reds.Store(key, envconn.Redactor(vars.Secrets))
+				out := make([]string, 0, len(vars.Env))
+				for k, v := range vars.Env {
+					out = append(out, k+"="+v)
+				}
+				return out, nil
+			}
+		}
+		if i.Logs != nil {
+			name, version, redact := target.Spec.Name, target.Version, i.redactor(key)
+			spec.LogSink = func(invocation, line string) {
+				i.Logs.Publish(telemetry.LogLine{Project: project, Function: name, Version: version, Invocation: invocation, Message: redact(line)})
+			}
+		}
+		return spec
+	}, nil
+}
+
+// redactor removes the secret values of key's instances from a text.
+func (i *Invoker) redactor(key string) func(string) string {
+	return func(s string) string {
+		if f, ok := i.reds.Load(key); ok {
+			return f.(func(string) string)(s)
+		}
+		return s
+	}
 }
 
 func (i *Invoker) table(ctx context.Context, rel catalog.Release) (*endpoint.Table, error) {

@@ -203,6 +203,23 @@ func TestRunnerPublishes(t *testing.T) {
 	}
 }
 
+func TestOnlyEnvironmentsAreReportedLive(t *testing.T) {
+	var live []string
+	r := &Runner{Catalog: &recPublisher{}, Live: func(_ context.Context, _ crn.CRN, alias string) error {
+		live = append(live, alias)
+		return errors.New("warming never fails a deploy")
+	}}
+	repo := &models.Repository{ID: uuid.New()}
+	for _, target := range []Target{{}, {Alias: "v1", Kind: catalog.AliasTag}, {Alias: "acme/shop/1", Kind: catalog.AliasPreview}} {
+		if err := r.publish(context.Background(), repo, pipeline.Outcome{}, target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(live) != 1 || live[0] != "prod" {
+		t.Fatalf("live = %v", live)
+	}
+}
+
 func TestTargetEnvironment(t *testing.T) {
 	envs := func(names ...string) *projectconfig.Config {
 		c := &projectconfig.Config{Environments: map[string]projectconfig.Environment{}}
