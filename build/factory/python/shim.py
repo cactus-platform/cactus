@@ -12,6 +12,9 @@ set, the function's parameter annotated Request receives a cactuskit.Request.
 A returned cactuskit.Response becomes "http": {"header", "body"} in the output.
 A line {"ping": true} is answered with the same ready line again: a client that
 attaches late (kubectl attach) would otherwise miss the first one.
+
+Around the function run, in this order: its auth check, its controller's
+middlewares, its own middlewares. See Chain.
 """
 import base64
 import importlib
@@ -23,19 +26,210 @@ import time
 import traceback
 
 DEBUG = os.environ.get("CACTUS_DEBUG") == "1"
+# Tells cactuskit what this shim runs: it refuses to load a function whose
+# middlewares would be skipped.
+os.environ["CACTUS_SHIM_FEATURES"] = "middlewares"
 
 
 def load(target):
+    """The function named by target, and its controller instance if it has one."""
     module_name, _, attr = target.partition(":")
     mod = importlib.import_module(module_name)
-    obj = mod
     parts = attr.split(".")
     if len(parts) == 2:  # Controller.method
-        obj = getattr(mod, parts[0])()
-        obj = getattr(obj, parts[1])
-    else:
-        obj = getattr(mod, parts[0])
-    return obj
+        controller = getattr(mod, parts[0])()
+        return mod, getattr(controller, parts[1]), controller
+    return mod, getattr(mod, parts[0]), None
+
+
+_loop = None
+
+
+def wait(awaitable):
+    """Runs an awaitable to its end. The event loop is kept between calls, so
+    clients that belong to a loop keep their connections."""
+    global _loop
+    if _loop is None:
+        import asyncio
+
+        _loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(_loop)
+
+    async def main():
+        return await awaitable
+
+    return _loop.run_until_complete(main())
+
+
+def is_async(fn):
+    return inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(getattr(fn, "__call__", None))
+
+
+class Chain:
+    """
+    What runs around a cactuize function: auth, then middlewares.
+
+    A chained middleware is called with (request, next). A parallel group's
+    members are called with (request), all at once: a Response refuses the call,
+    the earliest in the list winning, and any other value goes to request.state.
+    The function runs only when everything before it let the call through.
+    """
+
+    def __init__(self, module, fn, controller):
+        from cactuskit import cactuskit as kit
+        from cactuskit import web
+
+        self.kit, self.web = kit, web
+        runtime = fn._cactus_runtime
+        call = runtime["call"]
+        self.call = call.__get__(controller) if controller is not None else call
+        self.auth = runtime["auth"]
+        declared = tuple(getattr(controller, "_cactus_middlewares", ())) + tuple(runtime["middlewares"])
+        self.steps = [self.resolve(module, m) for m in declared]
+        self.asynchronous = self.check()
+        self.pool = None
+
+    def resolve(self, module, ref):
+        if hasattr(ref, "members"):
+            return [self.resolve(module, m) for m in ref.members]
+        if isinstance(ref, str):
+            target = module
+            for part in ref.split("."):
+                target = getattr(target, part, None)
+            if not callable(target):
+                raise RuntimeError(f"middleware {ref!r} is not a function of {module.__name__}")
+            return target
+        return ref
+
+    def check(self):
+        """Whether calls need the event loop. Refuses a sync middleware wrapped
+        around something async, whose result it could not wait for."""
+        later = is_async(self.call)
+        for step in reversed(self.steps):
+            if isinstance(step, list):
+                later = later or any(is_async(m) for m in step)
+            elif is_async(step):
+                later = True
+            elif later:
+                raise RuntimeError(f"middleware {name_of(step)!r} must be async: it runs before async code")
+        return later or is_async(self.auth)
+
+    def serve(self, request, arguments):
+        """The function's response to request; arguments(request) are its kwargs."""
+        if self.asynchronous:
+            return wait(self.run_async(0, request, arguments, first=True))
+        return self.run(0, request, arguments, first=True)
+
+    def run(self, i, request, arguments, first=False):
+        self.web._current.set(request)
+        if first and self.auth is not None and not self.settled(self.kit.run_auth(self.auth)):
+            return self.kit.unauthorized()
+        if i == len(self.steps):
+            return self.call(**arguments(request))
+        step = self.steps[i]
+        if isinstance(step, list):
+            refused = self.together(step, request)
+            return refused if refused is not None else self.run(i + 1, request, arguments)
+        result = self.settled(step(request, lambda r: self.run(i + 1, r, arguments)))
+        return self.answer(step, result)
+
+    async def run_async(self, i, request, arguments, first=False):
+        self.web._current.set(request)
+        if first and self.auth is not None and not await maybe(self.kit.run_auth(self.auth)):
+            return self.kit.unauthorized()
+        if i == len(self.steps):
+            return await maybe(self.call(**arguments(request)))
+        step = self.steps[i]
+        if isinstance(step, list):
+            refused = await self.together_async(step, request)
+            return refused if refused is not None else await self.run_async(i + 1, request, arguments)
+        result = await maybe(step(request, lambda r: self.run_async(i + 1, r, arguments)))
+        return self.answer(step, result)
+
+    def settled(self, value):
+        if inspect.isawaitable(value):  # truthy: must never pass for an answer
+            raise TypeError("an async check or middleware was not recognised as async; use async def")
+        return value
+
+    def answer(self, step, result):
+        if result is None:
+            raise TypeError(f"middleware {name_of(step)!r} returned nothing: return next(request) or a Response")
+        if isinstance(result, (self.web.Response, self.kit.CactusResponse)):
+            return result
+        return self.kit.to_response(result)
+
+    def threads(self):
+        if self.pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            self.pool = ThreadPoolExecutor(max_workers=32, thread_name_prefix="middleware")
+        return self.pool
+
+    def in_thread(self, member, request):
+        from contextvars import copy_context
+
+        return self.threads().submit(copy_context().run, member, request)
+
+    def together(self, members, request):
+        from concurrent.futures import wait as all_done
+
+        futures = [self.in_thread(m, request) for m in members]
+        try:
+            return self.verdict(members, request, (f.result() for f in futures))
+        finally:
+            # Work must not outlive the call: its logs would land on the next one.
+            for f in futures:
+                f.cancel()
+            all_done(futures)
+
+    def verdict(self, members, request, results):
+        for member, value in zip(members, results):
+            if self.refusal(member, request, self.settled(value)):
+                return value
+        return None
+
+    async def together_async(self, members, request):
+        import asyncio
+
+        tasks = [asyncio.ensure_future(m(request) if is_async(m) else asyncio.wrap_future(self.in_thread(m, request)))
+                 for m in members]
+        try:
+            for member, task in zip(members, tasks):
+                value = self.settled(await task)
+                if self.refusal(member, request, value):
+                    return value
+            return None
+        finally:
+            for t, m in zip(tasks, members):
+                if is_async(m):  # a thread cannot be stopped, only waited for
+                    t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def refusal(self, member, request, value):
+        """Whether value refuses the call; otherwise it is kept for the function."""
+        if isinstance(value, (self.web.Response, self.kit.CactusResponse)):
+            return True
+        request.state[name_of(member)] = value
+        return False
+
+
+async def maybe(value):
+    return await value if inspect.isawaitable(value) else value
+
+
+def name_of(fn):
+    return getattr(fn, "__name__", type(fn).__name__)
+
+
+def chain_of(module, fn, controller):
+    """The Chain of a cactuize function, None for a plain one."""
+    if hasattr(fn, "_cactus_runtime"):
+        return Chain(module, fn, controller)
+    spec = getattr(fn, "_cactus", {}).get("spec", {})
+    inherited = getattr(controller, "_cactus_controller", {})
+    if spec.get("middlewares") or inherited.get("middlewares"):
+        raise RuntimeError("middlewares need cactuskit 0.4 or later")
+    return None
 
 
 def unwrap(result):
@@ -55,26 +249,61 @@ def request_parameter(fn):
     return None
 
 
-def raw_arguments(fn, ev):
+def build_request(ev):
     from cactuskit import Request  # needs cactuskit 0.3 or later
 
-    http = ev["http"]
-    params = ev.get("params") or {}
-    request = Request(
+    http = ev.get("http") or {}
+    if http.get("raw"):
+        headers = {k.lower(): ", ".join(v) for k, v in (http.get("header") or {}).items()}
+        body = base64.b64decode(http.get("body") or "")
+    else:  # the platform decoded the input; show it as JSON
+        headers = dict(ev.get("headers") or {})
+        body = b"" if ev.get("payload") is None else json.dumps(ev["payload"]).encode("utf-8")
+    return Request(
         method=http.get("method", "GET"),
         path=http.get("path", "/"),
         query_string=http.get("query", ""),
-        headers={k.lower(): ", ".join(v) for k, v in (http.get("header") or {}).items()},
-        body=base64.b64decode(http.get("body") or ""),
-        path_params=dict(params),
+        headers=headers,
+        body=body,
+        path_params=dict(ev.get("params") or {}),
     )
+
+
+def raw_arguments(fn, request):
     name = request_parameter(fn)
     if name is None:
         raise TypeError("function has no parameter annotated Request")
     accepted = inspect.signature(fn).parameters
-    kwargs = {k: v for k, v in params.items() if k in accepted}
+    kwargs = {k: v for k, v in request.path_params.items() if k in accepted}
     kwargs[name] = request
     return kwargs
+
+
+def json_arguments(payload, params):
+    kwargs = dict(payload) if isinstance(payload, dict) else {}
+    kwargs.update(params or {})
+    return kwargs
+
+
+def invoke(fn, chain, ev):
+    raw = (ev.get("http") or {}).get("raw")
+    if chain is None:
+        if raw:
+            result = fn(**raw_arguments(fn, build_request(ev)))
+        else:
+            result = fn(**json_arguments(ev.get("payload"), ev.get("params")))
+        return wait(result) if inspect.isawaitable(result) else result
+
+    original = build_request(ev)
+
+    def arguments(request):
+        if raw:
+            return raw_arguments(fn, request)
+        # A middleware may have replaced the input.
+        payload = ev.get("payload") if request.body is original.body else request.json()
+        return json_arguments(payload, request.path_params)
+
+    return chain.serve(original, arguments)
 
 
 def encode_raw(response):
@@ -92,7 +321,8 @@ def main():
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     t0 = time.perf_counter()
-    fn = load(os.environ["CACTUS_TARGET"])
+    module, fn, controller = load(os.environ["CACTUS_TARGET"])
+    chain = chain_of(module, fn, controller)
     ready = json.dumps({"ready": True, "init_ms": round((time.perf_counter() - t0) * 1000, 3)}) + "\n"
     out.write(ready)
     out.flush()
@@ -107,13 +337,7 @@ def main():
             continue
         start = time.perf_counter()
         try:
-            if (ev.get("http") or {}).get("raw"):
-                kwargs = raw_arguments(fn, ev)
-            else:
-                payload = ev.get("payload")
-                kwargs = dict(payload) if isinstance(payload, dict) else {}
-                kwargs.update(ev.get("params") or {})
-            result = fn(**kwargs)
+            result = invoke(fn, chain, ev)
             if getattr(result, "_cactus_raw", False):
                 status, raw = encode_raw(result)
                 res = {"id": ev.get("id"), "status": status, "payload": None, "http": raw, "error": None}

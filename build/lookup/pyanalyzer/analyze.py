@@ -45,6 +45,8 @@ def ev(node):
             if fn == "http" and "method" in params:
                 params["method"] = params["method"].upper()
             return {"$binding": fn, "params": params}
+        if fn == "parallel":
+            return {"$parallel": args}
         if fn in ("Resources", "Optimize", "scoped", "Network"):
             return {"$call": fn, "args": args, "kwargs": kwargs}
     raise Unresolved(ast.dump(node)[:60])
@@ -56,6 +58,41 @@ def ref_name(v):
     if isinstance(v, dict) and "$ref" in v:
         return v["$ref"]
     return str(v)
+
+
+def middlewares(v):
+    """Names in declaration order, and the names of each parallel group."""
+    names, groups = [], []
+    for m in v or []:
+        if isinstance(m, dict) and "$parallel" in m:
+            group = [ref_name(x) for x in m["$parallel"]]
+            groups.append(group)
+            names += group
+        else:
+            names.append(ref_name(m))
+    return names, groups
+
+
+def is_function(node):
+    return isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+
+
+def check_order(chain, fn, functions, path, line, diags):
+    """
+    A sync middleware cannot wait for what runs after it when that is async.
+    functions are those of the file; imported ones are checked when the function starts.
+    """
+    later = isinstance(fn, ast.AsyncFunctionDef)
+    for m in reversed(chain or []):
+        if isinstance(m, dict) and "$parallel" in m:
+            later = later or any(isinstance(functions.get(ref_name(x)), ast.AsyncFunctionDef) for x in m["$parallel"])
+            continue
+        declared = functions.get(ref_name(m))
+        if isinstance(declared, ast.AsyncFunctionDef):
+            later = True
+        elif declared is not None and later:
+            diags.append({"severity": "error", "code": "PY003", "file": path, "line": line,
+                          "message": f"middleware '{ref_name(m)}' must be async: it runs before async code"})
 
 
 def bindings(v):
@@ -86,10 +123,30 @@ def kwargs_of(call, diags, path):
         try:
             out[kw.arg] = ev(kw.value)
         except Unresolved:
+            if kw.arg == "auth":  # it still runs, only its name is unknown
+                out[kw.arg] = "custom"
+                continue
+            if kw.arg == "middlewares":
+                out[kw.arg] = None
+                continue
             diags.append({"severity": "warning", "code": "CFG001",
                           "message": f"argument '{kw.arg}' is not a literal; needs spec export",
                           "file": path, "line": kw.value.lineno})
+    if "middlewares" in out and not is_chain(out["middlewares"]):
+        out["middlewares"] = []
+        diags.append({"severity": "error", "code": "PY002", "file": path, "line": call.lineno,
+                      "message": "'middlewares' must be a list of function names and parallel(...) groups of names"})
     return out
+
+
+def is_chain(v):
+    def named(x):
+        return isinstance(x, str) or (isinstance(x, dict) and "$ref" in x)
+
+    def group(x):
+        return isinstance(x, dict) and bool(x.get("$parallel")) and all(named(y) for y in x["$parallel"])
+
+    return isinstance(v, list) and all(named(x) or group(x) for x in v)
 
 
 def resources(v):
@@ -158,8 +215,11 @@ def request_parameter(fn):
     return None
 
 
-def build_spec(fn, cdec, path, diags, controller=None):
+def build_spec(fn, cdec, path, diags, functions, controller=None):
     kw = kwargs_of(cdec, diags, path)
+    names, groups = middlewares(kw.get("middlewares"))
+    chain = (controller["chain"] if controller else []) + (kw.get("middlewares") or [])
+    check_order(chain, fn, functions, path, fn.lineno, diags)
     raw = request_parameter(fn)
     entries = bindings(kw.get("entries"))
     if not entries:
@@ -182,7 +242,9 @@ def build_spec(fn, cdec, path, diags, controller=None):
         "on_error": bindings(kw.get("on_error")),
         "pre": [ref_name(x) for x in kw.get("pre") or []],
         "post": [ref_name(x) for x in kw.get("post") or []],
-        "middlewares": [ref_name(x) for x in kw.get("middlewares") or []],
+        "middlewares": names,
+        "middleware_groups": groups,
+        "auth": ref_name(kw["auth"]) if kw.get("auth") else "",
         "then": [ref_name(x) for x in kw.get("then") or []],
         "isolation": kw.get("isolation") or "",
         "network": network_mode(kw.get("network")),
@@ -196,6 +258,7 @@ def build_spec(fn, cdec, path, diags, controller=None):
         spec["resources"]["max_concurrency"] = kw["concurrency"]
     if controller:
         spec["middlewares"] = controller["middlewares"] + spec["middlewares"]
+        spec["middleware_groups"] = controller["groups"] + spec["middleware_groups"]
         spec["pre"] = controller["pre"] + spec["pre"]
         for key in ("isolation", "network", "optimize"):
             if not spec[key]:
@@ -212,16 +275,20 @@ def analyze_file(path, rel, controllers, diags):
         diags.append({"severity": "error", "code": "PY001", "message": f"syntax error: {e.msg}",
                       "file": rel, "line": e.lineno or 0})
         return
+    functions = {n.name: n for n in tree.body if is_function(n)}
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             cdec = next((d for d in (decorator_call(x, "cactuize_controller") for x in node.decorator_list) if d), None)
             if cdec is None:
                 continue
             kw = kwargs_of(cdec, diags, rel)
+            names, groups = middlewares(kw.get("middlewares"))
             ctl = {
                 "name": node.name,
                 "prefix": kw.get("prefix") or node.name.lower(),
-                "middlewares": [ref_name(x) for x in kw.get("middlewares") or []],
+                "middlewares": names,
+                "groups": groups,
+                "chain": kw.get("middlewares") or [],
                 "pre": [ref_name(x) for x in kw.get("pre") or []],
                 "isolation": kw.get("isolation") or "",
                 "network": network_mode(kw.get("network")),
@@ -230,16 +297,16 @@ def analyze_file(path, rel, controllers, diags):
                 "children": [],
             }
             for m in node.body:
-                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if is_function(m):
                     d = next((x for x in (decorator_call(y, "cactuize") for y in m.decorator_list) if x), None)
                     if d is not None:
-                        ctl["children"].append(build_spec(m, d, rel, diags, ctl))
+                        ctl["children"].append(build_spec(m, d, rel, diags, functions, ctl))
             out = {k: ctl[k] for k in ("name", "prefix", "middlewares", "pre", "children")}
             controllers.append(out)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        elif is_function(node):
             d = next((x for x in (decorator_call(y, "cactuize") for y in node.decorator_list) if x), None)
             if d is not None:
-                controllers.append({"name": "", "children": [build_spec(node, d, rel, diags)]})
+                controllers.append({"name": "", "children": [build_spec(node, d, rel, diags, functions)]})
 
 
 def main():

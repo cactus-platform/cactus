@@ -3,6 +3,8 @@ package pyanalyzer
 import (
 	"context"
 	"os/exec"
+	"reflect"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -87,5 +89,49 @@ func TestSyntaxErrorBecomesDiagnostic(t *testing.T) {
 	res, err := Analyzer{}.Analyze(context.Background(), fstest.MapFS{"a.py": {Data: []byte("def (:\n")}}, ".")
 	if err != nil || len(res.Diagnostics) != 1 || res.Diagnostics[0].Code != "PY001" {
 		t.Fatalf("got %+v, %v", res, err)
+	}
+}
+
+func TestMiddlewares(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	const header = "from cactuskit import *\ndef a(r, next): ...\nasync def b(r, next): ...\ndef c(r): ...\nasync def d(r): ...\n"
+	analyze := func(src string) (names []string, groups [][]string, auth, code string) {
+		t.Helper()
+		res, err := Analyzer{}.Analyze(context.Background(), fstest.MapFS{"a.py": {Data: []byte(header + src)}}, ".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var codes []string
+		for _, d := range res.Diagnostics {
+			codes = append(codes, d.Code)
+		}
+		f := res.Functions()[0]
+		return f.Middlewares, f.MiddlewareGroups, f.Auth, strings.Join(codes, ",")
+	}
+
+	names, groups, auth, code := analyze("@cactuize(auth=check, middlewares=[parallel(c, d), 'x', b])\nasync def fn(): ...\n")
+	if !reflect.DeepEqual(names, []string{"c", "d", "x", "b"}) || !reflect.DeepEqual(groups, [][]string{{"c", "d"}}) || auth != "check" || code != "" {
+		t.Fatalf("%v %v %q %q", names, groups, auth, code)
+	}
+	names, groups, _, code = analyze("@cactuize_controller(middlewares=[parallel(c)])\nclass C:\n  @cactuize(middlewares=[a])\n  def fn(self): ...\n")
+	if !reflect.DeepEqual(names, []string{"c", "a"}) || len(groups) != 1 || code != "" {
+		t.Fatalf("controller: %v %v %q", names, groups, code)
+	}
+	for src, want := range map[string]string{
+		"@cactuize(middlewares=[a])\nasync def fn(): ...\n":               "PY003", // sync around an async function
+		"@cactuize(middlewares=[a, b])\ndef fn(): ...\n":                  "PY003", // sync around an async middleware
+		"@cactuize(middlewares=[a, parallel(d)])\ndef fn(): ...\n":        "PY003",
+		"@cactuize(middlewares=[b, parallel(c), a])\ndef fn(): ...\n":     "",
+		"@cactuize(middlewares=[parallel(c)])\nasync def fn(): ...\n":     "",
+		"@cactuize(middlewares=CHAIN)\ndef fn(): ...\n":                   "PY002",
+		"@cactuize(middlewares=[lambda r, n: n(r)])\ndef fn(): ...\n":     "PY002",
+		"@cactuize(middlewares=[parallel(parallel(c))])\ndef fn(): ...\n": "PY002",
+		"@cactuize(auth=lambda: True)\ndef fn(): ...\n":                   "",
+	} {
+		if _, _, _, code := analyze(src); code != want {
+			t.Errorf("%q: diagnostics %q, want %q", src, code, want)
+		}
 	}
 }
