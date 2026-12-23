@@ -8,6 +8,7 @@ data:
   CMAESTRO_SQL_PORT: "5432"
   CMAESTRO_SQL_DATABASE: cmaestro # POSTGRES_DB of cmaestro-setup/postgres
   CMAESTRO_KEYVAL_ENDPOINT: redis-headless.cmaestro-db.svc:6379
+  CMAESTRO_STORE_ENDPOINT: store.cmaestro-db.svc:6379
   CMAESTRO_ARTIFACT_ENDPOINT: http://seaweedfs-s3.cmaestro-db.svc:8333
 
   # Function instances run as pods (see ../functions); images are built by ../builder.

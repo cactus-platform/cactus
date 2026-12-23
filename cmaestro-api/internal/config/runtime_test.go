@@ -23,3 +23,20 @@ func TestDatabaseNameDefaultsAndCanBeOverridden(t *testing.T) {
 		t.Fatalf("%+v %v", rc, err)
 	}
 }
+
+func TestStoreIsOptional(t *testing.T) {
+	setRequired(t)
+	rc, err := Load().ResolveRuntime()
+	if err != nil || rc.Store.Endpoint != "" {
+		t.Fatalf("%+v %v", rc, err)
+	}
+	t.Setenv("CMAESTRO_STORE_ENDPOINT", "store:6379")
+	t.Setenv("CMAESTRO_STORE_TIMEOUT", "100ms")
+	if rc, err = Load().ResolveRuntime(); err != nil || rc.Store.Endpoint != "store:6379" || rc.Store.Timeout.Milliseconds() != 100 {
+		t.Fatalf("%+v %v", rc, err)
+	}
+	t.Setenv("CMAESTRO_STORE_TIMEOUT", "soon")
+	if _, err = Load().ResolveRuntime(); err == nil {
+		t.Fatal("a timeout that cannot be read must stop the API")
+	}
+}

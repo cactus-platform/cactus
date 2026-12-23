@@ -54,6 +54,7 @@ log "starting infrastructure"
 compose up -d >/dev/null 2>&1 || fail "could not start the infrastructure (is the portless proxy running? portless proxy start)"
 wait_for postgres compose exec -T postgres pg_isready -U smoke
 wait_for redis compose exec -T redis redis-cli ping
+wait_for store compose exec -T store redis-cli ping
 wait_for seaweedfs curl -sf -o /dev/null "$S3/"
 wait_for registry curl -sf "http://127.0.0.1:15000/v2/"
 wait_for openbao curl -sf "$BAO/v1/sys/health"
@@ -72,6 +73,7 @@ log "building and starting the API"
   export CMAESTRO_ARTIFACT_ENDPOINT="$S3" CMAESTRO_ARTIFACT_ACCESS_KEY=smoke CMAESTRO_ARTIFACT_SECRET_KEY=smoke
   export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=15432 CMAESTRO_SQL_USER=smoke CMAESTRO_SQL_PASSWD=smoke
   export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:16379 CMAESTRO_KEYVAL_USERNAME=smoke CMAESTRO_KEYVAL_PASSWORD=smoke
+  export CMAESTRO_STORE_ENDPOINT=127.0.0.1:16380
   export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000
   export CMAESTRO_OPENBAO_ADDR="$BAO" CMAESTRO_ADMIN_TOKEN="$ADMIN" CMAESTRO_GITHUB_API="$GITHUB" CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
   export CMAESTRO_PASS_KEY="smoke-pass-key-$$-0123456789abcdef0123456789"

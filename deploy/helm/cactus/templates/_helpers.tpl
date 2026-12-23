@@ -35,7 +35,7 @@ helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version | replace 
 {{- get $data .key | default (randAlphaNum (int .len) | b64enc) -}}
 {{- end -}}
 
-{{/* Secret holding admin-token, postgres-password, s3-access-key and s3-secret-key */}}
+{{/* Secret holding admin-token, postgres-password, store-password, s3-access-key and s3-secret-key */}}
 {{- define "cactus.credentials" -}}
 {{- default (printf "%s-credentials" (include "cactus.fullname" .)) .Values.credentials.existingSecret -}}
 {{- end -}}
@@ -54,6 +54,11 @@ helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version | replace 
 {{- define "cactus.keyval.endpoint" -}}
 {{- if .Values.redis.enabled -}}{{ include "cactus.fullname" . }}-redis:6379
 {{- else -}}{{ required "redis.external.endpoint is required when redis.enabled=false" .Values.redis.external.endpoint }}{{- end -}}
+{{- end -}}
+
+{{- define "cactus.store.endpoint" -}}
+{{- if .Values.store.enabled -}}{{ include "cactus.fullname" . }}-store:6379
+{{- else -}}{{ required "store.external.endpoint is required when store.enabled=false" .Values.store.external.endpoint }}{{- end -}}
 {{- end -}}
 
 {{- define "cactus.s3.endpoint" -}}

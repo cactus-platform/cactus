@@ -6,12 +6,23 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type RuntimeConfig struct {
 	Artifact ArtifactRuntimeConfig
 	SQL      SQLRuntimeConfig
 	KeyVal   KeyValRuntimeConfig
+	Store    StoreRuntimeConfig
+}
+
+// StoreRuntimeConfig is the Redis of cached replies, sessions and settings. It is
+// optional: without it nothing is cached, settings are read from the database,
+// and WebSocket functions that are not stateful cannot be called.
+type StoreRuntimeConfig struct {
+	Endpoint string
+	Password string
+	Timeout  time.Duration
 }
 
 type ArtifactRuntimeConfig struct {
@@ -103,7 +114,15 @@ func (c *StaticConfig) ResolveRuntime() (*RuntimeConfig, error) {
 		return nil, err
 	}
 
+	store := StoreRuntimeConfig{Endpoint: strings.TrimSpace(os.Getenv("CMAESTRO_STORE_ENDPOINT")), Password: os.Getenv("CMAESTRO_STORE_PASSWORD")}
+	if v := os.Getenv("CMAESTRO_STORE_TIMEOUT"); v != "" {
+		if store.Timeout, err = time.ParseDuration(v); err != nil || store.Timeout <= 0 {
+			return nil, fmt.Errorf("CMAESTRO_STORE_TIMEOUT %q is not a positive duration such as 250ms", v)
+		}
+	}
+
 	return &RuntimeConfig{
+		Store: store,
 		Artifact: ArtifactRuntimeConfig{
 			Endpoint:   artifactEndpoint,
 			AccessKey:  artifactAccessKey,

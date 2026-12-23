@@ -36,6 +36,14 @@
         "host": { "type": "string" }
       }
     },
+    "store": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "memory": { "type": "string", "pattern": "^[0-9]+(kb|mb|gb)$" },
+        "timeout": { "type": "string", "pattern": "^[0-9]+(ms|s)$" }
+      }
+    },
     "registry": {
       "type": "object",
       "properties": {

@@ -13,6 +13,10 @@ services:
   redis:
     image: redis:7-alpine
     ports: ["16379:6379"]
+  store:
+    image: redis:7-alpine
+    command: redis-server --maxmemory 64mb --maxmemory-policy volatile-lru --save "" --appendonly no
+    ports: ["16380:6379"]
   seaweedfs:
     image: chrislusf/seaweedfs:latest
     command: server -s3 -dir=/data -ip.bind=0.0.0.0

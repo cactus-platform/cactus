@@ -3,7 +3,7 @@
 Order matters; everything is idempotent.
 
 ```sh
-kubectl apply -f postgres/ -f redis/ -f seaweedfs/ -f openbao/   # data services (see each folder)
+kubectl apply -f postgres/ -f redis/ -f store/ -f seaweedfs/ -f openbao/   # data services (see each folder)
 registry/registry-secrets.sh && kubectl apply -f registry/       # image registry, stored in SeaweedFS
 kubectl apply -f api/namespace.yaml -f functions/ -f builder/    # namespaces, RBAC, function pods, builder
 openbao/openbao-init.sh                                          # once
