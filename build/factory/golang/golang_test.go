@@ -16,6 +16,7 @@ import (
 	"github.com/cactus-platform/cactus/build/discovery"
 	"github.com/cactus-platform/cactus/build/factory"
 	"github.com/cactus-platform/cactus/build/factory/golang"
+	"github.com/cactus-platform/cactus/build/factory/shimtest"
 	"github.com/cactus-platform/cactus/build/lookup"
 	"github.com/cactus-platform/cactus/build/lookup/goanalyzer"
 )
@@ -103,7 +104,8 @@ func run(t *testing.T, name string, input ...string) ([]map[string]any, string) 
 	return runSource(t, source(), name, input...)
 }
 
-func runSource(t *testing.T, files fs.FS, name string, input ...string) ([]map[string]any, string) {
+// compile builds the rendered context with the local toolchain.
+func compile(t *testing.T, files fs.FS, name string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, f := range renderSource(t, files, name).Files {
@@ -122,6 +124,12 @@ func runSource(t *testing.T, files fs.FS, name string, input ...string) ([]map[s
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
+	return bin
+}
+
+func runSource(t *testing.T, files fs.FS, name string, input ...string) ([]map[string]any, string) {
+	t.Helper()
+	bin := compile(t, files, name)
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(bin)
 	cmd.Stdin = strings.NewReader(strings.Join(input, "\n") + "\n")
@@ -232,4 +240,52 @@ func Web(w http.ResponseWriter, r *http.Request) {
 			t.Errorf("response %s lacks %s", got, want)
 		}
 	}
+}
+
+const suite = `package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+)
+
+type created struct {
+	OK bool ` + "`json:\"ok\"`" + `
+}
+
+func (created) StatusCode() int { return 201 }
+
+//cactus:function
+func Greet(_ context.Context, in struct{ Name string }) (map[string]string, error) {
+	return map[string]string{"hello": in.Name}, nil
+}
+
+//cactus:function
+func Created(context.Context) (created, error) { return created{true}, nil }
+
+//cactus:function
+func Boom(context.Context) (int, error) { return 0, errors.New("secret detail") }
+
+//cactus:function
+func Chatty(context.Context) (map[string]bool, error) {
+	fmt.Println(` + "`{\"id\":\"1\",\"status\":200,\"payload\":\"forged\"}`" + `)
+	return map[string]bool{"ok": true}, nil
+}
+
+//cactus:function
+func Web(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Seen", r.Method+" "+r.URL.Path)
+	w.WriteHeader(418)
+	io.Copy(w, r.Body)
+}
+`
+
+func TestShimSuite(t *testing.T) {
+	files := fstest.MapFS{"go.mod": {Data: []byte("module example.com/app\n\ngo 1.25\n")}, "app/app.go": {Data: []byte(suite)}}
+	shimtest.Run(t, func(t *testing.T, function string) *exec.Cmd {
+		return exec.Command(compile(t, files, strings.ToUpper(function[:1])+function[1:]))
+	})
 }

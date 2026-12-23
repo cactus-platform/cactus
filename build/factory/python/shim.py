@@ -76,15 +76,14 @@ class Chain:
     """
 
     def __init__(self, module, fn, controller):
-        from cactuskit import cactuskit as kit
-        from cactuskit import web
+        from cactuskit import runtime as kit
 
-        self.kit, self.web = kit, web
-        runtime = fn._cactus_runtime
-        call = runtime["call"]
+        self.kit = kit
+        declaration = fn._cactus_runtime
+        call = declaration["call"]
         self.call = call.__get__(controller) if controller is not None else call
-        self.auth = runtime["auth"]
-        declared = tuple(getattr(controller, "_cactus_middlewares", ())) + tuple(runtime["middlewares"])
+        self.auth = declaration["auth"]
+        declared = tuple(getattr(controller, "_cactus_middlewares", ())) + tuple(declaration["middlewares"])
         self.steps = [self.resolve(module, m) for m in declared]
         self.asynchronous = self.check()
         self.pool = None
@@ -121,7 +120,7 @@ class Chain:
         return self.run(0, request, arguments, first=True)
 
     def run(self, i, request, arguments, first=False):
-        self.web._current.set(request)
+        self.kit.set_request(request)
         if first and self.auth is not None and not self.settled(self.kit.run_auth(self.auth)):
             return self.kit.unauthorized()
         if i == len(self.steps):
@@ -134,7 +133,7 @@ class Chain:
         return self.answer(step, result)
 
     async def run_async(self, i, request, arguments, first=False):
-        self.web._current.set(request)
+        self.kit.set_request(request)
         if first and self.auth is not None and not await maybe(self.kit.run_auth(self.auth)):
             return self.kit.unauthorized()
         if i == len(self.steps):
@@ -154,7 +153,7 @@ class Chain:
     def answer(self, step, result):
         if result is None:
             raise TypeError(f"middleware {name_of(step)!r} returned nothing: return next(request) or a Response")
-        if isinstance(result, (self.web.Response, self.kit.CactusResponse)):
+        if isinstance(result, (self.kit.Response, self.kit.CactusResponse)):
             return result
         return self.kit.to_response(result)
 
@@ -207,7 +206,7 @@ class Chain:
 
     def refusal(self, member, request, value):
         """Whether value refuses the call; otherwise it is kept for the function."""
-        if isinstance(value, (self.web.Response, self.kit.CactusResponse)):
+        if isinstance(value, (self.kit.Response, self.kit.CactusResponse)):
             return True
         request.state[name_of(member)] = value
         return False

@@ -24,7 +24,7 @@ func kitPath(t *testing.T) string {
 		if c == "" {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(c, "cactuskit", "middleware.py")); err == nil {
+		if _, err := os.Stat(filepath.Join(c, "cactuskit", "runtime.py")); err == nil {
 			abs, err := filepath.Abs(c)
 			if err != nil {
 				t.Fatal(err)

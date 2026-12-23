@@ -71,7 +71,8 @@ func (Analyzer) Analyze(ctx context.Context, fsys fs.FS, root string) (lookup.Re
 		if err != nil {
 			return err
 		}
-		analyzeFile(strings.TrimPrefix(strings.TrimPrefix(p, root), "/"), src, seen, &res)
+		analyzeFile(strings.TrimPrefix(strings.TrimPrefix(p, root), "/"), src,
+			func() map[string]*ast.StructType { return structs(fsys, path.Dir(p)) }, seen, &res)
 		return nil
 	})
 	return res, err
@@ -86,7 +87,7 @@ func ignored(fsys fs.FS, p, name string) bool {
 	return err == nil
 }
 
-func analyzeFile(rel string, src []byte, seen map[string]string, res *lookup.Result) {
+func analyzeFile(rel string, src []byte, siblings func() map[string]*ast.StructType, seen map[string]string, res *lookup.Result) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, rel, src, parser.ParseComments)
 	if err != nil {
@@ -130,6 +131,9 @@ func analyzeFile(rel string, src []byte, seen map[string]string, res *lookup.Res
 			}
 			seen[strings.ToLower(name)] = rel
 			spec.Name, spec.File, spec.Line = name, rel, line
+			if !IsHandler(file, fn.Type) {
+				spec.Args = arguments(fn.Type, siblings)
+			}
 			res.Controllers = append(res.Controllers, lookup.Controller{Children: []lookup.Spec{spec}})
 		}
 	}
