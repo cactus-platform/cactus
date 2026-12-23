@@ -44,5 +44,31 @@ _Avoid_: worker, replica
 An Instance kept alive so that calls do not wait for a cold start.
 _Avoid_: prewarmed, provisioned
 
+**Identity**:
+Who is asking: a user, an API token, or a Function in one environment.
+_Avoid_: principal, account
+
+**Scope**:
+An action a Function asks to be allowed, and the resource it applies to.
+_Avoid_: permission, grant
+
+**Limit**:
+The most that the Functions of a project can be allowed, whatever their Scopes. An admin sets it.
+_Avoid_: boundary, quota
+
+**Role**:
+A named set of actions. A role assignment gives it to a user or a group, on a resource.
+
+**Visibility**:
+Who may call a Function: anyone, its project, no Function, or those that a pattern matches.
+
+**Pass**:
+Short-lived proof of which Function is calling and, if there is one, for which user.
+_Avoid_: delegated token, session
+
+**Attribute**:
+Information on a Function, for an outside project, that Cactus stores and does not interpret.
+_Avoid_: label, tag, annotation
+
 **Node.js**:
 The language runtime, always written in full. A "node" is a Kubernetes node.
