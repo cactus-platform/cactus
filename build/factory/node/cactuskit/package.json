@@ -1,0 +1,38 @@
+{
+  "name": "cactuskit",
+  "version": "0.1.0",
+  "description": "Declare Node.js functions for the Cactus platform",
+  "license": "MIT",
+  "author": "qerdinger",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/qerdinger/cactuskit.git",
+    "directory": "node"
+  },
+  "homepage": "https://github.com/qerdinger/cactuskit/blob/main/docs/node.md",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc -p tsconfig.json",
+    "test": "node --test \"test/*.test.ts\"",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

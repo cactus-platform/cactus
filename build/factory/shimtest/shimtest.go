@@ -113,6 +113,8 @@ func Run(t *testing.T, command Command) {
 		want(t, s.send(`{"id":"1","payload":{"name":"ada"}}`), "1", 200, `{"hello":"ada"}`)
 		want(t, s.send(`{"id":"2","payload":{"name":"body"},"params":{"name":"path"}}`), "2", 200, `{"hello":"path"}`)
 		want(t, s.send(`{"id":"3","payload":{"name":"é😀"},"future_field":{"a":1}}`), "3", 200, `{"hello":"é😀"}`)
+		// U+2028 ends a line for some readers, but not in this protocol.
+		want(t, s.send("{\"id\":\"4\",\"payload\":{\"name\":\"a\u2028b\"}}"), "4", 200, `{"hello":"a\u2028b"}`)
 		s.end()
 	})
 	t.Run("ping", func(t *testing.T) {
