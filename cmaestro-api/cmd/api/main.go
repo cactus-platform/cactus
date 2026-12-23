@@ -60,7 +60,7 @@ func main() {
 	// All these previous methods could be authenticated and authorised (feature available later)
 	// ******************************************************************************************
 
-	if err := serve(ctx, &http.Server{Addr: listenAddr(), Handler: r}); err != nil {
+	if err := serve(ctx, &http.Server{Addr: listenAddr(), Handler: r}, app.Services.Sockets.Close); err != nil {
 		log.Print(err)
 	}
 	// Stops the function instances: pods in particular outlive this process.
@@ -74,8 +74,9 @@ func main() {
 const drainTimeout = 15 * time.Second
 
 // serve runs srv until it fails or the process is told to stop (SIGTERM, ^C),
-// then lets the calls in progress finish.
-func serve(ctx context.Context, srv *http.Server) error {
+// then lets the calls in progress finish. hangUp ends the WebSockets meanwhile, which
+// srv knows nothing about.
+func serve(ctx context.Context, srv *http.Server, hangUp func(context.Context)) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	failed := make(chan error, 1)
@@ -89,7 +90,11 @@ func serve(ctx context.Context, srv *http.Server) error {
 	log.Print("shutting down")
 	drain, cancel := context.WithTimeout(context.Background(), drainTimeout)
 	defer cancel()
-	return srv.Shutdown(drain)
+	done := make(chan struct{})
+	go func() { hangUp(drain); close(done) }()
+	err := srv.Shutdown(drain)
+	<-done
+	return err
 }
 
 // note: v1.UsersList handles the `/api/v1/users` route

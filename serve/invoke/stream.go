@@ -54,3 +54,30 @@ func (i *Invoker) letGo(held map[string]int, key string) {
 		delete(held, key)
 	}
 }
+
+// SocketRoute is the function behind the path of a WebSocket.
+type SocketRoute struct {
+	Function string
+	Stateful bool
+}
+
+// SocketRoute finds the WebSocket function that the caller of req may connect to.
+// Without one the request is an ordinary one, whose answer says why.
+func (i *Invoker) SocketRoute(ctx context.Context, req Request) (SocketRoute, bool) {
+	alias, release, err := i.Aliases.Lookup(ctx, req.Project, req.Alias)
+	if err != nil {
+		return SocketRoute{}, false
+	}
+	table, err := i.table(ctx, release)
+	if err != nil {
+		return SocketRoute{}, false
+	}
+	m := table.Match(endpoint.MethodWebSocket, req.Path)
+	if m.Route == nil {
+		return SocketRoute{}, false
+	}
+	if d, err := i.decide(ctx, req, alias, m.Route.Target); err != nil || !d.Allowed {
+		return SocketRoute{}, false
+	}
+	return SocketRoute{Function: m.Route.Target.Spec.Name, Stateful: m.Route.Target.Spec.Stateful}, true
+}

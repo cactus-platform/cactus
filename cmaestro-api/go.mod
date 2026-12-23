@@ -20,7 +20,10 @@ require (
 	github.com/cactus-platform/cactus/secrets v0.0.0-20261205082151-9a45c4faca24
 )
 
-require github.com/yuin/gopher-lua v1.1.1 // indirect
+require (
+	github.com/coder/websocket v1.8.17 // indirect
+	github.com/yuin/gopher-lua v1.1.1 // indirect
+)
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.45.1 // indirect

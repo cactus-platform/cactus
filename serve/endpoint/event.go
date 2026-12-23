@@ -39,6 +39,8 @@ type Event struct {
 	// Stream, when set, receives a reply that the function sends in parts. Without
 	// one, the shim collects the parts.
 	Stream Stream `json:"-"`
+	// Socket, when set, is the connection that the call serves.
+	Socket Socket `json:"-"`
 }
 
 // Stream receives a reply while a function writes it. An error ends the call.
@@ -88,6 +90,12 @@ type Result struct {
 	Error   *Error          `json:"error,omitempty"`
 	// HTTP, when set, is written to the client instead of Payload.
 	HTTP *HTTPResponse `json:"http,omitempty"`
+	// Session, Data and Close only come from WebSocket functions: the session when
+	// the call changed it, a binary message instead of Payload, and the wish to end
+	// the connection.
+	Session json.RawMessage `json:"session,omitempty"`
+	Data    *[]byte         `json:"data,omitempty"`
+	Close   *Close          `json:"close,omitempty"`
 	// Streamed says that the reply, or its beginning, went to Event.Stream.
 	Streamed bool `json:"-"`
 }

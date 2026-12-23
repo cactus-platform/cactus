@@ -8,6 +8,7 @@ import (
 	"cmaestro-api/internal/ingest"
 	"cmaestro-api/internal/people"
 	"cmaestro-api/internal/replies"
+	"cmaestro-api/internal/sessions"
 	"cmaestro-api/internal/settings"
 	"context"
 	"crypto/rand"
@@ -56,6 +57,8 @@ type Services struct {
 	Ingestor *ingest.Runner
 	// Invoker serves function invocations through the gateway.
 	Invoker *invoke.Invoker
+	// Sockets are the open WebSockets.
+	Sockets *gateway.Sockets
 	// Logs is the bus function output flows through, read by the live-tail endpoint.
 	Logs telemetry.Bus
 	// Hooks receives git provider webhooks.
@@ -80,6 +83,19 @@ type Services struct {
 func (s *Services) Close() error {
 	s.close()
 	return nil
+}
+
+// openSockets prepares the store for the sessions of WebSockets. Those of an API that
+// ran before are of no use: its connections are closed.
+func openSockets(ctx context.Context, conns *Connections) *gateway.Sockets {
+	if conns.Store == nil {
+		return &gateway.Sockets{}
+	}
+	kept := sessions.Store{Client: conns.Store}
+	if err := kept.Clear(ctx); err != nil {
+		log.Printf("WARNING: old sessions may be left in the store: %v", err)
+	}
+	return &gateway.Sockets{Sessions: kept}
 }
 
 // warmInterval is how often warm functions are checked: how soon a crashed
@@ -218,6 +234,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Repository: repositorySvc,
 		Ingest:     ingestSvc,
 		Invoker:    invoker,
+		Sockets:    openSockets(ctx, conns),
 		Logs:       logs,
 		Hooks: &hooks.Service{
 			Controllers: syncRegistry(),

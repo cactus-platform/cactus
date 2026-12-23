@@ -30,6 +30,8 @@ type Invoker interface {
 	Invoke(ctx context.Context, req invoke.Request) (invoke.Response, error)
 	// ReadSettings starts reading the settings of a project.
 	ReadSettings(ctx context.Context, project crn.CRN) func() (settings.Set, error)
+	// SocketRoute finds the WebSocket function a caller may connect to.
+	SocketRoute(ctx context.Context, req invoke.Request) (invoke.SocketRoute, bool)
 }
 
 // Handler turns HTTP requests into Events and Results back into responses.
@@ -40,6 +42,8 @@ type Handler struct {
 	// ProjectID finds a project by its name. It returns ErrNoProject for an
 	// unknown one. Needed for calls by name.
 	ProjectID func(ctx context.Context, name string) (string, error)
+	// Sockets are the open WebSockets. Without them no function can have one.
+	Sockets *Sockets
 }
 
 // ErrNoProject means that no project has a name.
@@ -63,6 +67,7 @@ func (h *Handler) Register(r chi.Router) {
 	r.HandleFunc("/run/{project}/preview/{owner}/{name}/{pr}/*", h.Serve)
 	r.HandleFunc("/run/{project}/{alias}", h.Serve)
 	r.HandleFunc("/run/{project}/{alias}/*", h.Serve)
+	h.registerConnections(r)
 }
 
 // aliasOf returns the alias a request addresses, or false for a malformed one.
@@ -105,9 +110,15 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.invoke(w, r, invoke.Request{
-		Project: ingest.ProjectCRN(project), Alias: alias, Method: r.Method, Path: "/" + chi.URLParam(r, "*"),
-	})
+	req := invoke.Request{Project: ingest.ProjectCRN(project), Alias: alias, Method: r.Method, Path: "/" + chi.URLParam(r, "*")}
+	if h.Sockets != nil && wantsSocket(r) {
+		req.Caller = auth.From(r.Context()).Caller()
+		if route, ok := h.Invoker.SocketRoute(r.Context(), req); ok {
+			h.connect(w, r, req, route)
+			return
+		}
+	}
+	h.invoke(w, r, req)
 }
 
 // Call handles a call of a function by its name. Whatever is missing, the answer
@@ -170,18 +181,11 @@ func (h *Handler) invoke(w http.ResponseWriter, r *http.Request, req invoke.Requ
 		writeError(w, status, code, msg)
 		return
 	}
-	headers := map[string]string{}
-	for k, v := range r.Header {
-		if len(v) > 0 {
-			headers[strings.ToLower(k)] = v[0]
-		}
-	}
-
 	req.Caller = auth.From(r.Context()).Caller()
 	req.Event = endpoint.Event{
 		Payload: payload,
 		HTTP:    &endpoint.HTTPRequest{Query: r.URL.RawQuery, Header: rawHeader(r), Body: body},
-		Headers: headers,
+		Headers: headersOf(r),
 		Debug:   r.Header.Get("X-Cactus-Debug") == "1",
 	}
 	ctx, cancel := context.WithCancel(r.Context())
@@ -205,6 +209,22 @@ func (h *Handler) invoke(w http.ResponseWriter, r *http.Request, req invoke.Requ
 		return
 	}
 
+	h.answer(w, r, req, resp)
+}
+
+// headersOf returns the first value of every header, by its name in lower case.
+func headersOf(r *http.Request) map[string]string {
+	headers := map[string]string{}
+	for k, v := range r.Header {
+		if len(v) > 0 {
+			headers[strings.ToLower(k)] = v[0]
+		}
+	}
+	return headers
+}
+
+// answer writes a reply that is complete.
+func (h *Handler) answer(w http.ResponseWriter, r *http.Request, req invoke.Request, resp invoke.Response) {
 	res := resp.Result
 	if resp.Cached != nil {
 		writeCached(w, r, res.ID, resp.Cached)
@@ -310,12 +330,16 @@ func withBody(r *http.Request, body []byte) ([]byte, json.RawMessage, int, strin
 	if len(strings.TrimSpace(string(body))) > 0 {
 		return body, json.RawMessage(body), 0, "", ""
 	}
+	b, _ := json.Marshal(queryOf(r))
+	return body, b, 0, "", ""
+}
+
+func queryOf(r *http.Request) map[string]string {
 	q := map[string]string{}
 	for k, v := range r.URL.Query() {
 		if len(v) > 0 {
 			q[k] = v[0]
 		}
 	}
-	b, _ := json.Marshal(q)
-	return body, b, 0, "", ""
+	return q
 }

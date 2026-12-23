@@ -29,6 +29,10 @@ type fakeInvoker struct {
 	set  settings.Set
 }
 
+func (f *fakeInvoker) SocketRoute(context.Context, invoke.Request) (invoke.SocketRoute, bool) {
+	return invoke.SocketRoute{}, false
+}
+
 func (f *fakeInvoker) ReadSettings(context.Context, crn.CRN) func() (settings.Set, error) {
 	return func() (settings.Set, error) { return f.set, nil }
 }

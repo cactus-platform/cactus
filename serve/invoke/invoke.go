@@ -126,6 +126,7 @@ type Invoker struct {
 	tables  map[crn.CRN]*endpoint.Table // releases are immutable, so tables are cacheable
 	limits  map[string]chan struct{}
 	streams map[string]int // open ones, by pool key
+	sockets map[string]int // connections of stateful functions, by pool key
 	// flights are the calls with a cached function that run now, by cache key.
 	flights map[string]*flight
 }
@@ -143,6 +144,9 @@ type Request struct {
 	Event    endpoint.Event
 	// Settings returns those of the project when the caller has read them already.
 	Settings func() (settings.Set, error)
+	// Payload, when set, replaces the one of Event. It is read as late as possible,
+	// so that loading it can go on in the meantime.
+	Payload func() (json.RawMessage, error)
 }
 
 // Response is the outcome of Invoke.
@@ -209,11 +213,17 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 		ev.ID = crn.NewUUID().String()
 	}
 	ev.Entry, ev.Alias, ev.Params = endpoint.EntryHTTP, req.Alias, m.Params
+	if m.Route.Method == endpoint.MethodWebSocket {
+		ev.Entry = endpoint.EntryWebSocket
+	}
 	var line endpoint.HTTPRequest
 	if ev.HTTP != nil {
 		line = *ev.HTTP
 	}
 	line.Method, line.Path, line.Raw = strings.ToUpper(req.Method), m.Path, m.Route.Raw
+	if ev.Entry == endpoint.EntryWebSocket {
+		line.Method = "GET" // what the client sent
+	}
 	if m.Route.Raw {
 		ev.Payload = nil
 	} else {
@@ -261,6 +271,19 @@ func (i *Invoker) run(ctx context.Context, c *call) (endpoint.Result, error) {
 		return fail(429, "too_many_requests", "function concurrency limit reached").Result, nil
 	}
 	defer release()
+	if ev.Socket != nil {
+		if !i.hold(&i.sockets, c.key, set.Int(settings.WebSocketMaxStateful)) {
+			return fail(429, "too_many_requests", "too many open connections of this function").Result, nil
+		}
+		defer i.letGo(i.sockets, c.key)
+	}
+	if req.Payload != nil {
+		var err error
+		if ev.Payload, err = req.Payload(); err != nil {
+			log.Printf("invoke: %s of %s: %v", target.Spec.Name, req.Project.ID, err)
+			return fail(503, "unavailable", "the input cannot be loaded").Result, nil
+		}
+	}
 
 	timeout := set.Duration(settings.CallTimeout)
 	if t := target.Spec.Resources.Timeout; t != "" {
@@ -285,7 +308,7 @@ func (i *Invoker) run(ctx context.Context, c *call) (endpoint.Result, error) {
 	}
 
 	var open *openStream
-	if ev.Stream != nil {
+	if ev.Stream != nil && ev.Socket == nil {
 		open = &openStream{Stream: ev.Stream, invoker: i, key: c.key, max: set.Int(settings.StreamMaxOpen)}
 		ev.Stream = open
 		defer open.done()
