@@ -2,11 +2,12 @@ package v1
 
 import (
 	"cmaestro-api/internal/api/v1/handlers/env"
+	"cmaestro-api/internal/api/v1/handlers/functions"
 	"cmaestro-api/internal/api/v1/handlers/hooks"
 	"cmaestro-api/internal/api/v1/handlers/logs"
+	"cmaestro-api/internal/api/v1/handlers/people"
 	"cmaestro-api/internal/api/v1/handlers/repositories"
 	"cmaestro-api/internal/api/v1/handlers/tokens"
-	"cmaestro-api/internal/api/v1/handlers/users"
 	"cmaestro-api/internal/bootstrap"
 
 	"github.com/go-chi/chi/v5"
@@ -14,8 +15,10 @@ import (
 
 // RegisterRoutes registers v1 routes onto the provided router.
 func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
-	r.Route("/users", func(r chi.Router) {
-		users.RegisterRoutes(r, app, basePath+"/users")
+	people.RegisterRoutes(r, app, basePath)
+
+	r.Route("/functions", func(r chi.Router) {
+		functions.RegisterRoutes(r, app, basePath+"/functions")
 	})
 
 	r.Route("/logs", func(r chi.Router) {

@@ -2,3 +2,10 @@ version: 1
 project: text-tools
 environments:
   prod: { branch: main }
+
+# Offered to assistants where Cactus MCPizer is installed and discovers this project.
+functions:
+  count:
+    attributes: { mcpizer.v1.tool: true, mcpizer.v1.read_only: true, mcpizer.v1.args.text: The text to count }
+  reverse:
+    attributes: { mcpizer.v1.tool: true, mcpizer.v1.read_only: true, mcpizer.v1.args.text: The text to reverse }

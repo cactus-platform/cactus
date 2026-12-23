@@ -21,3 +21,18 @@ func Create(_ context.Context, in struct {
 
 //cactus:function path=/{id} memory=512Mi timeout=10s
 func Item(_ context.Context, in *item) (*item, error) { return in, nil }
+
+// Counts characters, words and lines.
+//
+// A second paragraph.
+//
+//cactus:function visibility=project,tools/prod/mcp scopes=cactus.v1.project.get,cactus.role.viewer@shop network=cactus warm=0
+//cactus:attribute example.v1.tool=true
+//cactus:attribute example.v1.order=2
+//cactus:attribute example.v1.args.text=The text to measure
+//cactus:attribute owner.team=core
+func Described(_ context.Context, in struct {
+	Text string `json:"text"`
+}) (int, error) {
+	return len(in.Text), nil
+}

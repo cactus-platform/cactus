@@ -75,6 +75,9 @@ mkdir -p "$STATE"
 if [ ! -s "$STATE/admin-token" ]; then
   (umask 077 && openssl rand -hex 32 >"$STATE/admin-token")
 fi
+if [ ! -s "$STATE/pass-key" ]; then
+  (umask 077 && openssl rand -hex 32 >"$STATE/pass-key")
+fi
 
 export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=25432 CMAESTRO_SQL_USER=cactus CMAESTRO_SQL_PASSWD=cactus
 export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:26379 CMAESTRO_KEYVAL_USERNAME=default CMAESTRO_KEYVAL_PASSWORD=unused
@@ -83,7 +86,8 @@ export CMAESTRO_REGISTRY_ENDPOINT=localhost:5001
 export CMAESTRO_OPENBAO_ADDR="$BAO" CMAESTRO_OPENBAO_TOKEN=cactus-dev
 export CMAESTRO_SANDBOX=docker CMAESTRO_PUBLIC_URL="$API"
 CMAESTRO_ADMIN_TOKEN="$(cat "$STATE/admin-token")"
-export CMAESTRO_ADMIN_TOKEN
+CMAESTRO_PASS_KEY="$(cat "$STATE/pass-key")"
+export CMAESTRO_ADMIN_TOKEN CMAESTRO_PASS_KEY
 
 log "building the API"
 (cd "$ROOT/cmaestro-api" && go build -o "$STATE/api" ./cmd/api)
@@ -96,4 +100,6 @@ In another terminal, to use the CLI against it:
   (cd cli && go run ./cmd/cactus help)
 
 INFO
-portless api.cactus "$STATE/api"
+# Containers do not know the .localhost names, so functions reach the API by its port.
+# shellcheck disable=SC2016 # PORT is given by portless
+portless api.cactus sh -c 'CMAESTRO_FUNCTIONS_API="http://host.docker.internal:$PORT" exec "$0"' "$STATE/api"

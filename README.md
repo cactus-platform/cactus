@@ -33,8 +33,12 @@ functions:
 start. They are started when a release goes live, replaced when they die, and use their memory all
 the time. Tags and previews are not kept warm.
 
+Functions are public by default. `visibility: project`, `private` or a list of callers closes them, and
+`scopes` say what a function may do on Cactus. Users, groups and roles say what people may do. See
+[access control](docs/access.md).
+
 OpenBao runs in dev mode, so secrets set with `cactus env set` are lost when it restarts.
-The end-to-end test is `devtools/smoke/smoke.sh` (stop `run.sh` first).
+The end-to-end test is `devtools/smoke/smoke.sh`; it can run next to `run.sh`.
 
 ## Run it on Kubernetes
 

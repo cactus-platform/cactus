@@ -2,8 +2,8 @@
 package hooks
 
 import (
+	"cmaestro-api/internal/api/transport/http/docs"
 	"cmaestro-api/internal/api/transport/http/response"
-	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
 	"cmaestro-api/internal/hooks"
 	"encoding/json"
@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cmaestro-core/models"
 	coreRepositories "github.com/cactus-platform/cmaestro-core/repositories"
 	"github.com/go-chi/chi/v5"
@@ -29,18 +30,27 @@ type Handler struct {
 }
 
 // RegisterRoutes mounts the routes below /hooks.
-func RegisterRoutes(r chi.Router, app *bootstrap.App, _ string) {
+func RegisterRoutes(r chi.Router, app *bootstrap.App, base string) {
+	docs.Register("POST", base+"/{provider}", docs.RouteMeta{ID: "ReceiveWebhook", Summary: "Receive a signed webhook of a git provider",
+		Responses: map[string]docs.Response{"202": {Description: "Accepted"}, "401": {Description: "The signature is wrong"}}})
 	h := &Handler{Hooks: app.Services.Hooks, Bindings: app.Repositories.Binding, Projects: projects{app}}
 	r.Post("/{provider}", h.Receive)
 }
 
 // RegisterBindingRoutes mounts the routes below /bindings.
-func RegisterBindingRoutes(r chi.Router, app *bootstrap.App, _ string) {
+func RegisterBindingRoutes(r chi.Router, app *bootstrap.App, base string) {
+	text := docs.Schema{Type: "string"}
+	docs.Register("GET", base+"/{id}", docs.RouteMeta{ID: "GetBinding", Summary: "Get the git repository that deploys a project",
+		Responses: map[string]docs.Response{"200": {Description: "The repository"}, "404": {Description: "Not bound"}}})
+	docs.Register("PUT", base+"/{id}", docs.RouteMeta{ID: "SetBinding", Summary: "Bind a project to a git repository, so that pushes deploy it",
+		RequestBody: &docs.RequestBody{Required: true, Content: map[string]docs.Content{"application/json": {Schema: docs.Schema{Type: "object",
+			Required: []string{"provider", "owner", "name"}, Properties: map[string]docs.Schema{"provider": text, "owner": text, "name": text}}}}},
+		Responses: map[string]docs.Response{"200": {Description: "Bound"}}})
 	h := &Handler{Hooks: app.Services.Hooks, Bindings: app.Repositories.Binding, Projects: projects{app}}
 	g := app.Services.Guard
 	byID := func(r *http.Request) string { return chi.URLParam(r, "id") }
-	r.With(g.RequireProject(auth.ScopeDeploy, byID)).Get("/{id}", h.GetBinding)
-	r.With(g.RequireProject(auth.ScopeDeploy, byID)).Put("/{id}", h.PutBinding)
+	r.With(g.RequireProject(access.BindingGet, byID)).Get("/{id}", h.GetBinding)
+	r.With(g.RequireProject(access.BindingSet, byID)).Put("/{id}", h.PutBinding)
 }
 
 type projects struct{ app *bootstrap.App }

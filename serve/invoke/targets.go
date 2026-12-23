@@ -19,7 +19,7 @@ func (c CatalogTargets) Targets(ctx context.Context, rel catalog.Release) ([]end
 		if err != nil {
 			return nil, fmt.Errorf("release %s: version %s: %w", rel.ID, id, err)
 		}
-		out = append(out, endpoint.Target{Version: v.ID, Spec: v.Spec, Image: v.Image})
+		out = append(out, endpoint.Target{Version: v.ID, Function: v.Function, Spec: v.Spec, Image: v.Image})
 	}
 	return out, nil
 }

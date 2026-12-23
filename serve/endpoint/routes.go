@@ -1,6 +1,7 @@
 package endpoint
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -12,8 +13,10 @@ import (
 // Target is a function version that can serve routes.
 type Target struct {
 	Version crn.CRN
-	Spec    lookup.Spec
-	Image   string // image to run; empty for providers that do not use images
+	// Function stays the same across versions and renames.
+	Function crn.CRN
+	Spec     lookup.Spec
+	Image    string // image to run; empty for providers that do not use images
 }
 
 // Route is one compiled HTTP route.
@@ -105,6 +108,7 @@ type MatchResult struct {
 	Params  map[string]string
 	Path    string   // the request path below the function's route prefix
 	Allowed []string // methods that would match the path, set when Route is nil
+	Others  []Route  // the routes behind Allowed
 }
 
 // Match finds the route for method and path. When the path exists under other
@@ -112,6 +116,7 @@ type MatchResult struct {
 func (t *Table) Match(method, path string) MatchResult {
 	segs := split(normalize(path))
 	allowed := map[string]bool{}
+	var others []Route
 	for i := range t.routes {
 		r := &t.routes[i]
 		params, ok := matchSegments(r.segments, segs)
@@ -126,13 +131,14 @@ func (t *Table) Match(method, path string) MatchResult {
 			return MatchResult{Route: r, Params: params, Path: rest}
 		}
 		allowed[r.Method] = true
+		others = append(others, *r)
 	}
 	var m []string
 	for k := range allowed {
 		m = append(m, k)
 	}
 	sort.Strings(m)
-	return MatchResult{Allowed: m}
+	return MatchResult{Allowed: m, Others: others}
 }
 
 func matchSegments(pattern, path []string) (map[string]string, bool) {
@@ -218,4 +224,65 @@ func moreSpecific(a, b Route) bool {
 		return len(a.segments) > len(b.segments)
 	}
 	return a.Method != MethodAny && b.Method == MethodAny
+}
+
+// Function returns the route of a function called by its name: the first one it
+// declares, or nil.
+func (t *Table) Function(name string) *Route {
+	for i := range t.routes {
+		s := t.routes[i].Target.Spec
+		if s.Name != name {
+			continue
+		}
+		for _, e := range s.Entries {
+			if e.Kind != EntryHTTP {
+				continue
+			}
+			for j := range t.routes {
+				r := &t.routes[j]
+				if r.Target.Spec.Name == name && r.declaredBy(e.Params["method"], e.Params["path"]) {
+					return r
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Route) declaredBy(method, path string) bool {
+	if method == "" {
+		method = "GET"
+	}
+	prefix := r.Target.Spec.Prefix
+	if prefix == "" {
+		prefix = r.Target.Spec.Name
+	}
+	return r.Method == strings.ToUpper(method) && r.Pattern == normalize("/"+prefix+"/"+path)
+}
+
+// Fill builds the request of a call by name, taking the path parameters from the
+// input. It returns the name of a parameter that the input lacks.
+func (r *Route) Fill(input json.RawMessage) (m MatchResult, missing string) {
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(input, &fields) // an input that is no object has no parameters
+	path := make([]string, len(r.segments))
+	params := map[string]string{}
+	for i, s := range r.segments {
+		if !isParam(s) {
+			path[i] = s
+			continue
+		}
+		name := strings.TrimSuffix(s[1:len(s)-1], "...")
+		raw, ok := fields[name]
+		if !ok || string(raw) == "null" {
+			return MatchResult{Route: r}, name
+		}
+		value := string(raw)
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			value = text
+		}
+		path[i], params[name] = value, value
+	}
+	return MatchResult{Route: r, Params: params, Path: "/" + strings.Join(path[min(r.mount, len(path)):], "/")}, ""
 }

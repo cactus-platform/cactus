@@ -90,8 +90,8 @@ func TestKeepWarmFollowsTheRelease(t *testing.T) {
 
 type brokenAliases struct{}
 
-func (brokenAliases) Resolve(context.Context, crn.CRN, string) (catalog.Release, error) {
-	return catalog.Release{}, errors.New("database down")
+func (brokenAliases) Lookup(context.Context, crn.CRN, string) (catalog.Alias, catalog.Release, error) {
+	return catalog.Alias{}, catalog.Release{}, errors.New("database down")
 }
 
 func TestKeepWarmSurvivesAnOutage(t *testing.T) {

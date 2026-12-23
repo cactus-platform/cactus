@@ -76,6 +76,8 @@ func TestDiagnostics(t *testing.T) {
 		{"GO008", map[string]string{"a/a.go": head + ok, "b/b.go": head + ok}},
 		{"GO009", map[string]string{"a/a.go": head + " colour=red" + ok}},
 		{"GO009", map[string]string{"a/a.go": head + " method=FETCH" + ok}},
+		{"GO010", map[string]string{"a/a.go": head + "\n//cactus:attribute tool" + ok}},
+		{"GO010", map[string]string{"a/a.go": head + "\n//cactus:attribute a.x=1\n//cactus:attribute a.x=2" + ok}},
 	}
 	for _, tc := range tests {
 		_, codes := analyze(t, tc.files)

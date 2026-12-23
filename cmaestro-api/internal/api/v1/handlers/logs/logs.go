@@ -3,15 +3,19 @@
 package logs
 
 import (
-	"cmaestro-api/internal/auth"
+	"cmaestro-api/internal/api/transport/http/docs"
+	"cmaestro-api/internal/api/transport/http/response"
 	"cmaestro-api/internal/bootstrap"
 	"cmaestro-api/internal/ingest"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -29,9 +33,71 @@ type Handler struct {
 }
 
 // RegisterRoutes mounts GET /logs.
-func RegisterRoutes(r chi.Router, app *bootstrap.App, _ string) {
+func RegisterRoutes(r chi.Router, app *bootstrap.App, base string) {
 	h := &Handler{Bus: app.Services.Logs}
-	r.With(app.Services.Guard.RequireProject(auth.ScopeLogs, func(r *http.Request) string { return r.URL.Query().Get("project") })).Get("/", h.Stream)
+	allowed := app.Services.Guard.RequireOn(access.LogRead, resource)
+	r.With(allowed).Get("/", h.Stream)
+	r.With(allowed).Get("/lines", h.Lines)
+
+	filters := []docs.Query{
+		{Name: "project", Description: "id of a project; required unless you may read every log"},
+		{Name: "environment"}, {Name: "function"}, {Name: "invocation"},
+		{Name: "contains", Description: "text that the lines contain"},
+	}
+	docs.Register("GET", base, docs.RouteMeta{ID: "StreamLogs", Summary: "Follow the output of functions, as server-sent events",
+		Query: append(filters[:len(filters):len(filters)], docs.Query{Name: "backlog", Description: "how many past lines come first"}), Responses: map[string]docs.Response{"200": {Description: "A stream of log lines"}}})
+	docs.Register("GET", base+"/lines", docs.RouteMeta{ID: "ReadLogs", Summary: "Read the last lines that functions wrote",
+		Query: append(filters[:len(filters):len(filters)], docs.Query{Name: "limit", Description: "how many lines, 50 by default and 1000 at most"}), Responses: map[string]docs.Response{"200": {Description: "Log lines, oldest first"}}})
+}
+
+// resource is what a request asks the logs of. It matches the filter, so someone
+// with rights on one environment can read that one.
+func resource(r *http.Request) access.Resource {
+	q := r.URL.Query()
+	id, err := uuid.Parse(q.Get("project"))
+	if err != nil {
+		return access.Resource{}
+	}
+	return access.Resource{Project: id.String(), Environment: q.Get("environment"), Function: q.Get("function")}
+}
+
+func filter(q url.Values) (telemetry.Filter, error) {
+	var f telemetry.Filter
+	if p := q.Get("project"); p != "" {
+		id, err := uuid.Parse(p)
+		if err != nil {
+			return f, err
+		}
+		f.Project = ingest.ProjectCRN(id)
+	}
+	f.Environment, f.Function, f.Invocation, f.Contains = q.Get("environment"), q.Get("function"), q.Get("invocation"), q.Get("contains")
+	return f, nil
+}
+
+// Lines handles GET /logs/lines: the retained lines that match, without a stream.
+func (h *Handler) Lines(w http.ResponseWriter, r *http.Request) {
+	bad := func(msg string) {
+		response.Fail(w, response.APIError{Status: http.StatusBadRequest, Code: "invalid_request", Message: msg})
+	}
+	f, err := filter(r.URL.Query())
+	if err != nil {
+		bad("project must be a project id")
+		return
+	}
+	limit := defaultBacklog
+	if s := r.URL.Query().Get("limit"); s != "" {
+		if limit, err = strconv.Atoi(s); err != nil || limit < 1 {
+			bad("limit must be a positive number")
+			return
+		}
+	}
+	lines, err := h.Bus.Recent(r.Context(), f, min(limit, maxBacklog))
+	if err != nil {
+		log.Printf("logs: %v", err)
+		response.Fail(w, response.ErrInternalServer)
+		return
+	}
+	response.OK(w, lines)
 }
 
 // Stream handles GET /logs?project=<uuid>&function=&invocation=&contains=&backlog=
@@ -39,16 +105,11 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, _ string) {
 // exactly the lines it missed (within the retained history).
 func (h *Handler) Stream(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	var f telemetry.Filter
-	if p := q.Get("project"); p != "" {
-		id, err := uuid.Parse(p)
-		if err != nil {
-			http.Error(w, "invalid project", http.StatusBadRequest)
-			return
-		}
-		f.Project = ingest.ProjectCRN(id)
+	f, err := filter(q)
+	if err != nil {
+		http.Error(w, "invalid project", http.StatusBadRequest)
+		return
 	}
-	f.Function, f.Invocation, f.Contains = q.Get("function"), q.Get("invocation"), q.Get("contains")
 
 	sub := telemetry.Subscription{Filter: f, Backlog: defaultBacklog}
 	if b := q.Get("backlog"); b != "" {

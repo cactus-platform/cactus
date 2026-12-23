@@ -2,12 +2,13 @@ package repositories
 
 import (
 	"cmaestro-api/internal/api/transport/http/docs"
-	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
 	"mime"
 	"net/http"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 )
 
 func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
@@ -16,19 +17,19 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 	g := app.Services.Guard
 
 	docs.Register("GET", basePath, docs.RouteMeta{
-		Summary: "List repositories",
+		ID: "ListProjects", Summary: "List the projects that you may see",
 		Responses: map[string]docs.Response{
 			"200": {
-				Description: "Repository names",
+				Description: "Projects",
 				Content: map[string]docs.Content{
-					"application/json": {Schema: docs.Schema{Type: "array", Items: &docs.Schema{Type: "string"}}},
+					"application/json": {Schema: docs.Schema{Type: "array", Items: &docs.Schema{Type: "object"}}},
 				},
 			},
 		},
 	})
 
 	docs.Register("POST", basePath, docs.RouteMeta{
-		Summary: "Create a project: upload code (multipart), or create it empty (JSON)",
+		ID: "CreateProject", Summary: "Create a project: upload code (multipart), or create it empty (JSON)",
 		RequestBody: &docs.RequestBody{
 			Required: true,
 			Content: map[string]docs.Content{
@@ -64,16 +65,16 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 	})
 
 	docs.Register("GET", basePath+"/{id}", docs.RouteMeta{
-		Summary: "Get a repository artifact",
+		ID: "GetProject", Summary: "Get a project and its build status",
 		Responses: map[string]docs.Response{
-			"200": {Description: "Repository artifact"},
+			"200": {Description: "The project"},
 			"400": {Description: "Invalid repository ID"},
 			"404": {Description: "Repository not found"},
 		},
 	})
 
 	docs.Register("PATCH", basePath+"/{id}", docs.RouteMeta{
-		Summary:     "Rename a project",
+		ID: "UpdateProject", Summary: "Rename a project",
 		RequestBody: &docs.RequestBody{Required: true, Content: map[string]docs.Content{"application/json": {Schema: nameSchema}}},
 		Responses: map[string]docs.Response{
 			"200": {Description: "Project renamed"},
@@ -83,7 +84,8 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 	})
 
 	docs.Register("DELETE", basePath+"/{id}", docs.RouteMeta{
-		Summary: "Delete a project and everything it owns (admin; ?force=true during a build)",
+		ID: "DeleteProject", Summary: "Delete a project and everything it owns",
+		Query: []docs.Query{{Name: "force", Description: "true: also while a build is running"}},
 		Responses: map[string]docs.Response{
 			"200": {Description: "Project deleted"},
 			"404": {Description: "Repository not found"},
@@ -92,19 +94,31 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 	})
 
 	docs.Register("GET", basePath+"/{id}/environments", docs.RouteMeta{
-		Summary: "List the environments of a project and their functions",
+		ID: "ListEnvironments", Summary: "List the environments of a project and their functions",
 		Responses: map[string]docs.Response{
 			"200": {Description: "Environments, tags and previews"},
 			"404": {Description: "Repository not found"},
 		},
 	})
 
-	r.With(g.Require(auth.ScopeDeploy)).Get("/", h.List)
-	r.With(g.RequireProject(auth.ScopeDeploy, idParam)).Get("/{id}", h.Get)
-	r.With(g.RequireScope(auth.ScopeDeploy)).Post("/", byContentType(p.CreateEmpty, h.Create)) // the handlers check the project
-	r.With(g.RequireProject(auth.ScopeDeploy, idParam)).Patch("/{id}", p.Rename)
-	r.With(g.RequireProject(auth.ScopeAdmin, idParam)).Delete("/{id}", p.Delete)
-	r.With(g.RequireProject(auth.ScopeDeploy, idParam)).Get("/{id}/environments", p.Environments)
+	docs.Register("GET", basePath+"/{id}/environments/{environment}", docs.RouteMeta{
+		ID: "GetEnvironment", Summary: "Get one environment, tag or preview and its functions",
+		Responses: map[string]docs.Response{"200": {Description: "The environment"}, "404": {Description: "No such environment"}},
+	})
+
+	r.With(g.RequireScope(access.ProjectList)).Get("/", h.List)
+	r.With(g.RequireProject(access.ProjectGet, idParam)).Get("/{id}", h.Get)
+	r.With(g.RequireScope(access.ProjectDeploy, access.ProjectCreate)).Post("/", byContentType(p.CreateEmpty, h.Create)) // the handlers check the project
+	r.With(g.RequireProject(access.ProjectUpdate, idParam)).Patch("/{id}", p.Rename)
+	r.With(g.RequireProject(access.ProjectDelete, idParam)).Delete("/{id}", p.Delete)
+	r.With(g.RequireProject(access.EnvironmentList, idParam)).Get("/{id}/environments", p.Environments)
+	r.With(g.RequireOn(access.EnvironmentGet, func(r *http.Request) access.Resource {
+		id, err := uuid.Parse(idParam(r))
+		if err != nil {
+			return access.Resource{}
+		}
+		return access.Resource{Project: id.String(), Environment: environmentParam(r)}
+	})).Get("/{id}/environments/{environment}", p.Environment)
 }
 
 var nameSchema = docs.Schema{Type: "object", Required: []string{"name"}, Properties: map[string]docs.Schema{"name": {Type: "string"}}}

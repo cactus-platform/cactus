@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cmaestro-core/models"
 	coreRepositories "github.com/cactus-platform/cmaestro-core/repositories"
 	"github.com/cactus-platform/cmaestro-core/storage/dbutil"
@@ -49,7 +50,18 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.OK(w, repos)
+	p := auth.From(r.Context())
+	if p.Restricted() { // API tokens of one project never could list
+		auth.Refuse(w, r, access.Decision{Reason: p.Name + " is restricted to one project"})
+		return
+	}
+	seen := make([]*models.Repository, 0, len(repos))
+	for _, repo := range repos {
+		if p.May(access.ProjectList, auth.ProjectResource(repo.ID)).Allowed {
+			seen = append(seen, repo)
+		}
+	}
+	response.OK(w, seen)
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
@@ -126,7 +138,12 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !auth.From(r.Context()).AllowsProject(repository.ID) {
+	action := access.ProjectDeploy
+	if repository.ID == uuid.Nil {
+		action = access.ProjectCreate
+	}
+	if d := auth.From(r.Context()).May(action, auth.ProjectResource(repository.ID)); !d.Allowed {
+		log.Printf("refused to deploy: %s", d.Reason)
 		response.Fail(w, response.APIError{Status: http.StatusForbidden, Code: "forbidden", Message: "This token cannot deploy that project"})
 		return
 	}
@@ -248,7 +265,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 	var persistErr error
 	if isNewRepository {
-		persistErr = h.App.Services.Repository.Create(r.Context(), repository)
+		if persistErr = own(r.Context(), h.App.Services.People, repository.ID); persistErr == nil {
+			persistErr = h.App.Services.Repository.Create(r.Context(), repository)
+		}
 	} else {
 		persistErr = h.App.Services.Repository.CreateRevision(r.Context(), repository)
 	}

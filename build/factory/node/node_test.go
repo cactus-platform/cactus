@@ -133,7 +133,7 @@ func project(t *testing.T, source string) func(t *testing.T, function string) *e
 
 func TestShimSuite(t *testing.T) {
 	shimtest.Run(t, project(t, `
-import { cactuize } from "cactuskit";
+import { cactuize, cactus } from "cactuskit";
 
 export const greet = cactuize({}, ({ name }: { name: string }) => ({ hello: name }));
 export const created = cactuize({}, async () => Response.json({ ok: true }, { status: 201 }));
@@ -147,6 +147,7 @@ export const web = cactuize({ raw: true }, async (request) =>
     status: 418,
     headers: { "X-Seen": request.method + " " + new URL(request.url).pathname },
   }));
+export const relay = cactuize({ network: "cactus" }, () => cactus.call("count"));
 `))
 }
 

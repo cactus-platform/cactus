@@ -5,8 +5,10 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/google/uuid"
 )
 
@@ -40,13 +42,17 @@ func deny(w http.ResponseWriter, status int, code, msg string) {
 	response.Fail(w, response.APIError{Status: status, Code: code, Message: msg})
 }
 
-func (g Guard) check(next http.Handler, scope Scope, allow func(p *Principal, r *http.Request) bool) http.Handler {
+func (g Guard) check(next http.Handler, decide func(p *Principal, r *http.Request) access.Decision) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if g.Disabled {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, adminPrincipal)))
 			return
 		}
-		p, err := g.Auth.Authenticate(r.Context(), bearer(r))
+		secret := r.Header.Get(TokenHeader)
+		if secret == "" {
+			secret = bearer(r)
+		}
+		p, err := g.Auth.Authenticate(r.Context(), secret)
 		switch {
 		case err == ErrUnauthenticated:
 			deny(w, http.StatusUnauthorized, "unauthorized", "A valid API token is required")
@@ -56,40 +62,64 @@ func (g Guard) check(next http.Handler, scope Scope, allow func(p *Principal, r 
 			response.Fail(w, response.ErrInternalServer)
 			return
 		}
-		if !p.Has(scope) || !allow(p, r) {
-			deny(w, http.StatusForbidden, "forbidden", "This token cannot do that")
+		if d := decide(p, r); !d.Allowed {
+			Refuse(w, r, d)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, p)))
 	})
 }
 
-// Require lets through callers with scope that are not restricted to a project.
-func (g Guard) Require(scope Scope) func(http.Handler) http.Handler {
+// Refuse answers 403 and logs why. The caller is not told the reason: it can
+// name things they may not know about.
+func Refuse(w http.ResponseWriter, r *http.Request, d access.Decision) {
+	log.Printf("auth: refused %s %s: %s", r.Method, r.URL.Path, d.Reason)
+	deny(w, http.StatusForbidden, "forbidden", "This token cannot do that")
+}
+
+// RequireOn lets through callers that may do a on the resource of the request.
+func (g Guard) RequireOn(a access.Action, resource func(*http.Request) access.Resource) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return g.check(next, scope, func(p *Principal, _ *http.Request) bool { return !p.Restricted() })
+		return g.check(next, func(p *Principal, r *http.Request) access.Decision { return p.May(a, resource(r)) })
 	}
 }
 
-// RequireProject lets through callers with scope that may act on the project
-// named by project(r). A request that names no project is refused to
-// project-restricted tokens.
-func (g Guard) RequireProject(scope Scope, project func(*http.Request) string) func(http.Handler) http.Handler {
+// Require lets through callers that may do a on the whole platform.
+func (g Guard) Require(a access.Action) func(http.Handler) http.Handler {
+	return g.RequireOn(a, func(*http.Request) access.Resource { return access.Resource{} })
+}
+
+// RequireProject lets through callers that may do a on the project named by
+// project(r). A request that names no project is about the whole platform.
+func (g Guard) RequireProject(a access.Action, project func(*http.Request) string) func(http.Handler) http.Handler {
+	return g.RequireOn(a, func(r *http.Request) access.Resource {
+		id, err := uuid.Parse(project(r))
+		if err != nil {
+			return access.Resource{}
+		}
+		return ProjectResource(id)
+	})
+}
+
+// RequireScope lets through callers that may do one of the actions somewhere.
+// The handler MUST call From(ctx).May once it knows what the request is about.
+func (g Guard) RequireScope(actions ...access.Action) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return g.check(next, scope, func(p *Principal, r *http.Request) bool {
-			if !p.Restricted() {
-				return true
-			}
-			id, err := uuid.Parse(project(r))
-			return err == nil && p.AllowsProject(id)
+		return g.check(next, func(p *Principal, _ *http.Request) access.Decision {
+			return access.Decision{Allowed: slices.ContainsFunc(actions, p.Has), Reason: p.Name + " may do none of the actions this needs"}
 		})
 	}
 }
 
-// RequireScope only checks scope. The handler MUST check From(ctx).AllowsProject
-// once it knows which project the request is about.
-func (g Guard) RequireScope(scope Scope) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return g.check(next, scope, func(*Principal, *http.Request) bool { return true })
-	}
+// Known lets through everyone Cactus knows.
+func (g Guard) Known(next http.Handler) http.Handler {
+	return g.check(next, func(p *Principal, _ *http.Request) access.Decision { return access.Decision{Allowed: true} })
+}
+
+// Themselves lets through users with a personal token of their own, and no
+// function that acts for them.
+func (g Guard) Themselves(next http.Handler) http.Handler {
+	return g.check(next, func(p *Principal, _ *http.Request) access.Decision {
+		return access.Decision{Allowed: p.UserID != uuid.Nil && p.Subject.Function == nil, Reason: p.Name + " is not a user"}
+	})
 }

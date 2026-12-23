@@ -17,7 +17,13 @@ type DockerOptions struct {
 	// EnvNames are variables passed through from the docker client's environment
 	// (-e NAME). Only names reach the command line; values come from EnvFunc.
 	EnvNames []string
+	// Platform are NAME=value settings of the platform. They win over EnvNames
+	// and are visible on the command line: never put a secret here.
+	Platform []string
 }
+
+// dockerHost is the name under which containers reach the machine they run on.
+const dockerHost = "host.docker.internal"
 
 // DockerRun returns a LaunchSpec that runs a built function image with
 // `docker run -i`. Containers get no network by default and run unprivileged.
@@ -44,6 +50,12 @@ func DockerRun(image string, o DockerOptions) LaunchSpec {
 	}
 	for _, n := range o.EnvNames {
 		args = append(args, "-e", n)
+	}
+	for _, kv := range o.Platform {
+		args = append(args, "-e", kv)
+		if strings.Contains(kv, dockerHost) && network == "bridge" {
+			args = append(args, "--add-host", dockerHost+":host-gateway") // Docker Desktop has it already, Linux does not
+		}
 	}
 	args = append(args, image)
 	return LaunchSpec{

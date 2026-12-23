@@ -63,6 +63,7 @@ func Load(fsys fs.FS, root string) (*Config, []Diagnostic, error) {
 }
 
 func (c *Config) applyDefaults() {
+	c.written = c.Defaults
 	if c.Version == 0 {
 		c.Version = 1
 	}

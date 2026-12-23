@@ -25,11 +25,12 @@ type ProcessProvider struct {
 }
 
 type request struct {
-	ID      string            `json:"id"`
-	Payload json.RawMessage   `json:"payload,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
-	Params  map[string]string `json:"params,omitempty"` // path parameters
-	Debug   bool              `json:"debug,omitempty"`
+	ID       string            `json:"id"`
+	Payload  json.RawMessage   `json:"payload,omitempty"`
+	Headers  map[string]string `json:"headers,omitempty"`
+	Params   map[string]string `json:"params,omitempty"`   // path parameters
+	Identity string            `json:"identity,omitempty"` // the pass of the call
+	Debug    bool              `json:"debug,omitempty"`
 
 	HTTP *endpoint.HTTPRequest `json:"http,omitempty"`
 }
@@ -235,7 +236,7 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 	}
 	i.current.Store(ev.ID)
 	defer i.current.Store("")
-	b, err := json.Marshal(request{ID: ev.ID, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Debug: ev.Debug, HTTP: ev.HTTP})
+	b, err := json.Marshal(request{ID: ev.ID, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Identity: ev.Identity, Debug: ev.Debug, HTTP: ev.HTTP})
 	if err != nil {
 		return endpoint.Result{}, err
 	}

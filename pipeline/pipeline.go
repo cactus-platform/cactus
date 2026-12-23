@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/cactus-platform/cactus/access"
 	"io"
 	"strings"
 
@@ -31,6 +32,12 @@ type Pipeline struct {
 	// "localhost:5001/<tenant>/<project>/<function>".
 	Repository func(project crn.CRN, projectName, function string) string
 	Logs       io.Writer // build logs, may be nil
+	// ProjectID returns the permanent id of a project that settings name. Without
+	// it, a setting that names a project is an error.
+	ProjectID func(ctx context.Context, name string) (string, error)
+	// Limit returns what an admin allows the functions of a project, to warn
+	// about scopes beyond it. Optional.
+	Limit func(ctx context.Context, project string) ([]access.Grant, error)
 }
 
 // Built is one function's outcome.
@@ -100,7 +107,18 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 	}
 
 	functions := res.Functions()
-	diags := configure(cfg, functions)
+	set := settings{cfg: cfg, project: project.ID.String(), projectID: func(name string) (string, error) {
+		if p.ProjectID == nil {
+			return "", fmt.Errorf("the project %q cannot be looked up", name)
+		}
+		return p.ProjectID(ctx, name)
+	}}
+	if p.Limit != nil {
+		if set.limit, err = p.Limit(ctx, set.project); err != nil {
+			return out, err
+		}
+	}
+	diags := set.configure(functions)
 	for _, d := range diags {
 		out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
 	}
@@ -121,7 +139,7 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 		if err != nil {
 			return out, fmt.Errorf("build %s: %w", spec.Name, err)
 		}
-		out.Functions = append(out.Functions, Built{Spec: spec, Image: built.Image, Digest: built.Digest, Reused: built.Reused, ContentHash: versionHash(bc.Hash, cfg.ForFunction(spec.Name))})
+		out.Functions = append(out.Functions, Built{Spec: spec, Image: built.Image, Digest: built.Digest, Reused: built.Reused, ContentHash: versionHash(bc.Hash, cfg.ForFunction(spec.Name), spec)})
 	}
 	return out, nil
 }

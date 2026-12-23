@@ -12,7 +12,7 @@ fullnameOverride: ""
 publicUrl: ""
 
 # Credentials are generated on first install and kept across upgrades. To bring your own,
-# create a Secret with the keys admin-token, postgres-password, s3-access-key and
+# create a Secret with the keys admin-token, pass-key, postgres-password, s3-access-key and
 # s3-secret-key, and name it here.
 credentials:
   existingSecret: ""

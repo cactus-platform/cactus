@@ -76,7 +76,7 @@ reused on upgrade. The Secret is **kept on `helm uninstall`**, because the volum
 outlive the release hold data protected by those passwords: delete it, the PVCs and the
 namespaces together for a clean start. `helm template` and GitOps tools that cannot `lookup`
 the cluster would generate new values on every render: for those, create the Secret yourself and
-set `credentials.existingSecret` (keys `admin-token`, `postgres-password`, `s3-access-key`,
+set `credentials.existingSecret` (keys `admin-token`, `pass-key` (32 characters or more), `postgres-password`, `s3-access-key`,
 `s3-secret-key`).
 
 ## OpenBao

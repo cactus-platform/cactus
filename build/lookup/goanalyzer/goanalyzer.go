@@ -16,6 +16,7 @@ package goanalyzer
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -31,6 +32,11 @@ import (
 
 // Directive marks a function in Go source.
 const Directive = "//cactus:function"
+
+// AttributeDirective sets one attribute of a function, by its path:
+//
+//	//cactus:attribute example.v1.title=Any text, up to the end of the line
+const AttributeDirective = "//cactus:attribute"
 
 // Analyzer implements lookup.Analyzer for Go.
 type Analyzer struct{}
@@ -129,6 +135,11 @@ func analyzeFile(rel string, src []byte, siblings func() map[string]*ast.StructT
 				fail("GO009", "%s: %v", name, err)
 				continue
 			}
+			if spec.Attributes, err = attributes(fn.Doc); err != nil {
+				fail("GO010", "%s: %v", name, err)
+				continue
+			}
+			spec.Description = strings.TrimSpace(fn.Doc.Text())
 			seen[strings.ToLower(name)] = rel
 			spec.Name, spec.File, spec.Line = name, rel, line
 			if !IsHandler(file, fn.Type) {
@@ -154,6 +165,43 @@ func directive(doc *ast.CommentGroup) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// attributes reads the attribute directives of a function.
+func attributes(doc *ast.CommentGroup) (map[string]any, error) {
+	var out map[string]any
+	for _, c := range doc.List {
+		rest, ok := strings.CutPrefix(c.Text, AttributeDirective)
+		if !ok || (rest != "" && rest[0] != ' ' && rest[0] != '\t') {
+			continue
+		}
+		path, text, ok := strings.Cut(strings.TrimSpace(rest), "=")
+		if !ok || path == "" || strings.ContainsAny(path, " \t") {
+			return nil, fmt.Errorf("attribute %q is not path=value", strings.TrimSpace(rest))
+		}
+		value := attribute(text)
+		if other, dup := out[path]; dup && other != value {
+			return nil, fmt.Errorf("attribute %s has two values: %v and %v", path, other, value)
+		}
+		if out == nil {
+			out = map[string]any{}
+		}
+		out[path] = value
+	}
+	return out, nil
+}
+
+// attribute reads true, false and numbers as such, anything else as text.
+func attribute(text string) any {
+	if text == "true" || text == "false" {
+		return text == "true"
+	}
+	if json.Valid([]byte(text)) {
+		if n, err := strconv.ParseFloat(text, 64); err == nil {
+			return n
+		}
+	}
+	return text
 }
 
 func importable(dir string) bool {
@@ -258,6 +306,11 @@ func buildSpec(options string, raw bool) (lookup.Spec, error) {
 			spec.Resources.MaxConcurrency, err = strconv.Atoi(value)
 		case "warm":
 			spec.Warm, err = strconv.Atoi(value)
+			spec.WarmDeclared = true
+		case "visibility":
+			spec.Visibility = strings.Split(value, ",")
+		case "scopes":
+			spec.Scopes = strings.Split(value, ",")
 		case "network":
 			spec.Network = value
 		case "isolation":

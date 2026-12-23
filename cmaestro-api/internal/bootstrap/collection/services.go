@@ -6,14 +6,20 @@ import (
 	"cmaestro-api/internal/config"
 	"cmaestro-api/internal/hooks"
 	"cmaestro-api/internal/ingest"
+	"cmaestro-api/internal/people"
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 	"log"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/cactus-platform/cactus/access/pass"
 	"github.com/cactus-platform/cactus/build/discovery"
 	"github.com/cactus-platform/cactus/build/factory"
 	gofactory "github.com/cactus-platform/cactus/build/factory/golang"
@@ -34,7 +40,9 @@ import (
 	"github.com/cactus-platform/cactus/source/change"
 	"github.com/cactus-platform/cactus/source/projectsync"
 	"github.com/cactus-platform/cmaestro-core/models"
+	coreRepositories "github.com/cactus-platform/cmaestro-core/repositories"
 	coreServices "github.com/cactus-platform/cmaestro-core/services"
+	"github.com/cactus-platform/cmaestro-core/storage/sql"
 )
 
 const defaultRegistryEndpoint = "localhost:5001"
@@ -56,6 +64,10 @@ type Services struct {
 	Secrets envconn.Registry
 	// Catalog retires environments.
 	Catalog catalog.Catalog
+	// People are the users, groups, roles and limits.
+	People people.People
+	// ProjectID finds a project by its name or id.
+	ProjectID func(ctx context.Context, name string) (string, error)
 
 	close func()
 }
@@ -110,6 +122,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	}
 	log.Printf("Image registry: %s", registry)
 
+	who := people.People{Store: people.SQL{DB: conns.SQL}}
 	pipe := pipeline.Pipeline{
 		Recorder: change.Recorder{
 			Blobs: ingest.Blobs{Store: conns.ArtifactStore},
@@ -122,7 +135,14 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Repository: func(project crn.CRN, _ string, function string) string {
 			return ingest.ImageRepository(registry, project, function)
 		},
-		Logs: log.Writer(),
+		Logs:      log.Writer(),
+		ProjectID: projectID(repos.Repository),
+		Limit:     who.Limits,
+	}
+
+	passes, err := passKeys()
+	if err != nil {
+		return nil, err
 	}
 
 	store := ingest.CatalogStore{Repo: repos.Catalog}
@@ -135,6 +155,8 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Runner:   pool,
 		Launch:   launcher(),
 		Logs:     logs,
+		Passes:   passes,
+		Limit:    who.Limits,
 		Env:      ingest.EnvSource{Catalog: catalog.Catalog{Store: store}, Registry: secrets},
 		// How quickly a rotated secret reaches new instances (CMAESTRO_ENV_REFRESH, default 30s).
 		EnvRefresh: envRefresh(),
@@ -159,6 +181,9 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	if err != nil {
 		return nil, err
 	}
+	if guard.Auth != nil {
+		guard.Auth.Passes, guard.Auth.Functions, guard.Auth.TokenByID, guard.Auth.People = passes, invoker, tokenByID(conns.SQL), who
+	}
 
 	warmCtx, stop := context.WithCancel(context.Background())
 	go func() {
@@ -172,6 +197,8 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 			pool.Close()
 		},
 		Guard:      guard,
+		People:     who,
+		ProjectID:  projectID(repos.Repository),
 		Catalog:    catalog.Catalog{Store: store},
 		Secrets:    secrets,
 		Repository: repositorySvc,
@@ -242,6 +269,24 @@ func secretRegistry(repos *Repositories) envconn.Registry {
 	return reg
 }
 
+// projectID finds a project that settings name, or accepts its id.
+func projectID(projects interface {
+	List(ctx context.Context) ([]*models.Repository, error)
+}) func(ctx context.Context, name string) (string, error) {
+	return func(ctx context.Context, name string) (string, error) {
+		list, err := projects.List(ctx)
+		if err != nil {
+			return "", fmt.Errorf("looking up the project %q: %w", name, err)
+		}
+		for _, p := range list {
+			if p.Name == name || p.ID.String() == name {
+				return p.ID.String(), nil
+			}
+		}
+		return "", fmt.Errorf("%w: %q", gateway.ErrNoProject, name)
+	}
+}
+
 func envRefresh() time.Duration {
 	v := os.Getenv("CMAESTRO_ENV_REFRESH")
 	if v == "" {
@@ -276,6 +321,42 @@ func newGuard(repos *Repositories) (auth.Guard, error) {
 	return auth.Guard{Auth: &auth.Authenticator{Tokens: repos.Token, Admin: admin}}, nil
 }
 
+// passKeys reads the key that signs passes. Like the admin token it is required,
+// so that functions do not silently lose their identity.
+func passKeys() (pass.Keys, error) {
+	keys := pass.Keys{Current: []byte(os.Getenv("CMAESTRO_PASS_KEY")), Previous: []byte(os.Getenv("CMAESTRO_PASS_KEY_PREVIOUS"))}
+	if len(keys.Current) == 0 && os.Getenv("CMAESTRO_AUTH") == "disabled" {
+		keys.Current = make([]byte, pass.MinKey)
+		_, err := rand.Read(keys.Current)
+		return keys, err
+	}
+	if len(keys.Current) < pass.MinKey {
+		return keys, fmt.Errorf("set CMAESTRO_PASS_KEY (at least %d characters, for example from: openssl rand -hex 32)", pass.MinKey)
+	}
+	return keys, nil
+}
+
+func tokenByID(db *sql.Client) auth.TokenByID {
+	return func(ctx context.Context, id uuid.UUID) (*models.APIToken, error) {
+		var t models.APIToken
+		err := db.WithContext(ctx).Where("id = ?", id).Take(&t).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, coreRepositories.ErrTokenNotFound
+		}
+		return &t, err
+	}
+}
+
+// functionsAPI is how functions reach this API (CMAESTRO_FUNCTIONS_API), and the
+// docker network that leads only there (CMAESTRO_FUNCTIONS_NETWORK).
+func functionsAPI() gateway.API {
+	api := gateway.API{URL: strings.TrimRight(os.Getenv("CMAESTRO_FUNCTIONS_API"), "/"), Network: os.Getenv("CMAESTRO_FUNCTIONS_NETWORK")}
+	if api.URL == "" {
+		log.Printf("Sandbox: functions cannot reach Cactus (CMAESTRO_FUNCTIONS_API is not set)")
+	}
+	return api
+}
+
 // launcher picks where function instances run: CMAESTRO_SANDBOX=docker (default)
 // runs them with docker on the API host, pod runs them as Kubernetes pods
 // (CMAESTRO_KUBECTL_BIN, CMAESTRO_KUBE_CONTEXT, CMAESTRO_FUNCTIONS_NAMESPACE).
@@ -287,9 +368,13 @@ func launcher() func(endpoint.Target, []string) (string, sandbox.LaunchSpec) {
 			Bin:       os.Getenv("CMAESTRO_KUBECTL_BIN"),
 			Context:   os.Getenv("CMAESTRO_KUBE_CONTEXT"),
 			Namespace: os.Getenv("CMAESTRO_FUNCTIONS_NAMESPACE"),
-		})
+		}, functionsAPI())
 	case "", "docker":
-		return gateway.DockerLauncher(os.Getenv("CMAESTRO_DOCKER_BIN"))
+		api := functionsAPI()
+		if api.URL != "" && api.Network == "" {
+			log.Printf("WARNING: functions with network cactus also reach the internet: without CMAESTRO_FUNCTIONS_NETWORK, docker cannot separate the two")
+		}
+		return gateway.DockerLauncher(os.Getenv("CMAESTRO_DOCKER_BIN"), api)
 	default:
 		log.Fatalf("CMAESTRO_SANDBOX must be docker or pod, got %q", mode)
 		return nil

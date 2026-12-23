@@ -5,16 +5,20 @@ import (
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
 	"cmaestro-api/internal/ingest"
+	"cmaestro-api/internal/people"
 	"context"
 	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/secrets/envconn"
@@ -49,6 +53,7 @@ type Projects struct {
 		DeletePrefix(ctx context.Context, prefix string) (int, error)
 	}
 	Instances interface{ RetireProject(project crn.CRN) }
+	People    people.People
 }
 
 func newProjects(app *bootstrap.App) *Projects {
@@ -60,6 +65,7 @@ func newProjects(app *bootstrap.App) *Projects {
 		Secrets:      app.Services.Secrets,
 		Archives:     app.Connections.ArtifactStore,
 		Instances:    app.Services.Invoker,
+		People:       app.Services.People,
 	}
 }
 
@@ -128,8 +134,9 @@ func (h *Projects) project(w http.ResponseWriter, r *http.Request) (*models.Repo
 // CreateEmpty handles POST / with {"name": "..."}: a project without code yet,
 // so that it can be configured (secrets, git binding) before the first deploy.
 func (h *Projects) CreateEmpty(w http.ResponseWriter, r *http.Request) {
-	if p := auth.From(r.Context()); p != nil && p.Restricted() {
-		fail(w, http.StatusForbidden, "forbidden", "A token restricted to one project cannot create another")
+	if d := auth.From(r.Context()).May(access.ProjectCreate, access.Resource{}); !d.Allowed {
+		log.Printf("projects: refused to create a project: %s", d.Reason)
+		fail(w, http.StatusForbidden, "forbidden", "This token cannot create projects")
 		return
 	}
 	name, ok := h.readName(w, r, uuid.Nil)
@@ -138,12 +145,28 @@ func (h *Projects) CreateEmpty(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	repository := &models.Repository{ID: uuid.New(), Name: name, Status: StatusEmpty, CreatedAt: now, UpdatedAt: now}
+	if err := own(r.Context(), h.People, repository.ID); err != nil {
+		internal(w, "making the creator an owner", err)
+		return
+	}
 	if err := h.Repositories.Create(r.Context(), repository); err != nil {
 		internal(w, "create", err)
 		return
 	}
 	log.Printf("projects: %s created %s (%q)", caller(r), repository.ID, name)
 	response.Created(w, map[string]any{"status": repository.Status, "repository": repository})
+}
+
+// own makes the user who creates a project its owner. API tokens have the rights
+// they were made with. It runs first: a role on a project that is then not
+// created gives nothing, but a project without an owner would be out of reach.
+func own(ctx context.Context, p people.People, project uuid.UUID) error {
+	user := auth.From(ctx).UserID
+	if user == uuid.Nil {
+		return nil
+	}
+	_, err := p.Assign(ctx, user, false, people.RoleOwner, project.String(), func(id string) (string, error) { return id, nil })
+	return err
 }
 
 // Rename handles PATCH /{id} with {"name": "..."}.
@@ -214,6 +237,11 @@ func (h *Projects) Delete(w http.ResponseWriter, r *http.Request) {
 		log.Printf("projects: %s: forgetting the build status: %v", id, err)
 	}
 	h.Instances.RetireProject(project)
+	if h.People.Store != nil {
+		if err := h.People.Store.ForgetProject(r.Context(), id); err != nil {
+			log.Printf("projects: %s: forgetting its roles and limit: %v", id, err)
+		}
+	}
 	log.Printf("projects: %s deleted %s (%q, secrets removed: %d)", caller(r), id, repository.Name, secrets)
 	response.OK(w, map[string]any{"id": id, "name": repository.Name, "secrets_removed": secrets})
 }
@@ -246,15 +274,64 @@ func (h *Projects) Environments(w http.ResponseWriter, r *http.Request) {
 	project := ingest.ProjectCRN(repository.ID)
 	out := make([]environmentView, 0, len(aliases))
 	for _, a := range aliases {
+		if !sees(r, access.Resource{Project: repository.ID.String(), Environment: a.Name}) {
+			continue
+		}
 		view := environmentView{Name: a.Name, Kind: a.Kind, UpdatedAt: a.UpdatedAt, ExpiresAt: a.ExpiresAt}
 		view.Functions, err = h.functions(r.Context(), project, a.Name)
 		if err != nil {
 			internal(w, "reading environment "+a.Name, err)
 			return
 		}
+		view.Functions = slices.DeleteFunc(view.Functions, func(f functionView) bool {
+			return !sees(r, access.Resource{Project: repository.ID.String(), Environment: a.Name, Function: f.Name})
+		})
 		out = append(out, view)
 	}
 	response.OK(w, out)
+}
+
+// sees reports whether the caller may see something in a list. Someone with
+// rights on one environment sees that one.
+func sees(r *http.Request, on access.Resource) bool {
+	return auth.From(r.Context()).May(access.EnvironmentList, on).Allowed
+}
+
+// Environment handles GET /{id}/environments/{environment}.
+func (h *Projects) Environment(w http.ResponseWriter, r *http.Request) {
+	repository, ok := h.project(w, r)
+	if !ok {
+		return
+	}
+	project := ingest.ProjectCRN(repository.ID)
+	alias, err := h.Catalog.Alias(r.Context(), project, environmentParam(r))
+	if errors.Is(err, catalog.ErrNotFound) {
+		fail(w, http.StatusNotFound, "environment_not_found", "The project has no environment, tag or preview of that name")
+		return
+	}
+	if err != nil {
+		internal(w, "reading an environment", err)
+		return
+	}
+	view := environmentView{Name: alias.Name, Kind: string(alias.Kind), UpdatedAt: alias.UpdatedAt}
+	if !alias.ExpiresAt.IsZero() {
+		view.ExpiresAt = &alias.ExpiresAt
+	}
+	if view.Functions, err = h.functions(r.Context(), project, alias.Name); err != nil {
+		internal(w, "reading environment "+alias.Name, err)
+		return
+	}
+	response.OK(w, view)
+}
+
+// environmentParam reads a name that can have slashes, sent as %2F: the names of
+// previews do.
+func environmentParam(r *http.Request) string {
+	s := chi.URLParam(r, "environment")
+	if name, err := url.PathUnescape(s); err == nil {
+		return name
+	}
+	return s
 }
 
 func (h *Projects) functions(ctx context.Context, project crn.CRN, name string) ([]functionView, error) {

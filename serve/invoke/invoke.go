@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/cactus-platform/cactus/access"
+	"github.com/cactus-platform/cactus/access/pass"
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/insight/telemetry"
@@ -23,7 +26,7 @@ const DefaultTimeout = 30 * time.Second
 
 // Aliases resolves an alias name to the release it serves (catalog.Catalog).
 type Aliases interface {
-	Resolve(ctx context.Context, project crn.CRN, alias string) (catalog.Release, error)
+	Lookup(ctx context.Context, project crn.CRN, alias string) (catalog.Alias, catalog.Release, error)
 }
 
 // Versions loads the function versions of a release as route targets.
@@ -91,6 +94,12 @@ type Invoker struct {
 	// (default 30s). After a rotation, new instances start with the new value
 	// within one interval; instances already serving finish their calls first.
 	EnvRefresh time.Duration
+	// Passes signs what functions prove themselves with. Without a key they get
+	// no pass, and can only call what is public.
+	Passes pass.Keys
+	// Limit returns what an admin allows the functions of a project to do. Nil
+	// means access.DefaultLimit for every project.
+	Limit func(ctx context.Context, project string) ([]access.Grant, error)
 	// Now is the clock (default time.Now).
 	Now func() time.Time
 	// AllowDebug decides whether a caller's debug request is honored for an
@@ -118,7 +127,11 @@ type Request struct {
 	Alias   string
 	Method  string
 	Path    string // path below the alias, e.g. /orders/42
-	Event   endpoint.Event
+	// Function, when set, calls a function by its name instead of by a route.
+	// Method and Path are then ignored and the payload is its input.
+	Function string
+	Caller   Caller
+	Event    endpoint.Event
 }
 
 // Response is the outcome of Invoke.
@@ -134,7 +147,7 @@ func fail(status int, code, msg string) Response {
 // Invoke resolves and runs a request. Platform problems are reported as
 // Responses (404, 405, 429, 502, 504); only programmer errors return error.
 func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
-	release, err := i.Aliases.Resolve(ctx, req.Project, req.Alias)
+	alias, release, err := i.Aliases.Lookup(ctx, req.Project, req.Alias)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, catalog.ErrAliasExpired):
 		return fail(404, "alias_not_found", "no such environment or version"), nil
@@ -146,16 +159,34 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 		return fail(502, "unavailable", "release cannot be served"), nil
 	}
 
-	m := table.Match(req.Method, req.Path)
+	var m endpoint.MatchResult
+	if req.Function != "" {
+		m.Route = table.Function(req.Function)
+	} else {
+		m = table.Match(req.Method, req.Path)
+	}
 	if m.Route == nil {
-		if len(m.Allowed) > 0 {
-			r := fail(405, "method_not_allowed", "method not allowed")
-			r.Allowed = m.Allowed
-			return r, nil
-		}
-		return fail(404, "route_not_found", "no such route"), nil
+		return i.wrongMethod(ctx, req, alias, m), nil
 	}
 	target := m.Route.Target
+	switch d, err := i.decide(ctx, req, alias, target); {
+	case err != nil:
+		log.Printf("access: %s/%s/%s: %v", req.Project.ID, req.Alias, target.Spec.Name, err)
+		return fail(503, "unavailable", "access cannot be checked"), nil
+	case !d.Allowed:
+		log.Printf("access: refused a call by %s: %s", req.Caller.Subject, d.Reason)
+		return notFound(), nil
+	}
+	if req.Function != "" {
+		var missing string
+		if m, missing = m.Route.Fill(req.Event.Payload); missing != "" {
+			return fail(400, "missing_parameter", "the input needs "+missing), nil
+		}
+		req.Method = m.Route.Method
+		if req.Method == endpoint.MethodAny {
+			req.Method = "POST"
+		}
+	}
 
 	ev := req.Event
 	if ev.ID == "" {
@@ -197,6 +228,18 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	if len(i.Passes.Current) > 0 {
+		ev.Identity, err = i.Passes.Sign(pass.Pass{
+			Project: req.Project.ID.String(), Environment: req.Alias, Function: target.Spec.Name,
+			User: req.Caller.User, Invocation: ev.ID, Expires: i.now().Add(timeout + passGrace).Unix(),
+		})
+		if err != nil {
+			return Response{}, err
+		}
+	} else {
+		ev.Identity = ""
+	}
 
 	start := time.Now()
 	res, kind, err := i.Runner.Invoke(cctx, key, newSpec(), ev)
@@ -264,7 +307,7 @@ func (i *Invoker) instance(ctx context.Context, project crn.CRN, alias string, t
 		if i.Logs != nil {
 			name, version, redact := target.Spec.Name, target.Version, i.redactor(key)
 			spec.LogSink = func(invocation, line string) {
-				i.Logs.Publish(telemetry.LogLine{Project: project, Function: name, Version: version, Invocation: invocation, Message: redact(line)})
+				i.Logs.Publish(telemetry.LogLine{Project: project, Environment: alias, Function: name, Version: version, Invocation: invocation, Message: redact(line)})
 			}
 		}
 		return spec
@@ -337,10 +380,7 @@ func (i *Invoker) envFingerprint(ctx context.Context, project crn.CRN, alias, en
 	if ttl == 0 {
 		ttl = 30 * time.Second
 	}
-	now := time.Now
-	if i.Now != nil {
-		now = i.Now
-	}
+	now := i.now
 	i.mu.Lock()
 	st, known := i.fps[envID]
 	i.mu.Unlock()

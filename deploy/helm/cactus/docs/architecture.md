@@ -92,7 +92,7 @@ flowchart TD
   v["values: credentials.existingSecret"] -->|set| ex["your Secret"]
   v -->|empty| gen["chart renders &lt;release&gt;-credentials<br/>lookup keeps existing values,<br/>randAlphaNum for new ones<br/>helm.sh/resource-policy: keep"]
   ex --> use
-  gen --> use["admin-token, postgres-password,<br/>s3-access-key, s3-secret-key"]
+  gen --> use["admin-token, pass-key, postgres-password,<br/>s3-access-key, s3-secret-key"]
   use --> api[API env]
   use --> pg[Postgres]
   use --> s3[SeaweedFS + registry]
@@ -104,7 +104,7 @@ flowchart TD
 
 | Secret | Created by | Keys | Used by |
 |---|---|---|---|
-| `<release>-credentials` | chart (`lookup`) or you | `admin-token`, `postgres-password`, `s3-access-key`, `s3-secret-key` | API, Postgres, SeaweedFS, registry |
+| `<release>-credentials` | chart (`lookup`) or you | `admin-token`, `pass-key`, `postgres-password`, `s3-access-key`, `s3-secret-key` | API, Postgres, SeaweedFS, registry |
 | `<release>-openbao-keys` | OpenBao Job | `unseal-key`, `root-token` | bootstrap Job (both), sidecar (unseal key only) |
 | `<release>-openbao-api` | OpenBao Job | `CMAESTRO_OPENBAO_ADDR`, `_TOKEN`, `_MOUNT` | API (`envFrom`, required) |
 

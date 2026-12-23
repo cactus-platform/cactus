@@ -56,6 +56,42 @@ spec:
         - port: 53
           protocol: TCP
 ---
+# network: cactus, and full: the Cactus API, on its port only. It checks who calls
+# and what they may do, as for anyone else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cactus-api
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: cactus.dev/network, operator: In, values: [cactus, full] }
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "cactus.selector" (dict "root" . "component" "api") | nindent 14 }}
+      ports:
+        - port: 8080
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
 # Bounds for the whole namespace, and defaults for functions that declare nothing.
 apiVersion: v1
 kind: ResourceQuota

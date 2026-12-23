@@ -162,3 +162,49 @@ func TestBadParameters(t *testing.T) {
 		t.Errorf("bad Last-Event-ID: %v %v", resp, err)
 	}
 }
+
+func TestLinesWithoutAStream(t *testing.T) {
+	bus := &telemetry.Memory{}
+	project := uuid.New()
+	for _, l := range [][2]string{{"prod", "one"}, {"dev", "two"}, {"prod", "three"}, {"prod", "four"}} {
+		bus.Publish(telemetry.LogLine{Project: ingest.ProjectCRN(project), Environment: l[0], Function: "f", Message: l[1]})
+	}
+	h := &Handler{Bus: bus}
+	for query, want := range map[string]string{
+		"?project=" + project.String() + "&environment=prod&limit=2": "three four",
+		"?environment=dev":             "two",
+		"?contains=o":                  "one two four",
+		"?project=" + uuid.NewString(): "",
+		"?limit=0":                     "400",
+		"?project=x":                   "400",
+	} {
+		w := httptest.NewRecorder()
+		h.Lines(w, httptest.NewRequest("GET", "/"+query, nil))
+		var out struct{ Data []telemetry.LogLine }
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		var got []string
+		for _, l := range out.Data {
+			got = append(got, l.Message)
+		}
+		if w.Code == 400 {
+			got = []string{"400"}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %v, want %s", query, got, want)
+		}
+	}
+}
+
+func TestRightsAreAskedOnWhatTheFilterSelects(t *testing.T) {
+	id := uuid.NewString()
+	for query, want := range map[string]string{
+		"?project=" + id + "&environment=prod&function=f": id + "/prod/f",
+		"?project=" + id:                  id,
+		"?project=nonsense&environment=x": "the platform",
+		"":                                "the platform",
+	} {
+		if got := resource(httptest.NewRequest("GET", "/"+query, nil)).String(); got != want {
+			t.Errorf("%s: %s", query, got)
+		}
+	}
+}

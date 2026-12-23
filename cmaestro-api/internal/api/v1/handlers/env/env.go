@@ -3,6 +3,7 @@
 package env
 
 import (
+	"cmaestro-api/internal/api/transport/http/docs"
 	"cmaestro-api/internal/api/transport/http/response"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
@@ -10,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"log"
@@ -52,13 +54,37 @@ func (p projects) Exists(ctx context.Context, id uuid.UUID) (bool, error) {
 }
 
 // RegisterRoutes mounts the routes below /env.
-func RegisterRoutes(r chi.Router, app *bootstrap.App, _ string) {
+func RegisterRoutes(r chi.Router, app *bootstrap.App, base string) {
+	document(base)
 	h := &Handler{Secrets: app.Services.Secrets, Retirer: app.Services.Catalog, Projects: projects{app}}
-	guard := app.Services.Guard.RequireProject(auth.ScopeDeploy, func(r *http.Request) string { return chi.URLParam(r, "project") })
-	r.With(guard).Get("/{project}/{environment}", h.List)
-	r.With(guard).Delete("/{project}/{environment}", h.Retire)
-	r.With(guard).Put("/{project}/{environment}/{name}", h.Set)
-	r.With(guard).Delete("/{project}/{environment}/{name}", h.Unset)
+	allow := func(a access.Action) func(http.Handler) http.Handler {
+		return app.Services.Guard.RequireOn(a, func(r *http.Request) access.Resource {
+			project, err := uuid.Parse(chi.URLParam(r, "project"))
+			if err != nil {
+				return access.Resource{}
+			}
+			return access.Resource{Project: project.String(), Environment: chi.URLParam(r, "environment")}
+		})
+	}
+	r.With(allow(access.VariableList)).Get("/{project}/{environment}", h.List)
+	r.With(allow(access.EnvironmentRetire)).Delete("/{project}/{environment}", h.Retire)
+	r.With(allow(access.VariableGet)).Get("/{project}/{environment}/{name}", h.Get)
+	r.With(allow(access.VariableSet)).Put("/{project}/{environment}/{name}", h.Set)
+	r.With(allow(access.VariableDelete)).Delete("/{project}/{environment}/{name}", h.Unset)
+}
+
+func document(base string) {
+	add := func(method, path, id, summary string, body *docs.RequestBody, query ...docs.Query) {
+		docs.Register(method, base+path, docs.RouteMeta{ID: id, Summary: summary, RequestBody: body, Query: query,
+			Responses: map[string]docs.Response{"200": {Description: "Done"}, "403": {Description: "Not allowed"}, "404": {Description: "Nothing of that name"}}})
+	}
+	value := &docs.RequestBody{Required: true, Content: map[string]docs.Content{"application/json": {Schema: docs.Schema{
+		Type: "object", Required: []string{"value"}, Properties: map[string]docs.Schema{"value": {Type: "string"}}}}}}
+	add("GET", "/{project}/{environment}", "ListVariables", "List the names of the variables of an environment", nil)
+	add("DELETE", "/{project}/{environment}", "RetireEnvironment", "Stop serving an environment", nil, docs.Query{Name: "secrets", Description: "true: also delete its variables"})
+	add("GET", "/{project}/{environment}/{name}", "GetVariable", "Get the version of a variable, never its value", nil)
+	add("PUT", "/{project}/{environment}/{name}", "SetVariable", "Set a variable", value)
+	add("DELETE", "/{project}/{environment}/{name}", "DeleteVariable", "Delete a variable", nil)
 }
 
 func fail(w http.ResponseWriter, status int, code, msg string) {
@@ -149,6 +175,30 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		names = []string{}
 	}
 	response.OK(w, map[string]any{"environment": environment, "names": names})
+}
+
+// Get handles GET /env/{project}/{environment}/{name}: whether a variable is set
+// and its version. Never its value.
+func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
+	c, err := h.Secrets.Get(envconn.DefaultConnector)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "secrets_unavailable", "No secret store is configured")
+		return
+	}
+	project, environment, name, ok := h.target(w, r, true)
+	if !ok {
+		return
+	}
+	v, err := c.Resolve(r.Context(), SecretRef(project, environment, name))
+	if errors.Is(err, envconn.ErrNotFound) {
+		fail(w, http.StatusNotFound, "variable_not_found", "That variable is not set")
+		return
+	}
+	if err != nil {
+		h.denied(w, err)
+		return
+	}
+	response.OK(w, map[string]string{"name": name, "environment": environment, "version": v.Version})
 }
 
 // Set handles PUT /env/{project}/{environment}/{name} with {"value": "..."}.

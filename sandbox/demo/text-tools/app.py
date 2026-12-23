@@ -8,14 +8,16 @@ def bad_request(message):
 
 
 @cactuize(method=ApiMethod.POST)
-def count(text=None):
+def count(text: str):
+    """Count the characters, words and lines of a text."""
     if not isinstance(text, str):
         return bad_request('send {"text": "..."}')
     return {"characters": len(text), "words": len(text.split()), "lines": len(text.splitlines())}
 
 
 @cactuize(method=ApiMethod.POST)
-def reverse(text=None):
+def reverse(text: str):
+    """Reverse a text."""
     if not isinstance(text, str):
         return bad_request('send {"text": "..."}')
     return {"reversed": text[::-1]}

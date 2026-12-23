@@ -2,6 +2,7 @@ package collection
 
 import (
 	"cmaestro-api/internal/config"
+	"cmaestro-api/internal/people"
 	"context"
 	"errors"
 	"fmt"
@@ -101,7 +102,7 @@ func initSQL(cfg config.SQLRuntimeConfig) (*sql.Client, error) {
 		return nil, fmt.Errorf("create SQL client: %w", err)
 	}
 
-	err = client.AutoMigrate(
+	err = client.AutoMigrate(append(people.Models(),
 		&models.Repository{},
 		&models.Artifact{},
 		&models.Change{},
@@ -112,7 +113,7 @@ func initSQL(cfg config.SQLRuntimeConfig) (*sql.Client, error) {
 		&models.CatalogAlias{},
 		&models.ProjectBinding{},
 		&models.APIToken{},
-	)
+	)...)
 	if err != nil {
 		return nil, err
 	}

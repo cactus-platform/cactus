@@ -50,9 +50,20 @@ type Spec struct {
 	Network          string     `json:"network,omitempty"`
 	Optimize         string     `json:"optimize,omitempty"`
 	Warm             int        `json:"warm,omitempty"`
-	Resources        Resources  `json:"resources,omitempty"`
-	RenamedFrom      string     `json:"renamed_from,omitempty"`
-	ID               string     `json:"id,omitempty"` // explicit uuid pinned in code
+	// WarmDeclared tells warm=0 in the code from no value at all.
+	WarmDeclared bool `json:"warm_declared,omitempty"`
+	// Description is the function's documentation in the code.
+	Description string `json:"description,omitempty"`
+	// Visibility and Scopes are written as in the code until the pipeline
+	// checks them. Nil means that the code says nothing, unlike an empty list.
+	Visibility []string `json:"visibility,omitempty"`
+	Scopes     []string `json:"scopes,omitempty"`
+	// Attributes are for outside projects: stored, never interpreted. Keys may
+	// have dots until the pipeline normalizes them.
+	Attributes  map[string]any `json:"attributes,omitempty"`
+	Resources   Resources      `json:"resources,omitempty"`
+	RenamedFrom string         `json:"renamed_from,omitempty"`
+	ID          string         `json:"id,omitempty"` // explicit uuid pinned in code
 }
 
 // Controller is a tree node: a class whose methods are functions.

@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -109,4 +110,18 @@ func (m *Memory) Subscribe(ctx context.Context, sub Subscription) <-chan LogLine
 		close(s.ch)
 	}()
 	return s.ch
+}
+
+// Recent implements Bus.
+func (m *Memory) Recent(_ context.Context, f Filter, n int) ([]LogLine, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []LogLine{}
+	for i := len(m.ring) - 1; i >= 0 && len(out) < n; i-- {
+		if f.Match(m.ring[i]) {
+			out = append(out, m.ring[i])
+		}
+	}
+	slices.Reverse(out)
+	return out, nil
 }

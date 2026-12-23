@@ -57,6 +57,15 @@ spec:
             - name: CMAESTRO_ADMIN_TOKEN
               valueFrom:
                 secretKeyRef: { name: {{ $cred }}, key: admin-token }
+            # signs what functions prove their identity with
+            - name: CMAESTRO_PASS_KEY
+              valueFrom:
+                secretKeyRef: { name: {{ $cred }}, key: pass-key }
+            - name: CMAESTRO_PASS_KEY_PREVIOUS # only while the key is being replaced
+              valueFrom:
+                secretKeyRef: { name: {{ $cred }}, key: pass-key-previous, optional: true }
+            - name: CMAESTRO_FUNCTIONS_API
+              value: "http://{{ $fn }}-api.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}"
             - name: CMAESTRO_SQL_ENDPOINT
               value: {{ include "cactus.sql.host" . | quote }}
             - name: CMAESTRO_SQL_PORT

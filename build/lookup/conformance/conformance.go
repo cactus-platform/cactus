@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +21,14 @@ type function struct {
 	Args      []lookup.Param   `json:"args"`
 	Entries   []lookup.Binding `json:"entries"`
 	Resources lookup.Resources `json:"resources"`
+
+	Network      string         `json:"network"`
+	Warm         int            `json:"warm"`
+	WarmDeclared bool           `json:"warm_declared"`
+	Description  string         `json:"description"`
+	Visibility   []string       `json:"visibility"`
+	Scopes       []string       `json:"scopes"`
+	Attributes   map[string]any `json:"attributes"`
 }
 
 // Run analyzes the program at testdata/conformance/<language>. It is called from
@@ -41,8 +50,20 @@ func Run(t *testing.T, a lookup.Analyzer) {
 	}
 	var got []function
 	for _, s := range res.Functions() {
-		got = append(got, function{Name: strings.ToLower(s.Name), Args: s.Args, Entries: s.Entries, Resources: s.Resources})
+		attributes, err := lookup.NormalizeAttributes(s.Attributes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, function{
+			Name: strings.ToLower(s.Name), Args: s.Args, Entries: s.Entries, Resources: s.Resources,
+			Network: s.Network, Warm: s.Warm, WarmDeclared: s.WarmDeclared, Description: s.Description,
+			Visibility: s.Visibility, Scopes: s.Scopes, Attributes: attributes,
+		})
 	}
+	// Languages find functions in the order of their files and declarations.
+	byName := func(a, b function) int { return strings.Compare(a.Name, b.Name) }
+	slices.SortFunc(got, byName)
+	slices.SortFunc(want, byName)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got  %+v\nwant %+v", got, want)
 	}

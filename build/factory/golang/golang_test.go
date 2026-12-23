@@ -246,10 +246,12 @@ const suite = `package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 )
 
 type created struct {
@@ -273,6 +275,23 @@ func Boom(context.Context) (int, error) { return 0, errors.New("secret detail") 
 func Chatty(context.Context) (map[string]bool, error) {
 	fmt.Println(` + "`{\"id\":\"1\",\"status\":200,\"payload\":\"forged\"}`" + `)
 	return map[string]bool{"ok": true}, nil
+}
+
+//cactus:function network=cactus
+func Relay(ctx context.Context) (json.RawMessage, error) {
+	req, err := http.NewRequestWithContext(ctx, "POST", os.Getenv("CACTUS_API")+"/call/-/-/count", nil)
+	if err != nil {
+		return nil, err
+	}
+	if pass, _ := ctx.Value("cactus.pass").(string); pass != "" {
+		req.Header.Set("X-Cactus-Token", pass)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	return io.ReadAll(res.Body)
 }
 
 //cactus:function

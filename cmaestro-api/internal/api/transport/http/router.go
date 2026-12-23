@@ -34,8 +34,8 @@ func NewRouter(app *bootstrap.App) *chi.Mux {
 		})
 	})
 
-	// function invocations: /run/{project}/{alias}/...
-	(&gateway.Handler{Invoker: app.Services.Invoker}).Register(r)
+	// function invocations: /run/{project}/{alias}/..., and by name at /call
+	(&gateway.Handler{Invoker: app.Services.Invoker, Guard: app.Services.Guard, ProjectID: app.Services.ProjectID}).Register(r)
 
 	// healthcheck
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {

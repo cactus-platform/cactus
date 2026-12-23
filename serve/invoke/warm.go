@@ -39,7 +39,7 @@ func (i *Invoker) KeepWarm(ctx context.Context, project crn.CRN, alias string) e
 	id := project.ID.String() + "/" + alias
 
 	keys := map[string]bool{}
-	release, err := i.Aliases.Resolve(ctx, project, alias)
+	_, release, err := i.Aliases.Lookup(ctx, project, alias)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, catalog.ErrAliasExpired):
 		// Nothing serves any more: keep nothing.

@@ -12,7 +12,7 @@ const { parse } = createRequire(import.meta.url)("./babel-parser.cjs");
 const METHODS = new Set(["ANY", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 const STRINGS = new Set(["memory", "cpu", "timeout", "id", "renamedFrom", "path"]);
 const NUMBERS = new Set(["maxConcurrency", "warm"]);
-const NETWORKS = new Set(["isolated", "full"]);
+const NETWORKS = new Set(["isolated", "cactus", "full"]);
 // Names become part of an image repository, which has fewer characters.
 const NAME = /^[A-Za-z][A-Za-z0-9]*(_[A-Za-z0-9]+)*$/;
 
@@ -85,6 +85,26 @@ function literal(node) {
   return undefined;
 }
 
+// attribute evaluates what an attribute can hold, undefined for anything else.
+function attribute(node) {
+  node = unwrap(node);
+  if (node?.type === "ArrayExpression") return texts(node);
+  if (node?.type !== "ObjectExpression") return literal(node);
+  const entries = [];
+  for (const p of node.properties) {
+    const [name, value] = [key(p), attribute(p.value)];
+    if (name === null || value === undefined) return undefined;
+    entries.push([String(name), value]);
+  }
+  return Object.fromEntries(entries);
+}
+
+// texts evaluates a list of strings, undefined for anything else.
+function texts(node) {
+  const out = node.elements.map(literal);
+  return out.every((x) => typeof x === "string") ? out : undefined;
+}
+
 function reference(node) {
   node = unwrap(node);
   if (node?.type === "Identifier") return node.name;
@@ -123,6 +143,14 @@ function options(node, called, fail) {
     } else if (name === "network") {
       if (!NETWORKS.has(literal(value))) fail(p, "'network' must be \"isolated\" or \"full\"");
       else out.network = literal(value);
+    } else if (name === "visibility" || name === "scopes") {
+      const list = value?.type === "ArrayExpression" ? texts(value) : typeof literal(value) === "string" ? [literal(value)] : undefined;
+      if (!list) fail(p, `'${name}' must be a literal string or a list of them`);
+      else out[name] = list;
+    } else if (name === "attributes") {
+      const found = value?.type === "ObjectExpression" ? attribute(value) : undefined;
+      if (!found) fail(p, "'attributes' must be an object with literal text, numbers, booleans, lists of text or objects");
+      else out.attributes = found;
     } else if (STRINGS.has(name)) {
       if (typeof literal(value) !== "string") fail(p, `'${name}' must be written as a literal string`);
       else out[name] = literal(value);
@@ -269,6 +297,7 @@ function analyze(file, program) {
   const { functions, types } = scope(program);
   const exported = new Map(); // local name -> exported name
   const declared = new Map(); // call node -> local name
+  const docs = new Map(); // call node -> documentation
   for (const s of program.body) {
     if (s.type === "ExportNamedDeclaration" && !s.source) {
       for (const x of s.specifiers) exported.set(x.local.name, x.exported.name ?? x.exported.value);
@@ -279,6 +308,7 @@ function analyze(file, program) {
     for (const v of d.declarations) {
       if (v.id.type !== "Identifier" || called(v.init) !== "cactuize") continue;
       declared.set(unwrap(v.init), v.id.name);
+      docs.set(unwrap(v.init), documentation(s));
       if (inline) exported.set(v.id.name, v.id.name);
     }
   }
@@ -312,7 +342,7 @@ function analyze(file, program) {
     if (!o.raw && typedAsRequest(handler, types)) {
       report("JS009", file, node, `${name}: a function that takes the Request needs the option raw: true`);
     }
-    controllers.push({ name: "", children: [spec(name, file, node, o, o.raw ? [] : parameters(isCode(handler) ? handler : null, types))] });
+    controllers.push({ name: "", children: [spec(name, file, node, o, docs.get(node), o.raw ? [] : parameters(isCode(handler) ? handler : null, types))] });
     return false;
   });
   return found;
@@ -325,7 +355,16 @@ function typedAsRequest(fn, types) {
   return t?.type === "TSTypeReference" && t.typeName.name === "Request" && !types.has("Request");
 }
 
-function spec(name, file, node, o, args) {
+// documentation is the text of the JSDoc comment before a statement, up to its tags.
+function documentation(statement) {
+  const comment = statement.leadingComments?.at(-1);
+  if (comment?.type !== "CommentBlock" || !comment.value.startsWith("*")) return "";
+  const lines = comment.value.slice(1).split("\n").map((l) => l.replace(/^\s*\* ?/, "").trimEnd());
+  const tags = lines.findIndex((l) => l.trimStart().startsWith("@"));
+  return (tags < 0 ? lines : lines.slice(0, tags)).join("\n").trim();
+}
+
+function spec(name, file, node, o, description, args) {
   const routes = o.entries ?? [{ method: o.method ?? (o.raw ? "ANY" : "GET"), path: o.path ?? (o.raw ? "/{path...}" : "/") }];
   const resources = {};
   for (const [to, from] of [["cpu", "cpu"], ["memory", "memory"], ["timeout", "timeout"], ["max_concurrency", "maxConcurrency"]]) {
@@ -343,6 +382,11 @@ function spec(name, file, node, o, args) {
     auth: o.auth ?? "",
     network: o.network ?? "",
     warm: o.warm ?? 0,
+    warm_declared: o.warm !== undefined,
+    description: description ?? "",
+    visibility: o.visibility ?? null,
+    scopes: o.scopes ?? null,
+    attributes: o.attributes ?? null,
     resources,
     renamed_from: o.renamedFrom ?? "",
     id: o.id ?? "",

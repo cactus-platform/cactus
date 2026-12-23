@@ -17,7 +17,7 @@ type Diagnostic struct {
 
 var (
 	isolations = set("pod", "warm-pool", "microvm")
-	networks   = set("isolated", "none", "scoped", "full")
+	networks   = set("isolated", "none", "scoped", "cactus", "full")
 	optimizers = set("disable", "observe", "suggest", "auto")
 	routings   = set(RoutePath, RouteSubdomain, RouteBoth)
 	connTypes  = set("openbao", "vault", "github")
@@ -103,7 +103,10 @@ func (c *Config) validateFunction(where string, f FunctionConfig, file string) [
 		bad("CFG120", "isolation", f.Isolation, "pod, warm-pool or microvm")
 	}
 	if f.Network != "" && !networks[f.Network] {
-		bad("CFG121", "network", f.Network, "isolated, scoped or full")
+		bad("CFG121", "network", f.Network, "isolated, cactus or full")
+	}
+	if p := f.Precedence; p != "" && p != PrecedenceDefault && p != PrecedenceOverride {
+		bad("CFG125", "precedence", p, "default or override")
 	}
 	if f.Optimize != "" && !optimizers[f.Optimize] {
 		bad("CFG122", "optimize", f.Optimize, "disable, observe, suggest or auto")

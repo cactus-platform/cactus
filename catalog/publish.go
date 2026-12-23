@@ -182,14 +182,21 @@ func (c Catalog) MoveAlias(ctx context.Context, project crn.CRN, name string, ki
 
 // Resolve returns the release an alias currently serves.
 func (c Catalog) Resolve(ctx context.Context, project crn.CRN, name string) (Release, error) {
+	_, r, err := c.Lookup(ctx, project, name)
+	return r, err
+}
+
+// Lookup returns an alias and the release it currently serves.
+func (c Catalog) Lookup(ctx context.Context, project crn.CRN, name string) (Alias, Release, error) {
 	a, err := c.Store.Alias(ctx, project, name)
 	if err != nil {
-		return Release{}, err
+		return Alias{}, Release{}, err
 	}
 	if !a.ExpiresAt.IsZero() && !c.now().Before(a.ExpiresAt) {
-		return Release{}, ErrAliasExpired
+		return Alias{}, Release{}, ErrAliasExpired
 	}
-	return c.Store.Release(ctx, a.Release)
+	r, err := c.Store.Release(ctx, a.Release)
+	return a, r, err
 }
 
 // Retire removes an alias of the given kind. Retiring a missing alias is not an

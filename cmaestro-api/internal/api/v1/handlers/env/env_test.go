@@ -201,3 +201,18 @@ func TestRetireErrors(t *testing.T) {
 		t.Fatalf("with no store, nothing is retired: %d %v", w.Code, ret.got)
 	}
 }
+
+func TestGetTellsTheVersionButNeverTheValue(t *testing.T) {
+	mem := &envconn.Memory{}
+	s, p := setup(envconn.Registry{envconn.DefaultConnector: mem})
+	r := chi.NewRouter()
+	r.Get("/{project}/{environment}/{name}", (&Handler{Secrets: envconn.Registry{envconn.DefaultConnector: mem}, Projects: known{p}}).Get)
+	path := "/" + p.String() + "/prod/KEY"
+	if w := do(r, "GET", path, ""); w.Code != 404 {
+		t.Fatal(w.Code)
+	}
+	do(s, "PUT", path, `{"value":"hunter2"}`)
+	if w := do(r, "GET", path, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"version":"1"`) || strings.Contains(w.Body.String(), "hunter2") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}

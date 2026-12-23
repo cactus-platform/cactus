@@ -19,12 +19,15 @@ type PodOptions struct {
 	Namespace string // where function pods run (default "cactus-functions")
 	Memory    string // Kubernetes quantity ("512Mi"); empty means the namespace default
 	CPU       string // Kubernetes quantity ("500m")
-	// Network is "isolated" (default: no traffic at all) or "full". The cluster's
+	// Network is "isolated" (default: no traffic at all), "cactus" or "full". The cluster's
 	// NetworkPolicies enforce it from the pod's cactus.dev/network label.
 	Network string
 	// EnvNames are the variables whose values EnvFunc returns; they reach the
 	// pod through a Secret created next to it, never through a command line.
 	EnvNames []string
+	// Platform are NAME=value settings of the platform. They win over EnvNames
+	// and are visible in the pod: never put a secret here.
+	Platform []string
 	// ReadyTimeout bounds scheduling plus image pull (default 120s).
 	ReadyTimeout time.Duration
 }
@@ -152,6 +155,14 @@ func podManifest(name, image string, o PodOptions, withSecret bool) map[string]a
 	}
 	if withSecret {
 		container["envFrom"] = []any{map[string]any{"secretRef": map[string]any{"name": name}}}
+	}
+	if len(o.Platform) > 0 {
+		var env []any
+		for _, kv := range o.Platform {
+			k, v, _ := strings.Cut(kv, "=")
+			env = append(env, map[string]any{"name": k, "value": v})
+		}
+		container["env"] = env // wins over envFrom
 	}
 	return map[string]any{
 		"apiVersion": "v1", "kind": "Pod",
