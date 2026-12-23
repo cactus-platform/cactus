@@ -56,6 +56,15 @@ _Avoid_: permission, grant
 The most that the Functions of a project can be allowed, whatever their Scopes. An admin sets it.
 _Avoid_: boundary, quota
 
+**Setting**:
+A number of the platform that can change while it runs, such as how long a call may take. It has a
+default, and can differ per project.
+_Avoid_: config, parameter, limit
+
+**Store**:
+The Redis that holds what may be lost: cached replies, Sessions and a copy of the Settings.
+_Avoid_: cache database, Redis
+
 **Role**:
 A named set of actions. A role assignment gives it to a user or a group, on a resource.
 

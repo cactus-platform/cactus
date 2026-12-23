@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [access, build, catalog, pipeline, serve, source, secrets, insight, id, cmaestro-api]
+        module: [access, build, catalog, pipeline, serve, source, secrets, insight, id, settings, cmaestro-api]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

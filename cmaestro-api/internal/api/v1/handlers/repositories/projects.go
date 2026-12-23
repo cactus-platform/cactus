@@ -54,6 +54,9 @@ type Projects struct {
 	}
 	Instances interface{ RetireProject(project crn.CRN) }
 	People    people.People
+	Settings  interface {
+		Forget(ctx context.Context, project string) error
+	}
 }
 
 func newProjects(app *bootstrap.App) *Projects {
@@ -66,6 +69,7 @@ func newProjects(app *bootstrap.App) *Projects {
 		Archives:     app.Connections.ArtifactStore,
 		Instances:    app.Services.Invoker,
 		People:       app.Services.People,
+		Settings:     app.Services.Settings,
 	}
 }
 
@@ -237,6 +241,11 @@ func (h *Projects) Delete(w http.ResponseWriter, r *http.Request) {
 		log.Printf("projects: %s: forgetting the build status: %v", id, err)
 	}
 	h.Instances.RetireProject(project)
+	if h.Settings != nil {
+		if err := h.Settings.Forget(r.Context(), id.String()); err != nil {
+			log.Printf("projects: %s: forgetting its settings: %v", id, err)
+		}
+	}
 	if h.People.Store != nil {
 		if err := h.People.Store.ForgetProject(r.Context(), id); err != nil {
 			log.Printf("projects: %s: forgetting its roles and limit: %v", id, err)

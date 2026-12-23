@@ -56,6 +56,10 @@ type Runner struct {
 	// functions can be started ahead of the first call. Tags and previews are not
 	// reported: they would hold memory for as long as they exist.
 	Live func(ctx context.Context, project crn.CRN, alias string) error
+	// Settings, when set, receives the settings of cactus.yaml when the project's
+	// main environment serves a new release. They are those of the project, so a
+	// preview or another environment must not change them.
+	Settings func(ctx context.Context, project string, file map[string]string) error
 
 	wg sync.WaitGroup
 }
@@ -213,6 +217,15 @@ func (r *Runner) publish(ctx context.Context, repository *models.Repository, out
 		return err
 	}
 	log.Printf("ingest %s: release %s now served by %s %q", repository.ID, rel.ID, kind, alias)
+	if r.Settings != nil && kind == catalog.AliasEnv && alias == TargetEnvironment(out.Config) {
+		file := map[string]string{}
+		if out.Config != nil {
+			file = out.Config.SettingValues()
+		}
+		if err := r.Settings(ctx, repository.ID.String(), file); err != nil {
+			return fmt.Errorf("settings of cactus.yaml: %w", err)
+		}
+	}
 	if r.Live != nil && kind == catalog.AliasEnv {
 		if err := r.Live(ctx, project, alias); err != nil { // the release serves anyway, only colder
 			log.Printf("ingest %s: warming %q: %v", repository.ID, alias, err)

@@ -17,7 +17,7 @@ const OUT = 3;
 const PASS = Symbol.for("cactus.pass"); // where cactuskit finds the pass of the current call
 const LOGS = 2;
 const DEBUG = process.env.CACTUS_DEBUG === "1";
-const MAX_RESPONSE = 6 << 20; // responses are not streamed
+const MAX_RESPONSE = 6 << 20; // of a response that is not streamed, when the platform does not say
 const NO_BODY = new Set(["GET", "HEAD"]);
 
 // Tells cactuskit what this shim runs: it refuses to load a function whose checks
@@ -165,13 +165,13 @@ class Call {
 }
 
 // encode returns the reply's fields for what a function returned.
-async function encode(result, raw) {
+async function encode(result, raw, limit = MAX_RESPONSE) {
   if (!(result instanceof Response)) {
     if (raw) throw new TypeError("a function with raw: true must return a Response");
     return { status: 200, payload: result ?? null };
   }
   const body = Buffer.from(await result.arrayBuffer());
-  if (body.length > MAX_RESPONSE) throw new RangeError("response is larger than 6 MiB");
+  if (body.length > limit) throw new RangeError(`response is larger than ${limit} bytes (call.max_response)`);
   if (result.status < 200) throw new TypeError("the function returned Response.error()");
   const header = {};
   for (const [name, value] of result.headers) (header[name] ??= []).push(Buffer.from(value, "latin1").toString("utf8"));
@@ -202,7 +202,7 @@ async function answer(declared, event) {
         reject(error);
       };
     });
-    const work = new Call(declared, event).run().then((result) => encode(result, declared.raw === true));
+    const work = new Call(declared, event).run().then((result) => encode(result, declared.raw === true, event.max_response));
     const fields = await Promise.race([work, failure]);
     reply = `${JSON.stringify({ id: event.id, ...fields, error: null, handler_ms: elapsed(start) })}\n`;
   } catch (e) {

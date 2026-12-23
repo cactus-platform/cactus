@@ -32,6 +32,8 @@ type request struct {
 	Identity string            `json:"identity,omitempty"` // the pass of the call
 	Debug    bool              `json:"debug,omitempty"`
 
+	MaxResponse int `json:"max_response,omitempty"`
+
 	HTTP *endpoint.HTTPRequest `json:"http,omitempty"`
 }
 
@@ -236,7 +238,7 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 	}
 	i.current.Store(ev.ID)
 	defer i.current.Store("")
-	b, err := json.Marshal(request{ID: ev.ID, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Identity: ev.Identity, Debug: ev.Debug, HTTP: ev.HTTP})
+	b, err := json.Marshal(request{ID: ev.ID, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Identity: ev.Identity, Debug: ev.Debug, MaxResponse: ev.MaxResponse, HTTP: ev.HTTP})
 	if err != nil {
 		return endpoint.Result{}, err
 	}

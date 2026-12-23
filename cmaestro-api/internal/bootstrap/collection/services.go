@@ -7,6 +7,7 @@ import (
 	"cmaestro-api/internal/hooks"
 	"cmaestro-api/internal/ingest"
 	"cmaestro-api/internal/people"
+	"cmaestro-api/internal/settings"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -66,6 +67,8 @@ type Services struct {
 	Catalog catalog.Catalog
 	// People are the users, groups, roles and limits.
 	People people.People
+	// Settings are the numbers that can change while Cactus runs.
+	Settings *settings.Settings
 	// ProjectID finds a project by its name or id.
 	ProjectID func(ctx context.Context, name string) (string, error)
 
@@ -123,6 +126,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	log.Printf("Image registry: %s", registry)
 
 	who := people.People{Store: people.SQL{DB: conns.SQL}}
+	numbers := &settings.Settings{Table: settings.SQL{DB: conns.SQL}, Store: conns.Store}
 	pipe := pipeline.Pipeline{
 		Recorder: change.Recorder{
 			Blobs: ingest.Blobs{Store: conns.ArtifactStore},
@@ -138,6 +142,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Logs:      log.Writer(),
 		ProjectID: projectID(repos.Repository),
 		Limit:     who.Limits,
+		Settings:  numbers.Check,
 	}
 
 	passes, err := passKeys()
@@ -158,7 +163,8 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Passes:   passes,
 		Limit:    who.Limits,
 		Env:      ingest.EnvSource{Catalog: catalog.Catalog{Store: store}, Registry: secrets},
-		// How quickly a rotated secret reaches new instances (CMAESTRO_ENV_REFRESH, default 30s).
+		Settings: numbers.For,
+		// CMAESTRO_ENV_REFRESH, when set, wins over the setting env.refresh.
 		EnvRefresh: envRefresh(),
 		// Debug output is allowed everywhere except prod (prod needs an audited session).
 		AllowDebug: func(alias string) bool { return alias != "prod" },
@@ -175,6 +181,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Catalog:   catalog.Catalog{Store: ingest.CatalogStore{Repo: repos.Catalog}},
 		Secrets:   secrets,
 		Live:      invoker.KeepWarm,
+		Settings:  numbers.SetFile,
 	}
 
 	guard, err := newGuard(repos)
@@ -186,6 +193,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	}
 
 	warmCtx, stop := context.WithCancel(context.Background())
+	go numbers.Maintain(warmCtx)
 	go func() {
 		warmEnvironments(warmCtx, repositorySvc, repos.Project, invoker)
 		invoker.Maintain(warmCtx, warmInterval)
@@ -198,6 +206,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		},
 		Guard:      guard,
 		People:     who,
+		Settings:   numbers,
 		ProjectID:  projectID(repos.Repository),
 		Catalog:    catalog.Catalog{Store: store},
 		Secrets:    secrets,

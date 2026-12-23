@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"github.com/cactus-platform/cactus/access"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/cactus-platform/cactus/build/discovery"
@@ -38,6 +40,9 @@ type Pipeline struct {
 	// Limit returns what an admin allows the functions of a project, to warn
 	// about scopes beyond it. Optional.
 	Limit func(ctx context.Context, project string) ([]access.Grant, error)
+	// Settings checks the settings of cactus.yaml: what is wrong with them, and
+	// which values an admin replaced. Optional.
+	Settings func(ctx context.Context, project string, file map[string]string) (problems map[string]string, replaced []string, err error)
 }
 
 // Built is one function's outcome.
@@ -119,6 +124,13 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 		}
 	}
 	diags := set.configure(functions)
+	if len(cfg.Settings) > 0 && p.Settings != nil {
+		found, err := p.settings(ctx, set.project, cfg)
+		if err != nil {
+			return out, err
+		}
+		diags = append(diags, found...)
+	}
 	for _, d := range diags {
 		out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
 	}
@@ -140,6 +152,22 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 			return out, fmt.Errorf("build %s: %w", spec.Name, err)
 		}
 		out.Functions = append(out.Functions, Built{Spec: spec, Image: built.Image, Digest: built.Digest, Reused: built.Reused, ContentHash: versionHash(bc.Hash, cfg.ForFunction(spec.Name), spec)})
+	}
+	return out, nil
+}
+
+// settings checks the settings block of cactus.yaml.
+func (p Pipeline) settings(ctx context.Context, project string, cfg *projectconfig.Config) ([]lookup.Diagnostic, error) {
+	problems, replaced, err := p.Settings(ctx, project, cfg.SettingValues())
+	if err != nil {
+		return nil, err
+	}
+	var out []lookup.Diagnostic
+	for _, key := range slices.Sorted(maps.Keys(problems)) {
+		out = append(out, lookup.Diagnostic{Severity: lookup.SeverityError, Code: "CFG140", File: configFile, Line: cfg.Settings[key].Line, Message: "settings: " + problems[key]})
+	}
+	for _, r := range replaced {
+		out = append(out, lookup.Diagnostic{Severity: lookup.SeverityWarning, Code: "CFG141", File: configFile, Message: "settings: " + r})
 	}
 	return out, nil
 }

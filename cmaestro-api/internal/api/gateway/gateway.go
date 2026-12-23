@@ -16,18 +16,19 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/invoke"
+	"github.com/cactus-platform/cactus/settings"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
-// DefaultMaxBody is the request body limit (1 MiB).
-const DefaultMaxBody = 1 << 20
-
 // Invoker is implemented by *invoke.Invoker.
 type Invoker interface {
 	Invoke(ctx context.Context, req invoke.Request) (invoke.Response, error)
+	// ReadSettings starts reading the settings of a project.
+	ReadSettings(ctx context.Context, project crn.CRN) func() (settings.Set, error)
 }
 
 // Handler turns HTTP requests into Events and Results back into responses.
@@ -38,7 +39,6 @@ type Handler struct {
 	// ProjectID finds a project by its name. It returns ErrNoProject for an
 	// unknown one. Needed for calls by name.
 	ProjectID func(ctx context.Context, name string) (string, error)
-	MaxBody   int64
 }
 
 // ErrNoProject means that no project has a name.
@@ -163,7 +163,8 @@ func (h *Handler) callOwn(w http.ResponseWriter, r *http.Request, function strin
 
 // invoke completes a request, runs it and writes the answer.
 func (h *Handler) invoke(w http.ResponseWriter, r *http.Request, req invoke.Request) {
-	body, payload, status, code, msg := h.payload(w, r)
+	req.Settings = h.Invoker.ReadSettings(r.Context(), req.Project)
+	body, payload, status, code, msg := payload(w, r, req.Settings)
 	if status != 0 {
 		writeError(w, status, code, msg)
 		return
@@ -260,19 +261,28 @@ func writeRaw(w http.ResponseWriter, status int, res *endpoint.HTTPResponse) {
 // string as an object when there is no body. Whether the payload must be JSON
 // depends on the function, so the invoker checks it after routing. A non-zero
 // status means the request is rejected.
-func (h *Handler) payload(w http.ResponseWriter, r *http.Request) ([]byte, json.RawMessage, int, string, string) {
-	max := h.MaxBody
-	if max == 0 {
-		max = DefaultMaxBody
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
-	if err != nil {
+func payload(w http.ResponseWriter, r *http.Request, read func() (settings.Set, error)) ([]byte, json.RawMessage, int, string, string) {
+	var body []byte
+	if r.Body != nil && r.Body != http.NoBody { // only a body has to wait for its limit
+		set, err := read()
+		if err != nil {
+			log.Printf("gateway: settings: %v", err)
+			return nil, nil, http.StatusServiceUnavailable, "unavailable", "the settings cannot be read"
+		}
+		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, set.Get(settings.CallMaxBody)))
+		if err == nil {
+			return withBody(r, body)
+		}
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			return nil, nil, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large"
 		}
 		return nil, nil, http.StatusBadRequest, "bad_request", "cannot read request body"
 	}
+	return withBody(r, body)
+}
+
+func withBody(r *http.Request, body []byte) ([]byte, json.RawMessage, int, string, string) {
 	if len(strings.TrimSpace(string(body))) > 0 {
 		return body, json.RawMessage(body), 0, "", ""
 	}

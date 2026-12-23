@@ -6,21 +6,25 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 )
 
-// maxResponse bounds the buffered response; responses are not streamed.
+// maxResponse bounds the buffered response when the platform does not say.
 const maxResponse = 6 << 20
-
-var errTooLarge = errors.New("response is larger than 6 MiB")
 
 type recorder struct {
 	header   http.Header
 	sent     http.Header
 	status   int
 	body     bytes.Buffer
+	limit    int
 	overflow bool
+}
+
+func (r *recorder) tooLarge() error {
+	return fmt.Errorf("response is larger than %d bytes (call.max_response)", r.limit)
 }
 
 func (r *recorder) Header() http.Header { return r.header }
@@ -39,9 +43,9 @@ func (r *recorder) Write(p []byte) (int, error) {
 		}
 		r.WriteHeader(http.StatusOK)
 	}
-	if r.body.Len()+len(p) > maxResponse {
+	if r.body.Len()+len(p) > r.limit {
 		r.overflow = true
-		return 0, errTooLarge
+		return 0, r.tooLarge()
 	}
 	return r.body.Write(p)
 }
@@ -69,11 +73,14 @@ func serveHTTP(ctx context.Context, req request, handler http.HandlerFunc) (any,
 	for k, v := range req.Params {
 		r.SetPathValue(k, v)
 	}
-	w := &recorder{header: http.Header{}}
+	w := &recorder{header: http.Header{}, limit: maxResponse}
+	if req.MaxResponse > 0 {
+		w.limit = req.MaxResponse
+	}
 	handler(w, r)
 	w.WriteHeader(http.StatusOK)
 	if w.overflow {
-		return nil, errTooLarge
+		return nil, w.tooLarge()
 	}
 	return &rawResult{status: w.status, http: httpResponse{Header: w.sent, Body: w.body.Bytes()}}, nil
 }

@@ -23,6 +23,8 @@ type request struct {
 	Identity string `json:"identity"`
 	Debug   bool              `json:"debug"`
 	Ping    bool              `json:"ping"`
+	// MaxResponse limits a response that is not streamed. Zero is the default.
+	MaxResponse int `json:"max_response"`
 	HTTP    *httpRequest      `json:"http"`
 }
 

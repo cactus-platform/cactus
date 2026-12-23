@@ -9,6 +9,7 @@ import (
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/serve/sandbox"
+	"github.com/cactus-platform/cactus/settings"
 )
 
 // Warmer is implemented by runners that can keep instances alive (sandbox.Pool).
@@ -54,12 +55,21 @@ func (i *Invoker) KeepWarm(ctx context.Context, project crn.CRN, alias string) e
 			if t.Spec.Warm <= 0 {
 				continue
 			}
-			key, newSpec, err := i.instance(ctx, project, alias, t)
+			set, err := i.ReadSettings(ctx, project)()
 			if err != nil {
 				return err
 			}
+			key, newSpec, err := i.instance(ctx, project, alias, t, set)
+			if err != nil {
+				return err
+			}
+			// They use memory all the time: a function must not claim a whole host.
+			n := min(t.Spec.Warm, set.Int(settings.PoolMaxWarm))
+			if n < t.Spec.Warm && i.warm[id] == nil {
+				log.Printf("warm: %s of %s asks for %d instances, keeping %d (%s)", t.Spec.Name, id, t.Spec.Warm, n, settings.PoolMaxWarm.Name)
+			}
 			keys[key] = true
-			w.KeepWarm(key, newSpec, t.Spec.Warm)
+			w.KeepWarm(key, newSpec, n)
 		}
 	}
 

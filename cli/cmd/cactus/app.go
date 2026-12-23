@@ -38,6 +38,7 @@ Commands for administrators:
   group list|create|add|remove|delete                   manage groups
   role list|give|remove   give roles, e.g. role give --user ada viewer shop
   limit show|set|reset    what the functions of a project may do at most
+  settings list|set|reset  timeouts, sizes and other numbers, for all or one --project
   access check            whether something is allowed, and why
 
 The project is remembered in a .cactus-project file after the first deploy, or
@@ -105,6 +106,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		err = a.groupCmd(ctx, cl, rest)
 	case "role":
 		err = a.roleCmd(ctx, cl, rest)
+	case "settings":
+		err = a.settingsCmd(ctx, cl, rest)
 	case "limit":
 		err = a.limitCmd(ctx, cl, rest)
 	case "access":

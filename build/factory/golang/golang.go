@@ -21,7 +21,7 @@ import (
 var shim embed.FS
 
 // ShimVersion is part of every content hash, so shim changes rebuild images.
-const ShimVersion = "2"
+const ShimVersion = "3"
 
 // MainDir holds the generated main package, relative to the module root. The
 // leading digit makes its packages initialise before the user's.

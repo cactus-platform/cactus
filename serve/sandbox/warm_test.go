@@ -113,11 +113,35 @@ func TestKeepWarmAboveMaxIdle(t *testing.T) {
 	}
 }
 
-func TestKeepWarmIsBounded(t *testing.T) {
-	pool := &Pool{Provider: &fakeProvider{}}
+func TestKeepOfASpec(t *testing.T) {
+	now := time.Now()
+	pool := &Pool{Provider: &fakeProvider{}, Now: func() time.Time { return now }}
 	defer pool.Close()
-	pool.KeepWarm("k", uniqueSpecs(), 1000)
-	eventually(t, "the bound", func() bool { return pool.Idle("k") == MaxWarm })
+	fresh := uniqueSpecs()
+	spec := func() LaunchSpec {
+		s := fresh()
+		s.Keep = &Keep{MaxIdle: 1, IdleTTL: time.Second}
+		return s
+	}
+	a, _, _ := pool.Acquire(context.Background(), "k", spec())
+	b, _, _ := pool.Acquire(context.Background(), "k", spec())
+	pool.Release("k", a)
+	pool.Release("k", b)
+	if n := pool.Idle("k"); n != 1 {
+		t.Errorf("%d idle, want 1", n)
+	}
+	now = now.Add(2 * time.Second)
+	c, kind, _ := pool.Acquire(context.Background(), "k", spec())
+	if kind != StartCold {
+		t.Error("an instance that was idle for longer than IdleTTL must be gone")
+	}
+	pool.Release("k", c)
+	pool.RetireMatching(func(string) bool { return true })
+	d, _, _ := pool.Acquire(context.Background(), "other", fresh())
+	pool.Release("other", d)
+	if len(pool.keep) != 0 {
+		t.Errorf("limits of keys without instances must go: %v", pool.keep)
+	}
 }
 
 func TestKeepWarmOutlivesIdleTTL(t *testing.T) {

@@ -19,10 +19,8 @@ import (
 	"github.com/cactus-platform/cactus/secrets/envconn"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/sandbox"
+	"github.com/cactus-platform/cactus/settings"
 )
-
-// DefaultTimeout applies when a function declares none.
-const DefaultTimeout = 30 * time.Second
 
 // Aliases resolves an alias name to the release it serves (catalog.Catalog).
 type Aliases interface {
@@ -90,9 +88,12 @@ type Invoker struct {
 	Launch func(t endpoint.Target, envNames []string) (key string, spec sandbox.LaunchSpec)
 	// Env supplies environment variables and secrets per alias. Optional.
 	Env EnvSource
-	// EnvRefresh is how often the versions of an alias's secrets are re-checked
-	// (default 30s). After a rotation, new instances start with the new value
-	// within one interval; instances already serving finish their calls first.
+	// Settings returns the numbers that apply to a project. Nil means the defaults.
+	Settings func(ctx context.Context, project string) (settings.Set, error)
+	// EnvRefresh, when set, replaces the setting env.refresh: how often the versions
+	// of an alias's secrets are re-checked. After a rotation, new instances start
+	// with the new value within one interval; instances already serving finish
+	// their calls first.
 	EnvRefresh time.Duration
 	// Passes signs what functions prove themselves with. Without a key they get
 	// no pass, and can only call what is public.
@@ -132,6 +133,8 @@ type Request struct {
 	Function string
 	Caller   Caller
 	Event    endpoint.Event
+	// Settings returns those of the project when the caller has read them already.
+	Settings func() (settings.Set, error)
 }
 
 // Response is the outcome of Invoke.
@@ -147,6 +150,9 @@ func fail(status int, code, msg string) Response {
 // Invoke resolves and runs a request. Platform problems are reported as
 // Responses (404, 405, 429, 502, 504); only programmer errors return error.
 func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
+	if req.Settings == nil {
+		req.Settings = i.ReadSettings(ctx, req.Project)
+	}
 	alias, release, err := i.Aliases.Lookup(ctx, req.Project, req.Alias)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, catalog.ErrAliasExpired):
@@ -209,7 +215,16 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	ev.HTTP = &line
 	ev.Debug = ev.Debug && i.AllowDebug != nil && i.AllowDebug(req.Alias)
 
-	key, newSpec, err := i.instance(ctx, req.Project, req.Alias, target)
+	set, err := req.Settings()
+	if err != nil {
+		log.Printf("settings: %s: %v", req.Project.ID, err)
+		return fail(503, "unavailable", "the settings cannot be read"), nil
+	}
+	if set.Has(settings.CallMaxResponse) {
+		ev.MaxResponse = set.Int(settings.CallMaxResponse)
+	}
+
+	key, newSpec, err := i.instance(ctx, req.Project, req.Alias, target, set)
 	if err != nil {
 		return fail(502, "unavailable", "environment cannot be resolved"), nil
 	}
@@ -220,7 +235,7 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	}
 	defer release2()
 
-	timeout := DefaultTimeout
+	timeout := set.Duration(settings.CallTimeout)
 	if t := target.Spec.Resources.Timeout; t != "" {
 		if d, err := time.ParseDuration(t); err == nil && d > 0 {
 			timeout = d
@@ -249,6 +264,10 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 			res.Error.Message = err.Error()
 		}
 	}
+	if most := ev.MaxResponse; most > 0 && size(res) > most {
+		log.Printf("invoke: %s of %s answered more than %d bytes (%s)", target.Spec.Name, req.Project.ID, most, settings.CallMaxResponse.Name)
+		res = endpoint.Result{ID: ev.ID, Status: 502, Error: &endpoint.Error{Code: "response_too_large", Message: "the function's response is too large"}}
+	}
 	if res.Error != nil {
 		e := *res.Error // copy: never mutate what the runner returned
 		e.Message, e.Stack = redact(e.Message), redact(e.Stack)
@@ -271,9 +290,35 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	return Response{Result: res}, nil
 }
 
+func size(r endpoint.Result) int {
+	if r.HTTP != nil {
+		return len(r.HTTP.Body)
+	}
+	return len(r.Payload)
+}
+
+// ReadSettings starts reading the settings of a project, and returns how to get
+// them. Reading takes a trip to the store, which other work can hide.
+func (i *Invoker) ReadSettings(ctx context.Context, project crn.CRN) func() (settings.Set, error) {
+	if i.Settings == nil {
+		return func() (settings.Set, error) { return settings.Set{}, nil }
+	}
+	var set settings.Set
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		set, err = i.Settings(ctx, project.ID.String())
+	}()
+	return func() (settings.Set, error) {
+		<-done
+		return set, err
+	}
+}
+
 // instance tells how to run target for an alias: the pool key its instances
 // share, and a fresh launch spec per instance (a spec names one container).
-func (i *Invoker) instance(ctx context.Context, project crn.CRN, alias string, target endpoint.Target) (string, func() sandbox.LaunchSpec, error) {
+func (i *Invoker) instance(ctx context.Context, project crn.CRN, alias string, target endpoint.Target, set settings.Set) (string, func() sandbox.LaunchSpec, error) {
 	var envNames []string
 	if i.Env != nil {
 		var err error
@@ -286,10 +331,11 @@ func (i *Invoker) instance(ctx context.Context, project crn.CRN, alias string, t
 	envID := project.ID.String() + "/" + alias
 	key += "@" + envID
 	if i.Env != nil && len(envNames) > 0 {
-		key += "#" + i.envFingerprint(ctx, project, alias, envID)
+		key += "#" + i.envFingerprint(ctx, project, alias, envID, set.Duration(settings.EnvRefresh))
 	}
 	return key, func() sandbox.LaunchSpec {
 		_, spec := i.Launch(target, envNames)
+		spec.Keep = &sandbox.Keep{MaxIdle: set.Int(settings.PoolMaxIdle), IdleTTL: set.Duration(settings.PoolIdleTTL)}
 		if i.Env != nil {
 			spec.EnvFunc = func(ctx context.Context) ([]string, error) {
 				vars, err := i.Env.Resolve(ctx, project, alias)
@@ -372,13 +418,12 @@ func (i *Invoker) acquire(key string, max int) (release func(), ok bool) {
 }
 
 // envFingerprint returns the cached fingerprint of an alias's secrets,
-// refreshing it at most once per EnvRefresh. When it changes, idle instances
+// refreshing it at most once per ttl. When it changes, idle instances
 // started with the old values are retired. A failing check keeps the last known
 // fingerprint: a connector outage must not take serving down.
-func (i *Invoker) envFingerprint(ctx context.Context, project crn.CRN, alias, envID string) string {
-	ttl := i.EnvRefresh
-	if ttl == 0 {
-		ttl = 30 * time.Second
+func (i *Invoker) envFingerprint(ctx context.Context, project crn.CRN, alias, envID string, ttl time.Duration) string {
+	if i.EnvRefresh != 0 {
+		ttl = i.EnvRefresh
 	}
 	now := i.now
 	i.mu.Lock()

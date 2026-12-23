@@ -28,6 +28,9 @@ type Event struct {
 	Identity string            `json:"identity,omitempty"`
 	TraceID  string            `json:"trace_id,omitempty"`
 	Debug    bool              `json:"debug,omitempty"`
+	// MaxResponse limits a reply that is not streamed, in bytes. Zero leaves it to
+	// the shim.
+	MaxResponse int `json:"max_response,omitempty"`
 	// HTTP describes the request of an HTTP entry.
 	HTTP *HTTPRequest `json:"http,omitempty"`
 }
