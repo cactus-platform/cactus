@@ -83,13 +83,16 @@ type Versions struct {
 // FunctionConfig holds the settings that can be set globally, per controller
 // or per function. Zero values mean "not set" so layers can be merged.
 type FunctionConfig struct {
-	Isolation   string    `yaml:"isolation"`
-	Network     string    `yaml:"network"`
-	Optimize    string    `yaml:"optimize"`
-	Warm        *int      `yaml:"warm"`
-	Resources   Resources `yaml:"resources"`
-	Middlewares []string  `yaml:"middlewares"`
-	Exits       Exits     `yaml:"exits"`
+	Isolation string    `yaml:"isolation"`
+	Network   string    `yaml:"network"`
+	Optimize  string    `yaml:"optimize"`
+	Warm      *int      `yaml:"warm"`
+	Resources Resources `yaml:"resources"`
+	// Cache and Vary are those of lookup.Spec. "0s" turns the cache off.
+	Cache       string   `yaml:"cache" json:",omitempty"`
+	Vary        Strings  `yaml:"vary" json:",omitempty"`
+	Middlewares []string `yaml:"middlewares"`
+	Exits       Exits    `yaml:"exits"`
 
 	// Precedence says whether the settings next to it replace those of the code
 	// (PrecedenceOverride) or only fill in what it leaves out (the default).

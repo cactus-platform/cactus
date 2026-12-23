@@ -190,6 +190,10 @@ func (h *Handler) invoke(w http.ResponseWriter, r *http.Request, req invoke.Requ
 	}
 
 	res := resp.Result
+	if resp.Cached != nil {
+		writeCached(w, r, res.ID, resp.Cached)
+		return
+	}
 	if req.Function != "" && res.Error != nil && res.Error.Code == "alias_not_found" {
 		res.Error = &endpoint.Error{Code: "route_not_found", Message: "no such route"}
 	}
@@ -242,19 +246,23 @@ func writeRaw(w http.ResponseWriter, status int, res *endpoint.HTTPResponse) {
 		writeError(w, http.StatusBadGateway, "bad_response", "function returned an invalid status")
 		return
 	}
-	for k, values := range res.Header {
+	setHeader(w.Header(), res.Header)
+	w.WriteHeader(status)
+	_, _ = w.Write(res.Body)
+}
+
+func setHeader(out http.Header, chosen map[string][]string) {
+	for k, values := range chosen {
 		k = http.CanonicalHeaderKey(k)
 		if blockedHeaders[k] || strings.HasPrefix(k, "X-Cactus-") {
 			continue
 		}
 		for _, v := range values {
-			w.Header().Add(k, v)
+			out.Add(k, v)
 		}
 	}
-	w.Header().Add("Content-Security-Policy", "sandbox allow-scripts allow-forms")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(status)
-	_, _ = w.Write(res.Body)
+	out.Add("Content-Security-Policy", "sandbox allow-scripts allow-forms")
+	out.Set("X-Content-Type-Options", "nosniff")
 }
 
 // payload reads the body and builds the event payload: the body, or the query

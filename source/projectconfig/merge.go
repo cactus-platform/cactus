@@ -30,6 +30,12 @@ func Merge(base, over FunctionConfig) FunctionConfig {
 	if over.Resources.MaxConcurrency != 0 {
 		out.Resources.MaxConcurrency = over.Resources.MaxConcurrency
 	}
+	if over.Cache != "" {
+		out.Cache = over.Cache
+	}
+	if over.Vary != nil {
+		out.Vary = over.Vary
+	}
 	if len(over.Middlewares) > 0 {
 		out.Middlewares = append(append([]string(nil), base.Middlewares...), over.Middlewares...)
 	}

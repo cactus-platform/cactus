@@ -19,7 +19,7 @@ func Create(_ context.Context, in struct {
 	return in.Order, nil
 }
 
-//cactus:function path=/{id} memory=512Mi timeout=10s
+//cactus:function path=/{id} memory=512Mi timeout=10s cache=5m vary=accept-language,x-tier
 func Item(_ context.Context, in *item) (*item, error) { return in, nil }
 
 // Counts characters, words and lines.

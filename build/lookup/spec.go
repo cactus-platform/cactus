@@ -52,6 +52,10 @@ type Spec struct {
 	Warm             int        `json:"warm,omitempty"`
 	// WarmDeclared tells warm=0 in the code from no value at all.
 	WarmDeclared bool `json:"warm_declared,omitempty"`
+	// Cache is how long a reply to a GET may be served again, such as "5m". Vary
+	// names the request headers the reply depends on: the function gets no others.
+	Cache string   `json:"cache,omitempty"`
+	Vary  []string `json:"vary,omitempty"`
 	// Description is the function's documentation in the code.
 	Description string `json:"description,omitempty"`
 	// Visibility and Scopes are written as in the code until the pipeline

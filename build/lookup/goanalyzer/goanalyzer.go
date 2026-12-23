@@ -307,6 +307,10 @@ func buildSpec(options string, raw bool) (lookup.Spec, error) {
 		case "warm":
 			spec.Warm, err = strconv.Atoi(value)
 			spec.WarmDeclared = true
+		case "cache":
+			spec.Cache = value
+		case "vary":
+			spec.Vary = strings.Split(value, ",")
 		case "visibility":
 			spec.Visibility = strings.Split(value, ",")
 		case "scopes":

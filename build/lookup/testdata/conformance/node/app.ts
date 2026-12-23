@@ -28,7 +28,10 @@ export const described = cactuize(
   ({ text }: { text: string }) => text.length,
 );
 
-const item = cactuize({ entries: [http("GET", "/{id}")], memory: "512Mi", timeout: "10s" }, getItem);
+const item = cactuize(
+  { entries: [http("GET", "/{id}")], memory: "512Mi", timeout: "10s", cache: "5m", vary: ["accept-language", "x-tier"] },
+  getItem,
+);
 
 function getItem({ id }: { id: string }) {
   return { id };

@@ -10,7 +10,7 @@ import { posix } from "node:path";
 const { parse } = createRequire(import.meta.url)("./babel-parser.cjs");
 
 const METHODS = new Set(["ANY", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
-const STRINGS = new Set(["memory", "cpu", "timeout", "id", "renamedFrom", "path"]);
+const STRINGS = new Set(["memory", "cpu", "timeout", "id", "renamedFrom", "path", "cache"]);
 const NUMBERS = new Set(["maxConcurrency", "warm"]);
 const NETWORKS = new Set(["isolated", "cactus", "full"]);
 // Names become part of an image repository, which has fewer characters.
@@ -143,7 +143,7 @@ function options(node, called, fail) {
     } else if (name === "network") {
       if (!NETWORKS.has(literal(value))) fail(p, "'network' must be \"isolated\" or \"full\"");
       else out.network = literal(value);
-    } else if (name === "visibility" || name === "scopes") {
+    } else if (name === "visibility" || name === "scopes" || name === "vary") {
       const list = value?.type === "ArrayExpression" ? texts(value) : typeof literal(value) === "string" ? [literal(value)] : undefined;
       if (!list) fail(p, `'${name}' must be a literal string or a list of them`);
       else out[name] = list;
@@ -383,6 +383,8 @@ function spec(name, file, node, o, description, args) {
     network: o.network ?? "",
     warm: o.warm ?? 0,
     warm_declared: o.warm !== undefined,
+    cache: o.cache ?? "",
+    vary: o.vary ?? null,
     description: description ?? "",
     visibility: o.visibility ?? null,
     scopes: o.scopes ?? null,

@@ -11,7 +11,8 @@ def create(order: dict):
     return {"created": order}
 
 
-@cactuize(entries=[http("get", "/{id}")], resources=Resources(memory="512Mi", timeout="10s"))
+@cactuize(entries=[http("get", "/{id}")], resources=Resources(memory="512Mi", timeout="10s"),
+          cache="5m", vary=["accept-language", "x-tier"])
 def item(id: str):
     return {"id": id}
 

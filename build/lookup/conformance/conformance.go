@@ -25,6 +25,8 @@ type function struct {
 	Network      string         `json:"network"`
 	Warm         int            `json:"warm"`
 	WarmDeclared bool           `json:"warm_declared"`
+	Cache        string         `json:"cache"`
+	Vary         []string       `json:"vary"`
 	Description  string         `json:"description"`
 	Visibility   []string       `json:"visibility"`
 	Scopes       []string       `json:"scopes"`
@@ -56,7 +58,7 @@ func Run(t *testing.T, a lookup.Analyzer) {
 		}
 		got = append(got, function{
 			Name: strings.ToLower(s.Name), Args: s.Args, Entries: s.Entries, Resources: s.Resources,
-			Network: s.Network, Warm: s.Warm, WarmDeclared: s.WarmDeclared, Description: s.Description,
+			Network: s.Network, Warm: s.Warm, WarmDeclared: s.WarmDeclared, Cache: s.Cache, Vary: s.Vary, Description: s.Description,
 			Visibility: s.Visibility, Scopes: s.Scopes, Attributes: attributes,
 		})
 	}

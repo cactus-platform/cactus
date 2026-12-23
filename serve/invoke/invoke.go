@@ -109,7 +109,11 @@ type Invoker struct {
 	// Logs, when set, receives every line a function writes, tagged with the
 	// project, function version and invocation that produced it.
 	Logs telemetry.Bus
-	// Record receives one Record per invocation that reached a function. Optional.
+	// Cache keeps the replies of functions that allow it. Without one, every call
+	// reaches its function.
+	Cache Cache
+	// Record receives one Record per call that a function, or the cache for it,
+	// answered. Optional.
 	Record func(Record)
 
 	warmMu sync.Mutex
@@ -120,6 +124,8 @@ type Invoker struct {
 	mu     sync.Mutex
 	tables map[crn.CRN]*endpoint.Table // releases are immutable, so tables are cacheable
 	limits map[string]chan struct{}
+	// flights are the calls with a cached function that run now, by cache key.
+	flights map[string]*flight
 }
 
 // Request is an HTTP-shaped invocation request.
@@ -141,6 +147,8 @@ type Request struct {
 type Response struct {
 	Result  endpoint.Result
 	Allowed []string // set with Status 405
+	// Cached, when set, is the reply to send instead of Result.
+	Cached *Cached
 }
 
 func fail(status int, code, msg string) Response {
@@ -228,12 +236,28 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return fail(502, "unavailable", "environment cannot be resolved"), nil
 	}
-	redact := i.redactor(key)
-	release2, ok := i.acquire(key, target.Spec.Resources.MaxConcurrency)
-	if !ok {
-		return fail(429, "too_many_requests", "function concurrency limit reached"), nil
+	c := &call{req: req, release: release.ID, target: target, ev: ev, set: set, key: key, newSpec: newSpec}
+	if c.shared() {
+		known := ev.Headers["if-none-match"]
+		c.anonymize()
+		declared, _ := time.ParseDuration(target.Spec.Cache) // checked when it was deployed
+		if ttl := min(declared, set.Duration(settings.CacheMaxTTL)); ttl > 0 && i.Cache != nil && !ev.Debug {
+			return i.throughCache(ctx, c, ttl, known)
+		}
 	}
-	defer release2()
+	res, err := i.run(ctx, c)
+	return Response{Result: res}, err
+}
+
+// run has an instance serve a call.
+func (i *Invoker) run(ctx context.Context, c *call) (endpoint.Result, error) {
+	req, target, set, ev := c.req, c.target, c.set, c.ev
+	redact := i.redactor(c.key)
+	release, ok := i.acquire(c.key, target.Spec.Resources.MaxConcurrency)
+	if !ok {
+		return fail(429, "too_many_requests", "function concurrency limit reached").Result, nil
+	}
+	defer release()
 
 	timeout := set.Duration(settings.CallTimeout)
 	if t := target.Spec.Resources.Timeout; t != "" {
@@ -245,19 +269,20 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	defer cancel()
 
 	if len(i.Passes.Current) > 0 {
+		var err error
 		ev.Identity, err = i.Passes.Sign(pass.Pass{
 			Project: req.Project.ID.String(), Environment: req.Alias, Function: target.Spec.Name,
 			User: req.Caller.User, Invocation: ev.ID, Expires: i.now().Add(timeout + passGrace).Unix(),
 		})
 		if err != nil {
-			return Response{}, err
+			return endpoint.Result{}, err
 		}
 	} else {
 		ev.Identity = ""
 	}
 
 	start := time.Now()
-	res, kind, err := i.Runner.Invoke(cctx, key, newSpec(), ev)
+	res, kind, err := i.Runner.Invoke(cctx, c.key, c.newSpec(), ev)
 	if err != nil {
 		res = endpoint.Result{ID: ev.ID, Status: 502, Error: &endpoint.Error{Code: "unavailable", Message: "function is unavailable"}}
 		if ev.Debug {
@@ -276,18 +301,23 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 		}
 		res.Error = &e
 	}
-	if i.Record != nil {
-		rec := Record{
-			InvocationID: ev.ID, Project: req.Project, Alias: req.Alias, Release: release.ID,
-			Version: target.Version, Function: target.Spec.Name, Start: kind, Status: res.Status,
-			Duration: time.Since(start),
-		}
-		if res.Error != nil {
-			rec.ErrorCode = res.Error.Code
-		}
-		i.Record(rec)
+	i.record(c, kind, res, time.Since(start))
+	return res, nil
+}
+
+func (i *Invoker) record(c *call, kind sandbox.StartKind, res endpoint.Result, took time.Duration) {
+	if i.Record == nil {
+		return
 	}
-	return Response{Result: res}, nil
+	rec := Record{
+		InvocationID: c.ev.ID, Project: c.req.Project, Alias: c.req.Alias, Release: c.release,
+		Version: c.target.Version, Function: c.target.Spec.Name, Start: kind, Status: res.Status,
+		Duration: took,
+	}
+	if res.Error != nil {
+		rec.ErrorCode = res.Error.Code
+	}
+	i.Record(rec)
 }
 
 func size(r endpoint.Result) int {

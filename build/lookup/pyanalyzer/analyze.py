@@ -127,7 +127,7 @@ UNUSED = {"exits", "on_error", "pre", "post", "then", "optimize", "debug", "env"
           "protocol", "args_mtable"}
 OPTIONS = {
     "cactuize": UNUSED | {"method", "auth", "entries", "middlewares", "resources", "concurrency", "warm",
-                          "isolation", "network", "id", "renamed_from", "visibility", "scopes", "attributes"},
+                          "isolation", "network", "id", "renamed_from", "visibility", "scopes", "attributes", "cache", "vary"},
     "cactuize_controller": {"prefix", "middlewares", "pre", "resources", "isolation", "network", "optimize"},
 }
 
@@ -177,7 +177,7 @@ def misread(option, v):
     if option in ("warm", "concurrency"):
         whole = isinstance(v, int) and not isinstance(v, bool) and v >= 0
         return None if whole else f"'{option}' must be a whole number"
-    if option in ("visibility", "scopes"):
+    if option in ("visibility", "scopes", "vary"):
         fine = isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v)
         return None if fine else f"'{option}' must be a literal string or a list of them"
     if option == "attributes":
@@ -329,6 +329,8 @@ def build_spec(fn, cdec, path, diags, functions, controller=None):
         "visibility": listed(kw.get("visibility")),
         "scopes": listed(kw.get("scopes")),
         "attributes": kw.get("attributes"),
+        "cache": kw.get("cache") or "",
+        "vary": listed(kw.get("vary")),
         "resources": resources(kw.get("resources")),
         "renamed_from": kw.get("renamed_from") or "",
         "id": kw.get("id") or "",

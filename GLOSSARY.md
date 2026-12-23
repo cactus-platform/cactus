@@ -65,6 +65,10 @@ _Avoid_: config, parameter, limit
 The Redis that holds what may be lost: cached replies, Sessions and a copy of the Settings.
 _Avoid_: cache database, Redis
 
+**Cached reply**:
+The answer of a Function, kept in the Store and given again to the same question.
+_Avoid_: memoized, static response
+
 **Role**:
 A named set of actions. A role assignment gives it to a user or a group, on a resource.
 

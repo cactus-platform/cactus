@@ -7,6 +7,7 @@ import (
 	"cmaestro-api/internal/hooks"
 	"cmaestro-api/internal/ingest"
 	"cmaestro-api/internal/people"
+	"cmaestro-api/internal/replies"
 	"cmaestro-api/internal/settings"
 	"context"
 	"crypto/rand"
@@ -172,6 +173,10 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 			log.Printf("invoke %s fn=%s alias=%s start=%s status=%d err=%q took=%s",
 				r.InvocationID, r.Function, r.Alias, r.Start, r.Status, r.ErrorCode, r.Duration)
 		},
+	}
+
+	if conns.Store != nil {
+		invoker.Cache = replies.Store{Client: conns.Store}
 	}
 
 	repositorySvc := coreServices.NewRepositoryService(repos.Repository, ingestSvc)
