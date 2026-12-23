@@ -1,0 +1,3 @@
+version: 1
+functions:
+  closed: { precedence: override, visibility: private } # the code says public

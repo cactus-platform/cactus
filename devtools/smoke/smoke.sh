@@ -73,7 +73,9 @@ log "building and starting the API"
   export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:16379 CMAESTRO_KEYVAL_USERNAME=smoke CMAESTRO_KEYVAL_PASSWORD=smoke
   export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000
   export CMAESTRO_OPENBAO_ADDR="$BAO" CMAESTRO_ADMIN_TOKEN="$ADMIN" CMAESTRO_GITHUB_API="$GITHUB" CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
-  exec portless api.cactus ./api >api.log 2>&1
+  export CMAESTRO_PASS_KEY="smoke-pass-key-$$-0123456789abcdef0123456789"
+  # shellcheck disable=SC2016 # PORT is given by portless
+  exec portless api.cactus sh -c 'CMAESTRO_FUNCTIONS_API="http://host.docker.internal:$PORT" exec ./api' >api.log 2>&1
 ) &
 API_PID=$!
 wait_for api curl -sf "$API/healthz"
@@ -169,6 +171,43 @@ printf '%s' "$OUT" | grep -q '"name":"ada"' || fail "the values of parallel chec
 OUT="$(curl -sf -X PUT "$NODE_RUN/web/a%20b")" || fail "the raw function failed"
 [ "$OUT" = "PUT /a%20b" ] || fail "unexpected raw response: $OUT"
 echo "Node.js: input, statuses, routes, auth, middlewares and raw HTTP work"
+
+log "who may call a function"
+T="smoke-tools-$$"; K="smoke-asker-$$"
+TID="$("$WORK/cactus" --api "$API" project create "$T" 2>/dev/null)" && KID="$("$WORK/cactus" --api "$API" project create "$K" 2>/dev/null)" || fail "project create"
+cp -R "$HERE/access" "$WORK/access"
+sed -i.bak "s/ASKER/$K/g" "$WORK/access/tools/app.ts" && sed -i.bak "s/TOOLS/$T/g" "$WORK/access/asker/app.ts" && rm "$WORK"/access/*/*.bak
+"$WORK/cactus" --api "$API" deploy "$WORK/access/tools" --project "$TID" >"$WORK/access.out" 2>&1 || { cat "$WORK/access.out"; fail "deploy of tools"; }
+"$WORK/cactus" --api "$API" deploy "$WORK/access/asker" --project "$KID" >"$WORK/access.out" 2>&1 || { cat "$WORK/access.out"; fail "deploy of asker"; }
+TOOLS="$API/run/$TID/prod"; ASKER="$API/run/$KID/prod"
+answer() { # answer <expected> <curl arguments>
+  want="$1"; shift
+  OUT="$(curl -s "$@")"
+  [ "$OUT" = "$want" ] || fail "expected $want, got $OUT ($*)"
+}
+MISSING="$(curl -s "$TOOLS/nothing")"
+answer "$MISSING" -d '{"text":"hello"}' "$TOOLS/listed"
+answer "$MISSING" "$TOOLS/listed" # not even that another method exists
+answer "$MISSING" "$TOOLS/near"
+answer "$MISSING" "$TOOLS/closed" # cactus.yaml overrides the code
+answer '{"closed":true}' -H "X-Cactus-Token: $ADMIN" "$TOOLS/closed"
+answer '{"closed":true}' -H "$AUTHH" "$TOOLS/closed"
+[ "$(code -H "X-Cactus-Token: cact_wrong" "$TOOLS/report")" = 401 ] || fail "an invalid token must be refused"
+answer '{"neighbour":{"near":true}}' "$TOOLS/report"
+answer '{"ok":{"count":5}}' "$ASKER/ask?name=listed"
+answer '{"refused":404}' "$ASKER/ask?name=near"
+answer '{"refused":404}' "$ASKER/ask?name=closed"
+answer '{"refused":404}' "$ASKER/unscoped"
+answer "{\"ok\":\"$K\"}" "$ASKER/read?id=$KID"
+answer '{"refused":403}' "$ASKER/read?id=$TID" # in its scopes, but beyond the default limit
+answer '{"api":null}' "$ASKER/isolated"
+# acting for someone: the rights of both are needed
+ONLY="$("$WORK/cactus" --api "$API" token create --name smoke-asker --scopes invoke,deploy --project "$KID" 2>/dev/null)" || fail "token create"
+answer '{"refused":404}' -H "X-Cactus-Token: $ONLY" "$ASKER/ask?name=listed"
+answer "{\"ok\":\"$K\"}" -H "X-Cactus-Token: $ONLY" "$ASKER/read?id=$KID"
+answer '{"refused":403}' -H "X-Cactus-Token: $ADMIN" "$ASKER/read?id=$TID" # not even for an admin
+if grep -qE 'cactp_|cact_[A-Za-z0-9_-]{20}' "$WORK/api.log"; then fail "a token or a pass is in the API's log"; fi
+echo "visibility, scopes, passes and acting for someone work"
 
 log "git webhooks"
 # A fake GitHub API serves the "commit": the sample app with a changed function.

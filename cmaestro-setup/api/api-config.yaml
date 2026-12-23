@@ -13,6 +13,7 @@ data:
   # Function instances run as pods (see ../functions); images are built by ../builder.
   CMAESTRO_SANDBOX: pod
   CMAESTRO_FUNCTIONS_NAMESPACE: cactus-functions
+  CMAESTRO_FUNCTIONS_API: http://cmaestro-api.cactus-system.svc # how functions reach this API
   DOCKER_HOST: tcp://builder.cactus-build.svc:2375
 
   # The platform registry (../registry): nodes pull it through its NodePort and the builder

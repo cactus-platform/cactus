@@ -17,7 +17,7 @@ kubectl apply -f api/api-config.yaml -f api/api-deployment.yaml -f api/api-servi
 
 Then `cactus --api <url> --token <admin token> token create ...`.
 
-The API refuses to start without `CMAESTRO_ADMIN_TOKEN` (set by `api-secrets.sh`). The image
+The API refuses to start without `CMAESTRO_ADMIN_TOKEN` and `CMAESTRO_PASS_KEY` (both set by `api-secrets.sh`). The image
 needs the private `cmaestro-core` module at build time: the token is mounted as a BuildKit
 secret for one step and is not stored in any layer.
 
