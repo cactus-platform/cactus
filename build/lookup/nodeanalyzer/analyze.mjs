@@ -1,0 +1,430 @@
+// Static analyzer: finds the functions declared with cactuize of cactuskit.
+//
+// Reads {"sources": {path: text}, "files": [path], "package": text|null} on standard
+// input and prints a JSON document matching the Go lookup.Result type. The source
+// is only parsed, never run.
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import { posix } from "node:path";
+
+const { parse } = createRequire(import.meta.url)("./babel-parser.cjs");
+
+const METHODS = new Set(["ANY", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+const STRINGS = new Set(["memory", "cpu", "timeout", "id", "renamedFrom", "path"]);
+const NUMBERS = new Set(["maxConcurrency", "warm"]);
+const NETWORKS = new Set(["isolated", "full"]);
+// Names become part of an image repository, which has fewer characters.
+const NAME = /^[A-Za-z][A-Za-z0-9]*(_[A-Za-z0-9]+)*$/;
+
+const input = JSON.parse(readFileSync(0, "utf8"));
+const files = new Set(input.files);
+let manifest = null; // of package.json
+const controllers = [];
+const diagnostics = [];
+const modules = new Map(); // path -> what analyzing a module needs
+
+function report(code, file, node, message) {
+  diagnostics.push({ severity: "error", code, message, file, line: node?.loc?.start.line ?? 0 });
+}
+
+function load(file) {
+  if (modules.has(file)) return modules.get(file);
+  const typescript = /\.m?ts$/.test(file);
+  let program = null;
+  try {
+    program = parse(input.sources[file], {
+      sourceType: "unambiguous",
+      allowReturnOutsideFunction: true, // CommonJS
+      plugins: typescript ? ["typescript", "decorators"] : ["decorators"],
+    }).program;
+  } catch (e) {
+    report("JS001", file, e.loc && { loc: { start: e.loc } }, `syntax error: ${e.message.replace(/ \(\d+:\d+\)$/, "")}`);
+  }
+  modules.set(file, program);
+  return program;
+}
+
+// unwrap removes what TypeScript adds around an expression.
+function unwrap(node) {
+  while (node && ["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "ParenthesizedExpression"].includes(node.type)) {
+    node = node.expression;
+  }
+  return node;
+}
+
+// kit returns how a module calls the exports of cactuskit.
+function kit(program) {
+  const names = new Map();
+  let namespace = null;
+  for (const s of program.body) {
+    if (s.type !== "ImportDeclaration" || s.source.value !== "cactuskit") continue;
+    for (const i of s.specifiers) {
+      if (i.type === "ImportSpecifier") names.set(i.local.name, i.imported.name ?? i.imported.value);
+      if (i.type === "ImportNamespaceSpecifier") namespace = i.local.name;
+    }
+  }
+  return (node) => {
+    node = unwrap(node);
+    if (node?.type !== "CallExpression") return null;
+    const callee = node.callee;
+    if (callee.type === "Identifier") return names.get(callee.name) ?? null;
+    if (callee.type === "MemberExpression" && !callee.computed && callee.object.name === namespace) return callee.property.name;
+    return null;
+  };
+}
+
+function key(property) {
+  if (property.type !== "ObjectProperty" || property.computed) return null;
+  return property.key.name ?? property.key.value ?? null;
+}
+
+function literal(node) {
+  node = unwrap(node);
+  if (node?.type === "StringLiteral" || node?.type === "NumericLiteral" || node?.type === "BooleanLiteral") return node.value;
+  if (node?.type === "TemplateLiteral" && node.expressions.length === 0) return node.quasis[0].value.cooked;
+  return undefined;
+}
+
+function reference(node) {
+  node = unwrap(node);
+  if (node?.type === "Identifier") return node.name;
+  if (node?.type === "MemberExpression" && !node.computed) return node.property.name;
+  return null;
+}
+
+// options reads the first argument of cactuize. fail(node, message) reports.
+function options(node, called, fail) {
+  const out = { middlewares: [], groups: [] };
+  node = unwrap(node);
+  if (node?.type !== "ObjectExpression") {
+    fail(node, "the options must be written as an object: cactuize({ ... }, handler)");
+    return out;
+  }
+  for (const p of node.properties) {
+    const name = key(p);
+    if (name === null && p.type !== "ObjectMethod") {
+      fail(p, "options must be written out: spreads and computed names cannot be read");
+      continue;
+    }
+    const value = unwrap(p.value);
+    if (name === "auth") {
+      out.auth = reference(value) ?? "custom";
+    } else if (name === "middlewares") {
+      middlewares(value, called, out, fail);
+    } else if (name === "entries") {
+      out.entries = entries(value, called, fail);
+    } else if (name === "raw") {
+      if (typeof literal(value) !== "boolean") fail(p, "'raw' must be true or false");
+      out.raw = literal(value) === true;
+    } else if (name === "method") {
+      const m = literal(value);
+      if (typeof m !== "string" || !METHODS.has(m.toUpperCase())) fail(p, "'method' must be an HTTP method such as \"GET\"");
+      else out.method = m.toUpperCase();
+    } else if (name === "network") {
+      if (!NETWORKS.has(literal(value))) fail(p, "'network' must be \"isolated\" or \"full\"");
+      else out.network = literal(value);
+    } else if (STRINGS.has(name)) {
+      if (typeof literal(value) !== "string") fail(p, `'${name}' must be written as a literal string`);
+      else out[name] = literal(value);
+    } else if (NUMBERS.has(name)) {
+      if (!Number.isInteger(literal(value)) || literal(value) < 0) fail(p, `'${name}' must be a whole number`);
+      else out[name] = literal(value);
+    } else {
+      fail(p, `unknown option '${name ?? p.key?.name}'`, "JS004");
+    }
+  }
+  if (out.entries && (out.method || out.path)) fail(node, "use either 'entries' or 'method' and 'path'");
+  return out;
+}
+
+function middlewares(node, called, out, fail) {
+  const wrong = (n) => fail(n, "'middlewares' must be a list of function names and parallel(...) groups of names", "JS002");
+  if (node?.type !== "ArrayExpression") return wrong(node);
+  for (const item of node.elements) {
+    if (called(item) === "parallel") {
+      const group = unwrap(item).arguments.map(reference);
+      if (group.length === 0 || group.includes(null)) return wrong(item);
+      out.groups.push(group);
+      out.middlewares.push(...group);
+    } else {
+      const name = item && reference(item);
+      if (!name) return wrong(item ?? node);
+      out.middlewares.push(name);
+    }
+  }
+}
+
+function entries(node, called, fail) {
+  const wrong = (n) => fail(n, "'entries' must be a list like [http(\"GET\", \"/\")] with literal values");
+  if (node?.type !== "ArrayExpression" || node.elements.length === 0) return wrong(node);
+  const out = [];
+  for (const item of node.elements) {
+    const args = called(item) === "http" ? unwrap(item).arguments.map(literal) : [];
+    const [method, path = "/"] = args;
+    if (args.length < 1 || args.length > 2 || args.includes(undefined) || typeof path !== "string" || !METHODS.has(String(method).toUpperCase())) return wrong(item ?? node);
+    out.push({ method: method.toUpperCase(), path });
+  }
+  return out;
+}
+
+// scope finds the top-level functions and types of a module.
+function scope(program) {
+  const functions = new Map();
+  const types = new Map();
+  for (let s of program.body) {
+    if (s.type === "ExportNamedDeclaration" && s.declaration) s = s.declaration;
+    if (s.type === "FunctionDeclaration" && s.id) functions.set(s.id.name, s);
+    if (s.type === "TSInterfaceDeclaration") types.set(s.id.name, { type: "TSTypeLiteral", members: s.body.body, extended: s.extends?.length > 0 });
+    if (s.type === "TSTypeAliasDeclaration") types.set(s.id.name, s.typeAnnotation);
+    if (s.type === "VariableDeclaration") {
+      for (const d of s.declarations) {
+        const init = unwrap(d.init);
+        if (d.id.type === "Identifier" && isFunction(init)) functions.set(d.id.name, init);
+      }
+    }
+  }
+  return { functions, types };
+}
+
+const isFunction = (n) => n?.type === "ArrowFunctionExpression" || n?.type === "FunctionExpression";
+
+function resolve(type, types, depth = 0) {
+  if (type?.type === "TSParenthesizedType") return resolve(type.typeAnnotation, types, depth);
+  if (type?.type === "TSTypeReference" && type.typeName.type === "Identifier" && types.has(type.typeName.name) && depth < 10) {
+    return resolve(types.get(type.typeName.name), types, depth + 1);
+  }
+  return type;
+}
+
+function typeName(type, types) {
+  type = resolve(type, types);
+  switch (type?.type) {
+    case "TSStringKeyword":
+      return "string";
+    case "TSNumberKeyword":
+      return "number";
+    case "TSBooleanKeyword":
+      return "bool";
+    case "TSArrayType":
+    case "TSTupleType":
+      return "array";
+    case "TSTypeLiteral":
+    case "TSObjectKeyword":
+    case "TSMappedType":
+    case "TSIntersectionType":
+      return "object";
+    case "TSTypeOperator": // readonly string[]
+      return typeName(type.typeAnnotation, types);
+    case "TSLiteralType":
+      return { StringLiteral: "string", TemplateLiteral: "string", NumericLiteral: "number", BooleanLiteral: "bool" }[type.literal.type] ?? "any";
+    case "TSTypeReference":
+      return ["Array", "ReadonlyArray"].includes(type.typeName.name) ? "array" : "object";
+    case "TSUnionType": {
+      const kinds = new Set(type.types.filter((t) => !["TSUndefinedKeyword", "TSNullKeyword"].includes(t.type)).map((t) => typeName(t, types)));
+      return kinds.size === 1 ? [...kinds][0] : "any";
+    }
+    default:
+      return "any";
+  }
+}
+
+// parameters describes the fields of the handler's input.
+function parameters(fn, types) {
+  let param = fn?.params[0];
+  if (param?.type === "AssignmentPattern") param = param.left;
+  if (!param) return [];
+  const defaults = new Set();
+  const written = [];
+  if (param.type === "ObjectPattern") {
+    for (const p of param.properties) {
+      const name = key(p);
+      if (name === null) continue; // ...rest
+      written.push(name);
+      if (p.value.type === "AssignmentPattern") defaults.add(name);
+    }
+  }
+  const type = resolve(param.typeAnnotation?.typeAnnotation, types);
+  if (type?.type !== "TSTypeLiteral") return written.map((name) => ({ name, type: "any", required: !defaults.has(name) }));
+  return type.members
+    .filter((m) => m.type === "TSPropertySignature" && !m.computed)
+    .map((m) => {
+      const name = m.key.name ?? m.key.value;
+      return { name, type: typeName(m.typeAnnotation?.typeAnnotation, types), required: !m.optional && !defaults.has(name) };
+    });
+}
+
+function walk(node, visit) {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) return node.forEach((n) => walk(n, visit));
+  if (typeof node.type !== "string" || visit(node) === false) return;
+  for (const [k, v] of Object.entries(node)) {
+    if (k !== "loc" && !k.endsWith("Comments")) walk(v, visit);
+  }
+}
+
+const seen = new Map(); // lower case name -> file
+
+function analyze(file, program) {
+  const called = kit(program);
+  const { functions, types } = scope(program);
+  const exported = new Map(); // local name -> exported name
+  const declared = new Map(); // call node -> local name
+  for (const s of program.body) {
+    if (s.type === "ExportNamedDeclaration" && !s.source) {
+      for (const x of s.specifiers) exported.set(x.local.name, x.exported.name ?? x.exported.value);
+    }
+    const inline = s.type === "ExportNamedDeclaration" && s.declaration;
+    const d = inline || s;
+    if (d.type !== "VariableDeclaration") continue;
+    for (const v of d.declarations) {
+      if (v.id.type !== "Identifier" || called(v.init) !== "cactuize") continue;
+      declared.set(unwrap(v.init), v.id.name);
+      if (inline) exported.set(v.id.name, v.id.name);
+    }
+  }
+
+  let found = false;
+  walk(program.body, (node) => {
+    if (called(node) !== "cactuize" || node.type !== "CallExpression") return true;
+    found = true;
+    const name = exported.get(declared.get(node));
+    if (!name || name === "default") {
+      report("JS003", file, node, "a function must be exported by name: export const hello = cactuize({ ... }, handler)");
+      return false;
+    }
+    if (!NAME.test(name)) {
+      report("JS006", file, node, `function ${name}: a name has letters, digits and single underscores, and starts with a letter`);
+      return false;
+    }
+    const other = seen.get(name.toLowerCase());
+    if (other) {
+      report("JS007", file, node, `function ${name} is also declared in ${other}`);
+      return false;
+    }
+    seen.set(name.toLowerCase(), file);
+    const o = options(node.arguments[0], called, (n, message, code = "JS005") => report(code, file, n ?? node, `${name}: ${message}`));
+    let handler = unwrap(node.arguments[1]);
+    if (handler?.type === "Identifier") handler = functions.get(handler.name) ?? handler;
+    if (node.arguments.length !== 2 || ["ObjectExpression", "StringLiteral", "NumericLiteral"].includes(handler.type)) {
+      report("JS008", file, node, `${name}: cactuize takes the options and one function`);
+      return false;
+    }
+    if (!o.raw && typedAsRequest(handler, types)) {
+      report("JS009", file, node, `${name}: a function that takes the Request needs the option raw: true`);
+    }
+    controllers.push({ name: "", children: [spec(name, file, node, o, o.raw ? [] : parameters(isCode(handler) ? handler : null, types))] });
+    return false;
+  });
+  return found;
+}
+
+const isCode = (n) => isFunction(n) || n?.type === "FunctionDeclaration";
+
+function typedAsRequest(fn, types) {
+  const t = isCode(fn) && fn.params[0]?.typeAnnotation?.typeAnnotation;
+  return t?.type === "TSTypeReference" && t.typeName.name === "Request" && !types.has("Request");
+}
+
+function spec(name, file, node, o, args) {
+  const routes = o.entries ?? [{ method: o.method ?? (o.raw ? "ANY" : "GET"), path: o.path ?? (o.raw ? "/{path...}" : "/") }];
+  const resources = {};
+  for (const [to, from] of [["cpu", "cpu"], ["memory", "memory"], ["timeout", "timeout"], ["max_concurrency", "maxConcurrency"]]) {
+    if (o[from] !== undefined) resources[to] = o[from];
+  }
+  return {
+    name,
+    controller: "",
+    file,
+    line: node.loc.start.line,
+    args,
+    entries: routes.map((r) => ({ kind: "http", params: { ...r, ...(o.raw ? { request: "raw" } : {}) } })),
+    middlewares: o.middlewares,
+    middleware_groups: o.groups,
+    auth: o.auth ?? "",
+    network: o.network ?? "",
+    warm: o.warm ?? 0,
+    resources,
+    renamed_from: o.renamedFrom ?? "",
+    id: o.id ?? "",
+  };
+}
+
+// runnable reports what Node.js cannot run without a build step, in a module that
+// a function loads, and returns the modules it imports in turn.
+function runnable(file, program) {
+  const next = [];
+  const typescript = /\.m?ts$/.test(file);
+  // npm init writes this type, with which Node.js refuses import and export.
+  const modules = program.body.find((s) => /^(Import|Export)/.test(s.type));
+  if (modules && manifest?.type === "commonjs" && /\.[jt]s$/.test(file)) {
+    report("JS013", file, modules, 'import and export need "type": "module" in package.json, which says "commonjs"');
+  }
+  const unsupported = (node, what) =>
+    report("JS010", file, node, `${what} cannot run: Node.js removes types but does not compile TypeScript`);
+  walk(program.body, (node) => {
+    if (node.declare) return false;
+    if (node.type === "Decorator") unsupported(node, "a decorator");
+    if (typescript && node.type === "TSEnumDeclaration") unsupported(node, "an enum");
+    if (typescript && node.type === "TSParameterProperty") unsupported(node, "a constructor parameter property");
+    if (typescript && node.type === "TSImportEqualsDeclaration" && node.importKind !== "type") unsupported(node, "import x = ...");
+    if (typescript && node.type === "TSModuleDeclaration" && hasValues(node)) unsupported(node, "a namespace with values");
+    const imports = ["ImportDeclaration", "ExportNamedDeclaration", "ExportAllDeclaration"].includes(node.type);
+    if (!imports || !node.source || node.importKind === "type" || node.exportKind === "type") return true;
+    const from = node.source.value;
+    if (!/^\.\.?\//.test(from)) return true;
+    const target = posix.join(posix.dirname(file), from);
+    if (target.startsWith("../")) {
+      report("JS011", file, node, `"${from}" is outside of the project's source`);
+    } else if (!files.has(target)) {
+      const base = target.replace(/\.m?js$/, "");
+      const guess = [".ts", ".mts", ".js", ".mjs", "/index.ts", "/index.js"].map((x) => base + x).find((x) => files.has(x));
+      let hint = "";
+      if (guess) {
+        const path = posix.relative(posix.dirname(file), guess);
+        hint = `; write "${path.startsWith(".") ? path : "./" + path}"`;
+      }
+      report("JS011", file, node, `"${from}" does not exist${hint}`);
+    } else if (target in input.sources) {
+      next.push(target);
+    }
+    return true;
+  });
+  return next;
+}
+
+function hasValues(module) {
+  const body = module.body?.body ?? [];
+  return !Array.isArray(body) || body.some((s) => !/^TS(Interface|TypeAlias)/.test((s.declaration ?? s).type));
+}
+
+function dependencies() {
+  try {
+    manifest = JSON.parse(input.package);
+  } catch (e) {
+    report("JS012", "package.json", null, `not valid JSON: ${e.message}`);
+    return;
+  }
+  if (Object.keys(manifest?.dependencies ?? {}).length === 0 || files.has("package-lock.json")) return;
+  const other = ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"].find((f) => files.has(f));
+  report("JS012", "package.json", null, other
+    ? `${other} is not supported yet: create a package-lock.json with npm install --package-lock-only`
+    : "the dependencies need a package-lock.json: run npm install and deploy it as well");
+}
+
+if (input.package !== null) dependencies();
+const entryPoints = [];
+for (const file of Object.keys(input.sources).sort()) {
+  // Only files that use cactuskit declare functions; others may be anything.
+  if (!input.sources[file].includes("cactuskit")) continue;
+  const program = load(file);
+  if (program && analyze(file, program)) entryPoints.push(file);
+}
+const visited = new Set();
+while (entryPoints.length) {
+  const file = entryPoints.pop();
+  if (visited.has(file)) continue;
+  visited.add(file);
+  const program = load(file);
+  if (program) entryPoints.push(...runnable(file, program));
+}
+process.stdout.write(JSON.stringify({ controllers, diagnostics }));
