@@ -16,6 +16,9 @@ POS = {
 }
 
 
+METHODS = {"ANY", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+
+
 class Unresolved(Exception):
     pass
 
@@ -39,10 +42,10 @@ def ev(node):
         if fn in BINDINGS:
             params = {}
             for name, val in zip(POS[fn], args):
-                params[name] = str(val)
+                params[name] = val if has_ref(val) else str(val)
             for k, v in kwargs.items():
-                params[k] = str(v)
-            if fn == "http" and "method" in params:
+                params[k] = v if has_ref(v) else str(v)
+            if fn == "http" and isinstance(params.get("method"), str):
                 params["method"] = params["method"].upper()
             return {"$binding": fn, "params": params}
         if fn == "parallel":
@@ -115,28 +118,78 @@ def decorator_call(dec, name):
     return None
 
 
-def kwargs_of(call, diags, path):
+# The options of cactuize and cactuize_controller, positional ones first.
+POSITIONAL = {"cactuize": ["protocol", "method", "auth", "middleware", "args_mtable"], "cactuize_controller": ["prefix"]}
+# Recorded by the library and not acted on by the platform: their value does not matter.
+UNUSED = {"exits", "on_error", "pre", "post", "then", "optimize", "debug", "env", "secrets", "labels",
+          "protocol", "args_mtable"}
+OPTIONS = {
+    "cactuize": UNUSED | {"method", "auth", "entries", "middlewares", "resources", "concurrency", "warm",
+                          "isolation", "network", "id", "renamed_from"},
+    "cactuize_controller": {"prefix", "middlewares", "pre", "resources", "isolation", "network", "optimize"},
+}
+
+
+def kwargs_of(call, diags, path, name="cactuize"):
+    """
+    The options of a decorator call. One that is unknown, or whose value cannot
+    be read without running the code, is an error: dropping it would deploy
+    something else than what was written.
+    """
+    def error(code, node, message):
+        diags.append({"severity": "error", "code": code, "message": message, "file": path, "line": node.lineno})
+
+    given = list(zip(POSITIONAL[name], call.args)) + [(kw.arg, kw.value) for kw in call.keywords]
     out = {}
-    for kw in call.keywords:
-        if kw.arg is None:
+    for option, value in given:
+        if option is None:
+            error("PY005", value, "options must be written out: **options cannot be read")
+            continue
+        if option not in OPTIONS[name]:
+            hint = "; use middlewares=[...]" if option == "middleware" else ""
+            error("PY004", value, f"unknown option '{option}'{hint}")
             continue
         try:
-            out[kw.arg] = ev(kw.value)
+            out[option] = ev(value)
         except Unresolved:
-            if kw.arg == "auth":  # it still runs, only its name is unknown
-                out[kw.arg] = "custom"
-                continue
-            if kw.arg == "middlewares":
-                out[kw.arg] = None
-                continue
-            diags.append({"severity": "warning", "code": "CFG001",
-                          "message": f"argument '{kw.arg}' is not a literal; needs spec export",
-                          "file": path, "line": kw.value.lineno})
-    if "middlewares" in out and not is_chain(out["middlewares"]):
-        out["middlewares"] = []
-        diags.append({"severity": "error", "code": "PY002", "file": path, "line": call.lineno,
-                      "message": "'middlewares' must be a list of function names and parallel(...) groups of names"})
+            if option == "auth":  # it still runs, only its name is unknown
+                out[option] = "custom"
+            elif option not in UNUSED:
+                out[option] = None
+        problem = None if option in UNUSED or option == "auth" else misread(option, out.get(option))
+        if problem:
+            out.pop(option, None)
+            error("PY002" if option == "middlewares" else "PY005", value, problem)
     return out
+
+
+def misread(option, v):
+    """Why the value of an option cannot be used, or None."""
+    if option == "middlewares":
+        return None if is_chain(v) else (
+            "'middlewares' must be a list of function names and parallel(...) groups of names")
+    if v is None:
+        return f"'{option}' must be written as a literal value"
+    if option == "method":
+        return None if ref_name(v).upper() in METHODS else f"unknown method '{ref_name(v)}'"
+    if option in ("warm", "concurrency"):
+        whole = isinstance(v, int) and not isinstance(v, bool) and v >= 0
+        return None if whole else f"'{option}' must be a whole number"
+    if option == "entries":
+        fine = isinstance(v, list) and all(isinstance(b, dict) and "$binding" in b for b in v)
+        return None if fine and not has_ref(v) else "'entries' must be a list like [http(\"GET\", \"/\")] with literal values"
+    if option == "resources":
+        fine = isinstance(v, dict) and v.get("$call") == "Resources"
+        return None if fine and not has_ref(v) else "'resources' must be Resources(...) with literal values"
+    if option == "network" and isinstance(v, dict) and "$call" in v and not has_ref(v):
+        return None
+    return None if isinstance(v, str) else f"'{option}' must be written as a literal string"
+
+
+def has_ref(v):
+    if isinstance(v, dict):
+        return "$ref" in v or any(has_ref(x) for x in v.values())
+    return isinstance(v, list) and any(has_ref(x) for x in v)
 
 
 def is_chain(v):
@@ -151,7 +204,7 @@ def is_chain(v):
 
 def resources(v):
     if isinstance(v, dict) and v.get("$call") == "Resources":
-        k = v["kwargs"]
+        k = dict(zip(("cpu", "memory", "timeout", "max_concurrency", "pin"), v["args"]), **v["kwargs"])
         r = {x: k[x] for x in ("cpu", "memory", "timeout") if x in k}
         if "max_concurrency" in k:
             r["max_concurrency"] = k["max_concurrency"]
@@ -281,7 +334,7 @@ def analyze_file(path, rel, controllers, diags):
             cdec = next((d for d in (decorator_call(x, "cactuize_controller") for x in node.decorator_list) if d), None)
             if cdec is None:
                 continue
-            kw = kwargs_of(cdec, diags, rel)
+            kw = kwargs_of(cdec, diags, rel, "cactuize_controller")
             names, groups = middlewares(kw.get("middlewares"))
             ctl = {
                 "name": node.name,

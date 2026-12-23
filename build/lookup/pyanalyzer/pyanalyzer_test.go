@@ -135,3 +135,46 @@ func TestMiddlewares(t *testing.T) {
 		}
 	}
 }
+
+func TestOptionsThatCannotBeRead(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	for options, want := range map[string]string{
+		`warm=1+1`:                                  "PY005",
+		`warm="2"`:                                  "PY005",
+		`warm=True`:                                 "PY005",
+		`resources=Resources(memory=MEM)`:           "PY005",
+		`resources=LIMITS`:                          "PY005",
+		`entries=[http("GET", PATH)]`:               "PY005",
+		`entries=ENTRIES`:                           "PY005",
+		`renamed_from=OLD`:                          "PY005",
+		`**options`:                                 "PY005",
+		`method=ApiMethod.FETCH`:                    "PY005",
+		`colour="red"`:                              "PY004",
+		`middleware=check`:                          "PY004",
+		`labels=make_labels(), env=ENV`:             "", // reserved: nothing reads them
+		`network=scoped(functions=["a"])`:           "",
+		`resources=Resources("500m", memory="1Gi")`: "",
+		`ApiProtocol.HTTP, ApiMethod.POST`:          "",
+	} {
+		src := "from cactuskit import *\n\n@cactuize(" + options + ")\ndef fn(): ...\n"
+		res, err := Analyzer{}.Analyze(context.Background(), fstest.MapFS{"a.py": {Data: []byte(src)}}, ".")
+		if err != nil {
+			t.Fatalf("%s: %v", options, err)
+		}
+		got := ""
+		for _, d := range res.Diagnostics {
+			got += d.Code
+			if d.Line != 3 || d.File != "a.py" {
+				t.Errorf("%s: reported at %s:%d", options, d.File, d.Line)
+			}
+		}
+		if got != want {
+			t.Errorf("%s: diagnostics %q, want %q", options, got, want)
+		}
+		if strings.HasPrefix(options, "ApiProtocol") && res.Functions()[0].Entries[0].Params["method"] != "POST" {
+			t.Errorf("a positional method must count: %+v", res.Functions()[0].Entries)
+		}
+	}
+}
