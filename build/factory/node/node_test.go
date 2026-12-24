@@ -133,7 +133,39 @@ func project(t *testing.T, source string) func(t *testing.T, function string) *e
 
 func TestShimSuite(t *testing.T) {
 	shimtest.Run(t, project(t, `
-import { cactuize, cactus } from "cactuskit";
+import { cactuize, cactus, events as eventsOf } from "cactuskit";
+
+export const events = cactuize({ raw: true }, () => eventsOf(["one", "é"]));
+export const broken = cactuize({ raw: true }, () => eventsOf((async function* () {
+  yield "one";
+  throw new Error("secret detail");
+})()));
+
+export const chat = cactuize({ websocket: true }, (event) => {
+  const { type, message, session, query } = event;
+  if (type === "connect") return query.deny ? new Response("no", { status: 403 }) : undefined;
+  if (type === "disconnect") return console.log("goodbye");
+  if (message === "count" || message === "boom") {
+    session.n = (session.n ?? 0) + 1;
+    if (message === "boom") throw new Error("secret detail");
+    return session;
+  }
+  if (message === "bye") event.close(4001, "enough");
+  return message;
+});
+export const hold = cactuize({ websocket: true, stateful: true }, async (socket) => {
+  if (socket.query.deny) return new Response("no", { status: 403 });
+  let n = 0;
+  for await (const message of socket) {
+    n++;
+    if (message === "stop") socket.close(4001, "enough");
+    else if (message === "return") {
+      void socket.receive(); // still waits when the function ends
+      return;
+    } else socket.send(typeof message === "string" ? n + ": " + message : message);
+  }
+  console.log("the end", socket.closed);
+});
 
 export const greet = cactuize({}, ({ name }: { name: string }) => ({ hello: name }));
 export const created = cactuize({}, async () => Response.json({ ok: true }, { status: 201 }));

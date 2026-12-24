@@ -51,6 +51,10 @@ func (i *Invoker) wrongMethod(ctx context.Context, req Request, alias catalog.Al
 	if len(allowed) == 0 {
 		return notFound()
 	}
+	if len(allowed) == 1 && allowed[endpoint.MethodWebSocket] {
+		return fail(426, "upgrade_required", "this function takes WebSocket connections")
+	}
+	delete(allowed, endpoint.MethodWebSocket)
 	r := fail(405, "method_not_allowed", "method not allowed")
 	for _, method := range m.Allowed {
 		if allowed[method] {

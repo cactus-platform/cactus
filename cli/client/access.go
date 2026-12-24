@@ -48,6 +48,15 @@ type Role struct {
 	On    string `json:"on,omitempty"`
 }
 
+// Setting is a number of the platform, the value that applies and where it comes from.
+type Setting struct {
+	Key     string `json:"key"`
+	Value   string `json:"value"`
+	From    string `json:"from"`
+	Maximum string `json:"max"`
+	About   string `json:"about"`
+}
+
 // Limit is the most that the functions of a project may do.
 type Limit struct {
 	Project string   `json:"project"`

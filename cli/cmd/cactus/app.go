@@ -38,6 +38,7 @@ Commands for administrators:
   group list|create|add|remove|delete                   manage groups
   role list|give|remove   give roles, e.g. role give --user ada viewer shop
   limit show|set|reset    what the functions of a project may do at most
+  settings list|set|reset  timeouts, sizes and other numbers, for all or one --project
   access check            whether something is allowed, and why
 
 The project is remembered in a .cactus-project file after the first deploy, or
@@ -105,6 +106,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		err = a.groupCmd(ctx, cl, rest)
 	case "role":
 		err = a.roleCmd(ctx, cl, rest)
+	case "settings":
+		err = a.settingsCmd(ctx, cl, rest)
 	case "limit":
 		err = a.limitCmd(ctx, cl, rest)
 	case "access":
@@ -291,11 +294,12 @@ func (a *app) invoke(ctx context.Context, cl *client.Client, args []string) erro
 			m = "POST"
 		}
 	}
-	r, err := cl.Invoke(ctx, id, alias, m, path, payload, *debug)
+	out := &lines{w: a.out}
+	r, err := cl.Invoke(ctx, id, alias, m, path, payload, *debug, out)
+	out.end()
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.out, "%s\n", strings.TrimRight(string(r.Body), "\n"))
 	if r.InvocationID != "" {
 		fmt.Fprintf(a.err, "invocation %s, status %d\n", r.InvocationID, r.Status)
 	}
@@ -303,6 +307,25 @@ func (a *app) invoke(ctx context.Context, cl *client.Client, args []string) erro
 		return fmt.Errorf("the function answered %d", r.Status)
 	}
 	return nil
+}
+
+// lines writes through, and ends a text that has no newline of its own.
+type lines struct {
+	w    io.Writer
+	last byte
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		l.last = p[len(p)-1]
+	}
+	return l.w.Write(p)
+}
+
+func (l *lines) end() {
+	if l.last != 0 && l.last != '\n' {
+		fmt.Fprintln(l.w)
+	}
 }
 
 func (a *app) payload(v string) ([]byte, error) {

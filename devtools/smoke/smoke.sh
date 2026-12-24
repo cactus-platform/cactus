@@ -54,6 +54,7 @@ log "starting infrastructure"
 compose up -d >/dev/null 2>&1 || fail "could not start the infrastructure (is the portless proxy running? portless proxy start)"
 wait_for postgres compose exec -T postgres pg_isready -U smoke
 wait_for redis compose exec -T redis redis-cli ping
+wait_for store compose exec -T store redis-cli ping
 wait_for seaweedfs curl -sf -o /dev/null "$S3/"
 wait_for registry curl -sf "http://127.0.0.1:15000/v2/"
 wait_for openbao curl -sf "$BAO/v1/sys/health"
@@ -72,6 +73,7 @@ log "building and starting the API"
   export CMAESTRO_ARTIFACT_ENDPOINT="$S3" CMAESTRO_ARTIFACT_ACCESS_KEY=smoke CMAESTRO_ARTIFACT_SECRET_KEY=smoke
   export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=15432 CMAESTRO_SQL_USER=smoke CMAESTRO_SQL_PASSWD=smoke
   export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:16379 CMAESTRO_KEYVAL_USERNAME=smoke CMAESTRO_KEYVAL_PASSWORD=smoke
+  export CMAESTRO_STORE_ENDPOINT=127.0.0.1:16380
   export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000
   export CMAESTRO_OPENBAO_ADDR="$BAO" CMAESTRO_ADMIN_TOKEN="$ADMIN" CMAESTRO_GITHUB_API="$GITHUB" CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
   export CMAESTRO_PASS_KEY="smoke-pass-key-$$-0123456789abcdef0123456789"
@@ -172,6 +174,60 @@ printf '%s' "$OUT" | grep -q '"name":"ada"' || fail "the values of parallel chec
 OUT="$(curl -sf -X PUT "$NODE_RUN/web/a%20b")" || fail "the raw function failed"
 [ "$OUT" = "PUT /a%20b" ] || fail "unexpected raw response: $OUT"
 echo "Node.js: input, statuses, routes, auth, middlewares and raw HTTP work"
+
+log "caching, event streams and WebSockets"
+RT="$("$WORK/cactus" --api "$API" project create "smoke-realtime-$$" 2>/dev/null)" || fail "project create"
+cp -R "$ROOT/sandbox/demo/realtime" "$WORK/realtime"
+"$WORK/cactus" --api "$API" deploy "$WORK/realtime" --project "$RT" >"$WORK/realtime.out" 2>&1 || { cat "$WORK/realtime.out"; fail "deploy of realtime"; }
+RT_RUN="$API/run/$RT/prod"
+FIRST="$(curl -sf "$RT_RUN/now")" || fail "GET now"
+[ "$(curl -sf "$RT_RUN/now")" = "$FIRST" ] || fail "the reply was not kept"
+curl -sf -o /dev/null -D - "$RT_RUN/now" | grep -qi '^x-cactus-cache: hit' || fail "the reply does not come from the cache"
+OUT="$(curl -sfN "$RT_RUN/countdown?from=2")" || fail "GET countdown"
+[ "$(printf '%s\n' "$OUT" | grep -c '^data: ')" = 3 ] || fail "unexpected stream: $OUT"
+cat >"$WORK/sockets.mjs" <<'EOS'
+const base = process.argv[2].replace(/^http/, "ws");
+const open = (path) => new Promise((done, failed) => {
+  const socket = new WebSocket(base + path);
+  const heard = [], waiting = [];
+  socket.onmessage = ({ data }) => (waiting.length ? waiting.shift()(data) : heard.push(data));
+  socket.onerror = () => failed(new Error("cannot connect to " + path));
+  socket.next = () => new Promise((r) => (heard.length ? r(heard.shift()) : waiting.push(r)));
+  socket.ended = new Promise((r) => (socket.onclose = (e) => r(e.code)));
+  socket.onopen = () => done(socket);
+});
+const is = (got, want) => { if (got !== want) throw new Error(`got ${got}, want ${want}`); };
+setTimeout(() => { console.error("timed out"); process.exit(1); }, 60000).unref();
+const [ada, bob] = [await open("/chat?name=ada"), await open("/chat?name=bob")];
+is(await ada.next(), "welcome, ada");
+is(await bob.next(), "welcome, bob");
+ada.send("hi");
+is(await bob.next(), "ada: hi"); // sent through the API, from inside a container
+is(await ada.next(), "ada: hi");
+ada.close();
+bob.close();
+const game = await open("/guess");
+await game.next();
+let [low, high, tries] = [1, 100, 0];
+for (;;) {
+  const n = (low + high) >> 1;
+  game.send(String(n));
+  tries++;
+  const answer = await game.next();
+  if (answer.startsWith("yes")) { is(answer, `yes, after ${tries}`); break; }
+  if (answer === "higher") low = n + 1; else high = n - 1;
+}
+is(await game.ended, 1000);
+console.log("WebSockets: a chat across connections, and a game in one instance");
+EOS
+node --use-system-ca "$WORK/sockets.mjs" "$RT_RUN" || fail "WebSockets"
+"$WORK/cactus" --api "$API" settings set stream.max_open 0 --project "$RT" >/dev/null || fail "settings set"
+[ "$(code "$RT_RUN/countdown")" = 429 ] || fail "a changed setting must apply to the next call"
+OUT="$("$WORK/cactus" --api "$API" settings list --project "$RT")" || fail "settings list"
+printf '%s\n' "$OUT" | grep 'stream.max_open' | grep -q project || fail "settings list does not say where the value is from: $OUT"
+"$WORK/cactus" --api "$API" settings reset stream.max_open --project "$RT" >/dev/null || fail "settings reset"
+[ "$(code "$RT_RUN/countdown?from=1")" = 200 ] || fail "the default must be back"
+echo "caching, streams, WebSockets and settings work"
 
 log "who may call a function"
 T="smoke-tools-$$"; K="smoke-asker-$$"

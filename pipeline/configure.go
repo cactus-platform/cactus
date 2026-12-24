@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/build/lookup"
@@ -79,11 +80,25 @@ func (c *settings) function(s *lookup.Spec) {
 		}
 		return *f.Warm, true
 	})
+	inherited := s.Cache == ""
+	pick(c, s, "cache", &s.Cache, text(s.Cache), func(f config) (string, bool) { return f.Cache, text(f.Cache) })
+	pick(c, s, "vary", &s.Vary, list(s.Vary), func(f config) ([]string, bool) { return f.Vary, list(f.Vary) })
 	pick(c, s, "visibility", &s.Visibility, list(s.Visibility), func(f config) ([]string, bool) { return f.Visibility, list(f.Visibility) })
 	pick(c, s, "scopes", &s.Scopes, list(s.Scopes), func(f config) ([]string, bool) { return f.Scopes, list(f.Scopes) })
 
 	if err := c.attributes(s); err != nil {
 		c.report(lookup.SeverityError, "CFG133", "%s: %v", s.Name, err)
+	}
+	if err := cache(s); err != nil {
+		if inherited && c.cfg.Functions[s.Name].Cache == "" { // defaults are for the functions they fit
+			c.report(lookup.SeverityWarning, "CFG143", "%s is not cached: %v", s.Name, err)
+			s.Cache, s.Vary = "", nil
+		} else {
+			c.report(lookup.SeverityError, "CFG142", "cache of %s: %v", s.Name, err)
+		}
+	}
+	if err := socket(s); err != nil {
+		c.report(lookup.SeverityError, "CFG144", "%s: %v", s.Name, err)
 	}
 	if err := c.visibility(s); err != nil {
 		c.report(lookup.SeverityError, "CFG134", "visibility of %s: %v", s.Name, err)
@@ -147,6 +162,62 @@ func (c *settings) attributes(s *lookup.Spec) error {
 		return err
 	}
 	s.Attributes = out
+	return nil
+}
+
+// cache checks what the function wants cached, and puts it in its canonical form.
+func cache(s *lookup.Spec) error {
+	if s.Cache == "" {
+		if len(s.Vary) > 0 {
+			return errors.New("vary says nothing without cache")
+		}
+		return nil
+	}
+	d, err := time.ParseDuration(s.Cache)
+	if err != nil || d < 0 {
+		return fmt.Errorf("%q is not a duration such as 5m", s.Cache)
+	}
+	if d == 0 { // turned off
+		s.Cache, s.Vary = "", nil
+		return nil
+	}
+	if !slices.ContainsFunc(s.Entries, func(b lookup.Binding) bool {
+		return b.Kind == "http" && slices.Contains([]string{"", "GET", "HEAD", "ANY"}, strings.ToUpper(b.Params["method"]))
+	}) {
+		return errors.New("only replies to GET and HEAD are cached, and the function has no such route")
+	}
+	// Both run inside the function, which a cached reply does not reach.
+	if s.Auth != "" || len(s.Middlewares) > 0 {
+		return errors.New("auth and middlewares would not run for a cached reply; use visibility to choose who may call")
+	}
+	for i, name := range s.Vary {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" || strings.ContainsFunc(name, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_')
+		}) {
+			return fmt.Errorf("vary: %q is not the name of a header", name)
+		}
+		s.Vary[i] = name
+	}
+	slices.Sort(s.Vary)
+	s.Vary = slices.Compact(s.Vary)
+	return nil
+}
+
+// socket checks a function that serves WebSockets.
+func socket(s *lookup.Spec) error {
+	is := func(b lookup.Binding) bool { return b.Kind == "websocket" }
+	switch {
+	case !slices.ContainsFunc(s.Entries, is):
+		if s.Stateful {
+			return errors.New("stateful is for WebSockets, and the function has none")
+		}
+		return nil
+	case slices.ContainsFunc(s.Entries, func(b lookup.Binding) bool { return !is(b) }):
+		return errors.New("a WebSocket function has no other entries: its input is not that of a request")
+	case len(s.Middlewares) > 0:
+		return errors.New("middlewares run around requests, and would not run for a WebSocket")
+	}
 	return nil
 }
 
@@ -216,7 +287,7 @@ func versionHash(content string, c projectconfig.FunctionConfig, s lookup.Spec) 
 		Overridden         *lookup.Spec `json:",omitempty"`
 	}{Visibility: s.Visibility, Scopes: s.Scopes, Attributes: s.Attributes}
 	if c.Precedence != "" {
-		resolved.Overridden = &lookup.Spec{Network: s.Network, Isolation: s.Isolation, Optimize: s.Optimize, Warm: s.Warm, Resources: s.Resources}
+		resolved.Overridden = &lookup.Spec{Network: s.Network, Isolation: s.Isolation, Optimize: s.Optimize, Warm: s.Warm, Resources: s.Resources, Cache: s.Cache, Vary: s.Vary}
 	}
 	plain := reflect.ValueOf(resolved).IsZero()
 	if reflect.ValueOf(c).IsZero() && plain {

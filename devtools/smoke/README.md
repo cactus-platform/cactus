@@ -5,7 +5,8 @@ Postgres, Redis, SeaweedFS and registry containers (compose project `cactus-smok
 ports, nothing shared with a dev cluster), builds and starts the API, uploads
 `app/` as a ZIP, waits for the images to be built and pushed, then calls the
 functions through `/run/{project}/{alias}/...`. It also checks who may call
-functions, users, groups, roles and limits. Everything is removed on exit
+functions, users, groups, roles and limits, and caching, event streams, WebSockets and
+settings. Everything is removed on exit
 (`--keep` leaves it up).
 
 Needs docker with compose, go, curl, zip, python3 and

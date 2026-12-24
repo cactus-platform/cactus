@@ -30,6 +30,12 @@ func Merge(base, over FunctionConfig) FunctionConfig {
 	if over.Resources.MaxConcurrency != 0 {
 		out.Resources.MaxConcurrency = over.Resources.MaxConcurrency
 	}
+	if over.Cache != "" {
+		out.Cache = over.Cache
+	}
+	if over.Vary != nil {
+		out.Vary = over.Vary
+	}
 	if len(over.Middlewares) > 0 {
 		out.Middlewares = append(append([]string(nil), base.Middlewares...), over.Middlewares...)
 	}
@@ -86,4 +92,13 @@ func (c *Config) Layers(name string) []Layer {
 		{"defaults", c.written.Precedence == PrecedenceOverride, c.written},
 		{"", false, FunctionConfig{Isolation: builtin.Isolation, Network: builtin.Network, Optimize: builtin.Optimize}},
 	}
+}
+
+// SettingValues returns the settings without their lines.
+func (c *Config) SettingValues() map[string]string {
+	out := map[string]string{}
+	for k, s := range c.Settings {
+		out[k] = s.Value
+	}
+	return out
 }

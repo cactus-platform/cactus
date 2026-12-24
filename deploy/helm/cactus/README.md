@@ -1,6 +1,6 @@
 # cactus Helm chart
 
-One chart installs the whole platform: the API, Postgres, Redis, SeaweedFS (S3), OpenBao, the
+One chart installs the whole platform: the API, Postgres, Redis and the store (a second Redis), SeaweedFS (S3), OpenBao, the
 image registry, the image builder and the namespace where function pods run. It replaces the
 ordered `kubectl apply` steps and `*-secrets.sh` / `openbao-init.sh` / `push-base.sh` scripts of
 `cmaestro-setup/` (which stay as the reference for what each piece does).
@@ -33,7 +33,7 @@ troubleshooting): [docs/architecture.md](docs/architecture.md). Picture version:
 
 | Namespace | What |
 |---|---|
-| release namespace | API, Postgres, Redis, SeaweedFS, OpenBao, registry, bootstrap Jobs |
+| release namespace | API, Postgres, Redis, the store, SeaweedFS, OpenBao, registry, bootstrap Jobs |
 | `builder.namespace` (`cactus-build`) | the privileged docker-in-docker builder, alone, with a NetworkPolicy |
 | `functions.namespace` (`cactus-functions`) | function pods: restricted Pod Security, default-deny network, quota |
 
@@ -63,6 +63,7 @@ Each service has `enabled` and an `external` block:
 ```yaml
 postgres: { enabled: false, external: { host: db.example.com, existingSecret: pg, passwordKey: password } }
 redis:    { enabled: false, external: { endpoint: redis.example.com:6379 } }
+store:    { enabled: false, external: { endpoint: store.example.com:6379, existingSecret: my-store } }
 seaweedfs: { enabled: false, external: { endpoint: https://s3.example.com, existingSecret: s3 } } # keys accessKey, secretKey
 openbao:  { enabled: false, external: { existingSecret: bao } }   # CMAESTRO_OPENBAO_ADDR / _TOKEN / _MOUNT
 registry: { enabled: false, external: { endpoint: localhost:30500 } }

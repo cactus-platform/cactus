@@ -1,0 +1,104 @@
+{{- if .Values.store.enabled }}
+{{- $fn := include "cactus.fullname" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-store
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "store") | nindent 4 }}
+spec:
+  selector:
+    {{- include "cactus.selector" (dict "root" . "component" "store") | nindent 4 }}
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+---
+# It holds replies and sessions: only the API may reach it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fn }}-store
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "store") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "store") | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              cactus.dev/store-client: "true"
+      ports:
+        - port: 6379
+          protocol: TCP
+---
+# A Deployment without a volume: the API fills it again after a restart.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-store
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "store") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # two would each hold half of the sessions
+  selector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "store") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cactus.selector" (dict "root" . "component" "store") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: {{ .Values.store.image }}
+          # The password comes through standard input, so it is in no command line. volatile-lru
+          # evicts cached replies only: nothing else has an expiry.
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              exec redis-server - <<CONF
+              port 6379
+              dir /tmp
+              requirepass $STORE_PASSWORD
+              maxmemory {{ .Values.store.memory }}
+              maxmemory-policy volatile-lru
+              save ""
+              appendonly no
+              CONF
+          env:
+            - name: STORE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ include "cactus.credentials" . }}, key: store-password }
+          ports:
+            - name: redis
+              containerPort: 6379
+          readinessProbe:
+            tcpSocket: { port: redis }
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.store.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

@@ -14,6 +14,7 @@ export PATH="$PWD/bin:$PATH"
 | `hello-world` | one GET and one POST function, logs |
 | `hello-go` | the same in Go, declared with `//cactus:function` (no SDK), plus a `net/http` app serving every method and path |
 | `hello-node` | TypeScript: routes, statuses, `auth`, middlewares in order and in parallel, raw HTTP |
+| `realtime` | a cached reply, an event stream, a chat over WebSockets with one call per message, and a game with one instance per connection |
 | `text-tools` | several functions, input checks, error statuses |
 | `greeter-with-secrets` | environment variables and a secret |
 | `slugify` | a dependency from `requirements.txt` |
@@ -82,6 +83,19 @@ cactus invoke prod "hello?name=cactus"
 cactus invoke prod order/0             # 404, chosen by the function
 curl -H 'X-Api-Key: demo' -H 'X-User: ada' "$CACTUS_API/run/<project id>/prod/me"
 ```
+
+### realtime
+
+```sh
+cd sandbox/demo/realtime
+cactus deploy . --name realtime
+cactus invoke prod countdown           # one event per second
+curl -i "$CACTUS_API/run/<project id>/prod/now"   # twice: X-Cactus-Cache says hit
+npx wscat -c "wss://api.cactus.localhost/run/<project id>/prod/chat?name=ada"   # in two terminals
+npx wscat -c "wss://api.cactus.localhost/run/<project id>/prod/guess"
+```
+
+`wscat` may need `NODE_OPTIONS=--use-system-ca` to trust the local certificate.
 
 ### stress
 

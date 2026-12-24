@@ -2,6 +2,8 @@
 package projectconfig
 
 import (
+	"fmt"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -19,8 +21,26 @@ type Config struct {
 	Connectors   map[string]Connector      `yaml:"env_connectors"`
 	Env          map[string]EnvVars        `yaml:"env"`
 	Functions    map[string]FunctionConfig `yaml:"functions"`
+	// Settings are numbers of the platform that the project asks to change, such
+	// as call.timeout. The pipeline checks them.
+	Settings map[string]Setting `yaml:"settings"`
 
 	written FunctionConfig // Defaults without the values Cactus fills in
+}
+
+// Setting is a value as it is written, and where.
+type Setting struct {
+	Value string
+	Line  int
+}
+
+// UnmarshalYAML implements yaml.Unmarshaler.
+func (s *Setting) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.ScalarNode {
+		return fmt.Errorf("line %d: a setting is one value, such as call.timeout: 2m", n.Line)
+	}
+	s.Value, s.Line = n.Value, n.Line
+	return nil
 }
 
 type Source struct {
@@ -63,13 +83,16 @@ type Versions struct {
 // FunctionConfig holds the settings that can be set globally, per controller
 // or per function. Zero values mean "not set" so layers can be merged.
 type FunctionConfig struct {
-	Isolation   string    `yaml:"isolation"`
-	Network     string    `yaml:"network"`
-	Optimize    string    `yaml:"optimize"`
-	Warm        *int      `yaml:"warm"`
-	Resources   Resources `yaml:"resources"`
-	Middlewares []string  `yaml:"middlewares"`
-	Exits       Exits     `yaml:"exits"`
+	Isolation string    `yaml:"isolation"`
+	Network   string    `yaml:"network"`
+	Optimize  string    `yaml:"optimize"`
+	Warm      *int      `yaml:"warm"`
+	Resources Resources `yaml:"resources"`
+	// Cache and Vary are those of lookup.Spec. "0s" turns the cache off.
+	Cache       string   `yaml:"cache" json:",omitempty"`
+	Vary        Strings  `yaml:"vary" json:",omitempty"`
+	Middlewares []string `yaml:"middlewares"`
+	Exits       Exits    `yaml:"exits"`
 
 	// Precedence says whether the settings next to it replace those of the code
 	// (PrecedenceOverride) or only fill in what it leaves out (the default).

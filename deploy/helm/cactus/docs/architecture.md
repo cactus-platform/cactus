@@ -19,11 +19,13 @@ flowchart LR
     api["cmaestro-api<br/>1 replica"]
     pg[("Postgres")]
     rd[("Redis")]
+    st[("Store (Redis):<br/>cached replies, sessions, settings")]
     bao[("OpenBao")]
     s3[("SeaweedFS S3")]
     reg["registry<br/>NodePort 30500"]
     api -->|sql| pg
     api -->|keyval| rd
+    api -->|"cache, sessions, settings"| st
     api -->|secrets| bao
     api -->|S3| s3
     reg -->|layers| s3
@@ -187,6 +189,7 @@ forwards to the registry Service.
 |---|---|
 | `credentials.yaml` | Secret `<release>-credentials` (skipped with `credentials.existingSecret`) |
 | `api.yaml` | ServiceAccount, Deployment (1 replica, `Recreate`), Service, Ingress (optional) |
+| `store.yaml` | Service, Deployment without a volume and NetworkPolicy: only the API may reach it |
 | `postgres.yaml` `redis.yaml` `seaweedfs.yaml` | Service + StatefulSet with a volume claim template each (Redis also a ConfigMap) |
 | `openbao.yaml` | ConfigMap (config + policy), Service, NetworkPolicy, StatefulSet with the unsealer sidecar |
 | `registry.yaml` | ConfigMap, Deployment (bucket-creating init container), ClusterIP Service, NodePort Service |
@@ -212,6 +215,8 @@ if it does not contain "cactus"). Selector labels are `app.kubernetes.io/{name,i
 | `<service>.enabled` | `true` | `false` to use `<service>.external` instead |
 | `postgres.external.*` | | `host`, `port`, `existingSecret`, `passwordKey` |
 | `redis.external.endpoint` | | `host:port` |
+| `store.memory` / `.timeout` | `512mb` / `250ms` | size of the store of cached replies, sessions and settings; how long one operation may take |
+| `store.external.endpoint` / `.existingSecret` | | `host:port` of a Redis with `maxmemory-policy volatile-lru`, and its password |
 | `seaweedfs.external.*` | | `endpoint`, `existingSecret`, `accessKeyKey`, `secretKeyKey` |
 | `openbao.autoUnseal` | `true` | keep the unseal key in a Secret and unseal on restart |
 | `openbao.external.existingSecret` | | Secret with `CMAESTRO_OPENBAO_ADDR`, `_TOKEN`, `_MOUNT` |

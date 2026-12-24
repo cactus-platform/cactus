@@ -260,6 +260,94 @@ type created struct {
 
 func (created) StatusCode() int { return 201 }
 
+type event struct {
+	Type    string
+	Text    *string
+	Data    []byte
+	Query   map[string]string
+	Session *counted
+}
+
+type counted struct {
+	N int ` + "`json:\"n\"`" + `
+}
+
+type reply struct {
+	message, session any
+	code             int
+	reason           string
+}
+
+func (r reply) SocketReply() (any, any, int, string) { return r.message, r.session, r.code, r.reason }
+
+type refused struct{ error }
+
+func (refused) StatusCode() int { return 403 }
+
+//cactus:function websocket=true
+func Chat(_ context.Context, e event) (reply, error) {
+	if e.Type == "connect" && e.Query["deny"] != "" {
+		return reply{}, refused{errors.New("no")}
+	}
+	if e.Type == "disconnect" {
+		fmt.Println("goodbye")
+	}
+	if e.Type != "message" {
+		return reply{}, nil
+	}
+	if e.Text == nil {
+		return reply{message: e.Data, session: e.Session}, nil
+	}
+	switch *e.Text {
+	case "boom":
+		return reply{session: 1}, errors.New("secret detail")
+	case "count":
+		n := counted{1}
+		if e.Session != nil {
+			n.N += e.Session.N
+		}
+		return reply{message: n, session: n}, nil
+	case "bye":
+		return reply{message: "bye", code: 4001, reason: "enough"}, nil
+	}
+	return reply{message: *e.Text}, nil
+}
+
+type socket interface {
+	Query(name string) string
+	Send(text string) error
+	SendBytes(data []byte) error
+	Receive() ([]byte, bool, error)
+	Close(code int, reason string)
+}
+
+//cactus:function websocket=true stateful=true
+func Hold(_ context.Context, s socket) error {
+	if s.Query("deny") != "" {
+		return refused{errors.New("no")}
+	}
+	for n := 1; ; n++ {
+		message, binary, err := s.Receive()
+		switch {
+		case err != nil:
+			fmt.Println("the end", err)
+			return nil
+		case binary:
+			err = s.SendBytes(message)
+		case string(message) == "stop":
+			s.Close(4001, "enough")
+		case string(message) == "return":
+			go s.Receive() // still waits when the function ends
+			return nil
+		default:
+			err = s.Send(fmt.Sprintf("%d: %s", n, message))
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
 //cactus:function
 func Greet(_ context.Context, in struct{ Name string }) (map[string]string, error) {
 	return map[string]string{"hello": in.Name}, nil
@@ -292,6 +380,22 @@ func Relay(ctx context.Context) (json.RawMessage, error) {
 	}
 	defer res.Body.Close()
 	return io.ReadAll(res.Body)
+}
+
+//cactus:function
+func Events(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, data := range []string{"one", "é"} {
+		io.WriteString(w, "data: "+data+"\n\n")
+		w.(http.Flusher).Flush()
+	}
+}
+
+//cactus:function
+func Broken(w http.ResponseWriter, r *http.Request) {
+	io.WriteString(w, "data: one\n\n")
+	http.NewResponseController(w).Flush()
+	panic("secret detail")
 }
 
 //cactus:function

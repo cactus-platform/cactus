@@ -1,4 +1,4 @@
-from cactuskit import ApiMethod, Resources, cactuize, http
+from cactuskit import ApiMethod, ApiProtocol, Resources, Socket, SocketEvent, cactuize, http, websocket
 
 
 @cactuize()
@@ -11,7 +11,8 @@ def create(order: dict):
     return {"created": order}
 
 
-@cactuize(entries=[http("get", "/{id}")], resources=Resources(memory="512Mi", timeout="10s"))
+@cactuize(entries=[http("get", "/{id}")], resources=Resources(memory="512Mi", timeout="10s"),
+          cache="5m", vary=["accept-language", "x-tier"])
 def item(id: str):
     return {"id": id}
 
@@ -29,3 +30,14 @@ def described(text: str):
     A second paragraph.
     """
     return len(text)
+
+
+@cactuize(entries=[websocket("/{room}")])
+def chat(event: SocketEvent):
+    return event.message
+
+
+@cactuize(protocol=ApiProtocol.WS, stateful=True)
+async def talk(socket: Socket):
+    async for message in socket:
+        socket.send(message)

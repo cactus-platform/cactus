@@ -23,6 +23,9 @@ func TestAccessCommands(t *testing.T) {
 		"GET /api/v1/limits/shop":       map[string]any{"project": "shop", "allow": []string{"x"}, "default": true},
 		"PUT /api/v1/limits/shop":       map[string]any{"project": "shop", "allow": []string{}},
 		"GET /api/v1/access":            map[string]any{"allowed": false, "reason": "because"},
+		"GET /api/v1/settings":          []map[string]any{{"key": "a.b", "value": "3", "from": "platform", "max": "9"}},
+		"PUT /api/v1/settings/a.b":      []map[string]any{{"key": "x"}, {"key": "a.b", "value": "3", "from": "project", "max": "9"}},
+		"DELETE /api/v1/settings/a.b":   []map[string]any{{"key": "a.b", "value": "1", "from": "default"}},
 		"GET /api/v1/me":                map[string]any{"user": "ada", "rights": []string{"viewer on shop"}},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +60,11 @@ func TestAccessCommands(t *testing.T) {
 		{"limit set shop a@* b", 0, "", `PUT /limits/shop {"allow":["a@*","b"]}`},
 		{"access check --user ada --as shop/prod/f project.delete shop", 0, "refused: because\n", "GET /access?action=project.delete&as=shop%2Fprod%2Ff&on=shop&user=ada"},
 		{"access check", 2, "", ""},
+		{"settings list", 0, "at most 9 in cactus.yaml", "GET /settings"},
+		{"settings set a.b 3 --project shop", 0, "a.b is 3 (project)\n", `PUT /settings/a.b?project=shop {"value":"3"}`},
+		{"settings set a.b 9 --max", 0, "to 9 at most", `PUT /settings/a.b?max=true {"value":"9"}`},
+		{"settings reset a.b", 0, "a.b is 1 (default)\n", "DELETE /settings/a.b"},
+		{"settings set a.b", 2, "", ""},
 		{"user", 2, "", ""},
 		{"user explode", 2, "", ""},
 	} {

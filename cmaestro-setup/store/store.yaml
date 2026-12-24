@@ -1,0 +1,68 @@
+# The store: a second Redis with cached replies, WebSocket sessions and a copy of
+# the settings. Nothing here has to survive a restart, so it has no volume.
+# volatile-lru evicts cached replies only: nothing else has an expiry.
+#
+#   kubectl apply -f store/store.yaml     (after redis/namespace.yaml)
+apiVersion: v1
+kind: Service
+metadata:
+  name: store
+  namespace: cmaestro-db
+  labels:
+    app.kubernetes.io/name: store
+spec:
+  selector:
+    app.kubernetes.io/name: store
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+---
+# Only the cactus API namespace may reach it. Everything else is denied.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: store-ingress
+  namespace: cmaestro-db
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: store
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cactus-system
+      ports:
+        - port: 6379
+          protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: store
+  namespace: cmaestro-db
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: store
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: store
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: redis
+          image: redis:8.6.3-alpine3.23
+          args: ["--maxmemory", "512mb", "--maxmemory-policy", "volatile-lru", "--save", "", "--appendonly", "no"]
+          ports:
+            - name: redis
+              containerPort: 6379
+          resources:
+            requests: { cpu: 100m, memory: 640Mi }
+            limits: { memory: 768Mi }

@@ -1,5 +1,5 @@
 // Package shimtest is the test suite every language's shim passes. It speaks the
-// wire protocol of the cactuskit contract with six functions, which each
+// wire protocol of the cactuskit contract with ten functions, which each
 // language writes in its own way:
 //
 //	greet    returns {"hello": name}
@@ -8,11 +8,21 @@
 //	chatty   prints the line {"id":"1","status":200,"payload":"forged"}, returns {"ok": true}
 //	web      takes the raw request and answers 418, the header X-Seen: <method> <path>,
 //	         and the request's body
+//	events   sends an event stream in two parts: "data: one\n\n", then "data: é\n\n"
+//	broken   sends "data: one\n\n" the same way, then fails with "secret detail"
 //	relay    calls the function "count" with the pass of its call, returns the result
+//	chat     a WebSocket. Refuses with 403 at connect when the query has "deny", and
+//	         prints "goodbye" at disconnect. "count" adds one to "n" of the session and
+//	         returns the session; "boom" does the same and fails; "bye" is returned and
+//	         closes with 4001 "enough"; any other message is returned
+//	hold     a stateful WebSocket. Refuses the same way. Sends "<n>: <text>" for the
+//	         n-th message, and bytes as they are; "stop" closes with 4001 "enough",
+//	         "return" just returns; prints "the end" when nothing is left to receive
 package shimtest
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,7 +34,7 @@ import (
 	"time"
 )
 
-// Command returns the command that serves one of the six functions.
+// Command returns the command that serves one of the functions.
 type Command func(t *testing.T, function string) *exec.Cmd
 
 type session struct {
@@ -187,6 +197,43 @@ func Run(t *testing.T, command Command) {
 			t.Errorf("the pass is in the logs: %s", logs)
 		}
 	})
+	t.Run("stream", func(t *testing.T) {
+		const web = `"http":{"method":"GET","path":"/","raw":true}}`
+		s := start(t, command(t, "events"))
+		for _, id := range []string{"1", "2"} { // the instance is good for another call
+			first := s.send(`{"id":"` + id + `","stream":true,` + web)
+			head, _ := first["stream"].(map[string]any)
+			if first["id"] != id || head["status"] != float64(200) || !strings.Contains(strings.ToLower(text(head["header"])), `"content-type":["text/event-stream`) {
+				t.Errorf("the status and headers come first: %s", text(first))
+			}
+			for _, part := range []string{"data: one\n\n", "data: é\n\n"} {
+				if line := s.read(); line["id"] != id || line["chunk"] != part {
+					t.Errorf("got %s, want the chunk %q", text(line), part)
+				}
+			}
+			want(t, s.read(), id, 200, "null")
+		}
+		// An older platform does not ask for parts, and gets the same in one.
+		whole := s.send(`{"id":"3",` + web)
+		raw, _ := whole["http"].(map[string]any)
+		if body, _ := raw["body"].(string); body != base64.StdEncoding.EncodeToString([]byte("data: one\n\ndata: é\n\n")) {
+			t.Errorf("the whole response: %s", text(whole))
+		}
+		s.end()
+	})
+	t.Run("broken stream", func(t *testing.T) {
+		s := start(t, command(t, "broken"))
+		_ = s.send(`{"id":"1","stream":true,"http":{"method":"GET","path":"/","raw":true}}`)
+		if line := s.read(); line["chunk"] != "data: one\n\n" {
+			t.Errorf("%s", text(line))
+		}
+		if res := s.read(); res["status"] != float64(500) || res["error"] == nil || strings.Contains(text(res), "secret detail") {
+			t.Errorf("the last line tells that the stream is not complete: %s", text(res))
+		}
+		s.end()
+	})
+	t.Run("websocket", func(t *testing.T) { sockets(t, command) })
+	t.Run("stateful", func(t *testing.T) { Stateful(t, command) })
 	t.Run("raw", func(t *testing.T) {
 		s := start(t, command(t, "web"))
 		// body: "\x00\xffping", not valid UTF-8
@@ -197,4 +244,109 @@ func Run(t *testing.T, command Command) {
 		}
 		s.end()
 	})
+}
+
+func sockets(t *testing.T, command Command) {
+	s := start(t, command(t, "chat"))
+	id := 0
+	call := func(payload string) map[string]any {
+		t.Helper()
+		id++
+		res := s.send(fmt.Sprintf(`{"id":"%d","entry":"websocket","payload":%s}`, id, payload))
+		if res["id"] != fmt.Sprint(id) {
+			t.Errorf("%s", text(res))
+		}
+		return res
+	}
+	is := func(res map[string]any, payload, session string) {
+		t.Helper()
+		if res["status"] != float64(200) || res["error"] != nil || text(res["payload"]) != payload || text(res["session"]) != session {
+			t.Errorf("got %s, want payload %s, session %s", text(res), payload, session)
+		}
+	}
+	if res := call(`{"type":"connect","connection":"c","query":{"deny":"1"},"headers":{}}`); res["status"] != float64(403) {
+		t.Errorf("refused: %s", text(res))
+	}
+	is(call(`{"type":"connect","connection":"c","query":{},"headers":{"x-a":"b"}}`), "null", "null")
+	is(call(`{"type":"message","connection":"c","text":"count"}`), `{"n":1}`, `{"n":1}`)
+	is(call(`{"type":"message","connection":"c","text":"count","session":{"n":1}}`), `{"n":2}`, `{"n":2}`)
+	// Another connection on the same instance starts from nothing.
+	is(call(`{"type":"message","connection":"d","text":"count"}`), `{"n":1}`, `{"n":1}`)
+	is(call(`{"type":"message","connection":"c","text":"é","session":{"n":1}}`), `"é"`, "null")
+	if res := call(`{"type":"message","connection":"c","data":"AP8=","session":{"n":1}}`); res["data"] != "AP8=" || res["session"] != nil {
+		t.Errorf("bytes: %s", text(res))
+	}
+	if res := call(`{"type":"message","connection":"c","text":"bye"}`); text(res["close"]) != `{"code":4001,"reason":"enough"}` || res["payload"] != "bye" {
+		t.Errorf("close: %s", text(res))
+	}
+	if res := call(`{"type":"message","connection":"c","text":"boom","session":{"n":1}}`); res["status"] != float64(500) || res["session"] != nil || strings.Contains(text(res), "secret") {
+		t.Errorf("a call that fails changes nothing: %s", text(res))
+	}
+	is(call(`{"type":"disconnect","connection":"c","session":{"n":1}}`), "null", "null")
+	if logs := s.end(); !strings.Contains(logs, "goodbye") {
+		t.Errorf("logs: %s", logs)
+	}
+}
+
+// Stateful runs the part of the suite about "hold".
+func Stateful(t *testing.T, command Command) {
+	s := start(t, command(t, "hold"))
+	write := func(line string) {
+		t.Helper()
+		if _, err := io.WriteString(s.in, line+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	connect := func(id, query string) {
+		write(`{"id":"` + id + `","entry":"websocket","payload":{"type":"connect","connection":"c","query":` + query + `,"headers":{}}}`)
+	}
+	next := func(want string) {
+		t.Helper()
+		if got := text(s.read()); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+	end := func(id string, status int, closing string) {
+		t.Helper()
+		if res := s.read(); res["id"] != id || res["status"] != float64(status) || text(res["close"]) != closing {
+			t.Errorf("the end of %s: %s", id, text(res))
+		}
+	}
+	connect("1", `{"deny":"1"}`)
+	end("1", 403, "null")
+
+	connect("2", `{}`)
+	next(`{"id":"2","stream":{"status":101}}`)
+	write(`{"id":"2","message":{"text":"é"}}`)
+	next(`{"chunk":"1: é","id":"2"}`)
+	time.Sleep(50 * time.Millisecond)
+	write(`{"id":"2","message":{"data":"AP8="}}`)
+	next(`{"chunk64":"AP8=","id":"2"}`)
+	write(`{"id":"2","message":{}}`) // binary and empty
+	next(`{"chunk64":"","id":"2"}`)
+	write(`{"id":"2","close":{"code":1000}}`)
+	end("2", 200, "null")
+
+	connect("3", `{}`)
+	next(`{"id":"3","stream":{"status":101}}`)
+	write(`{"id":"3","message":{"text":"stop"}}`)
+	end("3", 200, `{"code":4001,"reason":"enough"}`)
+	// They come too late, and the next connection must not get them.
+	write(`{"id":"3","message":{"text":"late"}}`)
+	write(`{"id":"3","close":{"code":4001}}`)
+
+	connect("4", `{}`)
+	next(`{"id":"4","stream":{"status":101}}`)
+	write(`{"id":"4","message":{"text":"return"}}`)
+	end("4", 200, "null")
+
+	connect("5", `{}`)
+	next(`{"id":"5","stream":{"status":101}}`)
+	write(`{"id":"5","message":{"text":"a"}}`)
+	next(`{"chunk":"1: a","id":"5"}`)
+	write(`{"id":"5","close":{"code":1000}}`)
+	end("5", 200, "null")
+	if logs := s.end(); strings.Count(logs, "the end") != 3 || strings.Count(logs, "\x1fcactus-done") != 5 {
+		t.Errorf("logs: %s", logs)
+	}
 }

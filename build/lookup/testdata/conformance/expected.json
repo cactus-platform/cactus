@@ -60,7 +60,12 @@
     "resources": {
       "memory": "512Mi",
       "timeout": "10s"
-    }
+    },
+    "cache": "5m",
+    "vary": [
+      "accept-language",
+      "x-tier"
+    ]
   },
   {
     "name": "described",
@@ -106,5 +111,32 @@
         "team": "core"
       }
     }
+  },
+  {
+    "name": "chat",
+    "args": [],
+    "entries": [
+      {
+        "kind": "websocket",
+        "params": {
+          "path": "/{room}"
+        }
+      }
+    ],
+    "resources": {}
+  },
+  {
+    "name": "talk",
+    "args": [],
+    "entries": [
+      {
+        "kind": "websocket",
+        "params": {
+          "path": "/"
+        }
+      }
+    ],
+    "resources": {},
+    "stateful": true
   }
 ]

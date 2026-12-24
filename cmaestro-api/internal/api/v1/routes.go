@@ -7,6 +7,7 @@ import (
 	"cmaestro-api/internal/api/v1/handlers/logs"
 	"cmaestro-api/internal/api/v1/handlers/people"
 	"cmaestro-api/internal/api/v1/handlers/repositories"
+	"cmaestro-api/internal/api/v1/handlers/settings"
 	"cmaestro-api/internal/api/v1/handlers/tokens"
 	"cmaestro-api/internal/bootstrap"
 
@@ -35,6 +36,10 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 
 	r.Route("/env", func(r chi.Router) {
 		env.RegisterRoutes(r, app, basePath+"/env")
+	})
+
+	r.Route("/settings", func(r chi.Router) {
+		settings.RegisterRoutes(r, app, basePath+"/settings")
 	})
 
 	r.Route("/tokens", func(r chi.Router) {

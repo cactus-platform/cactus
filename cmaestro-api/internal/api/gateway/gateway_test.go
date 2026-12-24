@@ -17,6 +17,7 @@ import (
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/invoke"
+	"github.com/cactus-platform/cactus/settings"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
@@ -25,6 +26,15 @@ type fakeInvoker struct {
 	got  invoke.Request
 	resp invoke.Response
 	err  error
+	set  settings.Set
+}
+
+func (f *fakeInvoker) SocketRoute(context.Context, invoke.Request) (invoke.SocketRoute, bool) {
+	return invoke.SocketRoute{}, false
+}
+
+func (f *fakeInvoker) ReadSettings(context.Context, crn.CRN) func() (settings.Set, error) {
+	return func() (settings.Set, error) { return f.set, nil }
 }
 
 func (f *fakeInvoker) Invoke(_ context.Context, r invoke.Request) (invoke.Response, error) {
@@ -35,7 +45,7 @@ func (f *fakeInvoker) Invoke(_ context.Context, r invoke.Request) (invoke.Respon
 func serve(t *testing.T, inv *fakeInvoker, method, url, body string, hdr map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	r := chi.NewRouter()
-	(&Handler{Invoker: inv, MaxBody: 64}).Register(r)
+	(&Handler{Invoker: inv}).Register(r)
 	req := httptest.NewRequest(method, url, strings.NewReader(body))
 	for k, v := range hdr {
 		req.Header.Set(k, v)
@@ -78,7 +88,7 @@ func TestQueryBecomesPayloadAndRootPath(t *testing.T) {
 }
 
 func TestRejections(t *testing.T) {
-	inv := &fakeInvoker{}
+	inv := &fakeInvoker{set: settings.Set{}.With(settings.CallMaxBody, 64)}
 	if w := serve(t, inv, "GET", "/run/not-a-uuid/prod/x", "", nil); w.Code != 404 {
 		t.Fatalf("bad project: %d", w.Code)
 	}

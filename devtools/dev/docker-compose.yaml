@@ -16,6 +16,10 @@ services:
     image: redis:7-alpine
     ports: ["127.0.0.1:26379:6379"]
     volumes: ["redis:/data"]
+  store: # cached replies, sessions and settings: nothing that has to survive
+    image: redis:7-alpine
+    command: redis-server --maxmemory 256mb --maxmemory-policy volatile-lru --save "" --appendonly no
+    ports: ["127.0.0.1:26380:6379"]
   seaweedfs:
     image: chrislusf/seaweedfs:4.35
     command: server -s3 -dir=/data -ip.bind=0.0.0.0

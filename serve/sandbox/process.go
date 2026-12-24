@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,13 +25,21 @@ type ProcessProvider struct {
 	ReadyTimeout time.Duration
 }
 
+// maxLine bounds a line of the protocol. The largest messages are 10 MiB, of which
+// JSON makes six times as much in the worst case.
+const maxLine = 64 << 20
+
 type request struct {
 	ID       string            `json:"id"`
+	Entry    string            `json:"entry,omitempty"` // only of a WebSocket function
 	Payload  json.RawMessage   `json:"payload,omitempty"`
 	Headers  map[string]string `json:"headers,omitempty"`
 	Params   map[string]string `json:"params,omitempty"`   // path parameters
 	Identity string            `json:"identity,omitempty"` // the pass of the call
 	Debug    bool              `json:"debug,omitempty"`
+
+	MaxResponse int  `json:"max_response,omitempty"`
+	Stream      bool `json:"stream,omitempty"` // parts of a reply are welcome
 
 	HTTP *endpoint.HTTPRequest `json:"http,omitempty"`
 }
@@ -45,6 +54,77 @@ type response struct {
 	HandlerMS float64         `json:"handler_ms"`
 
 	HTTP *endpoint.HTTPResponse `json:"http"`
+
+	Session json.RawMessage `json:"session"`
+	Data    *[]byte         `json:"data"`
+	Close   *endpoint.Close `json:"close"`
+
+	// A line with one of these is a part of the reply, and others follow.
+	Stream *struct {
+		Status int                 `json:"status"`
+		Header map[string][]string `json:"header"`
+	} `json:"stream"`
+	Chunk   *string `json:"chunk"`
+	Chunk64 []byte  `json:"chunk64"`
+}
+
+// line is what a call that serves a connection reads after its event.
+type line struct {
+	ID      string            `json:"id"`
+	Message *endpoint.Message `json:"message,omitempty"`
+	Close   *endpoint.Close   `json:"close,omitempty"`
+}
+
+// feed hands the client's messages to the call id, until it ends. The function
+// reads them when it wants: a full pipe slows the client down.
+func (i *procInstance) feed(ctx context.Context, id string, s endpoint.Socket) {
+	for {
+		l := line{ID: id}
+		m, err := s.Receive(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			l.Close = &endpoint.Close{Code: 1006}
+			_ = errors.As(err, &l.Close)
+		} else {
+			l.Message = &m
+		}
+		b, _ := json.Marshal(l)
+		if _, werr := i.stdin.Write(append(b, '\n')); werr != nil || err != nil {
+			return
+		}
+	}
+}
+
+// pass hands a part of a reply to the client, and reports whether the line was one.
+func (r *response) pass(ctx context.Context, ev *endpoint.Event, streaming, more bool) (bool, error) {
+	s := ev.Stream
+	switch {
+	case r.Stream != nil && ev.Socket != nil && !streaming:
+		return true, ev.Socket.Accept(ctx)
+	case (r.Chunk != nil || r.Chunk64 != nil) && ev.Socket != nil && streaming:
+		return true, ev.Socket.Send(endpoint.Message{Text: r.Chunk, Data: r.Chunk64})
+	case r.Stream != nil:
+		if s == nil || streaming {
+			return true, errors.New("sandbox: unexpected stream")
+		}
+		status := r.Stream.Status
+		if status == 0 {
+			status = 200
+		}
+		return true, s.Open(ctx, status, r.Stream.Header)
+	case r.Chunk != nil || r.Chunk64 != nil:
+		if !streaming {
+			return true, errors.New("sandbox: part of a stream that was not opened")
+		}
+		part := r.Chunk64
+		if r.Chunk != nil {
+			part = []byte(*r.Chunk)
+		}
+		return true, s.Write(part, more)
+	}
+	return false, nil
 }
 
 type procInstance struct {
@@ -52,7 +132,7 @@ type procInstance struct {
 	onClean func()
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
-	lines   chan string
+	lines   chan []byte
 	init    time.Duration
 
 	current atomic.Value // string: id of the running invocation
@@ -112,7 +192,7 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 		return nil, fmt.Errorf("sandbox: start %s: %w", spec.Name, err)
 	}
 
-	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan string, 16), done: make(chan string, 16), onClean: spec.Cleanup}
+	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan []byte, 16), done: make(chan string, 16), onClean: spec.Cleanup}
 	inst.current.Store("")
 	go func() { // real-time logs: forward stderr line by line
 		sc := bufio.NewScanner(stderr)
@@ -136,9 +216,9 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 	go func() {
 		defer close(inst.lines)
 		sc := bufio.NewScanner(stdout)
-		sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+		sc.Buffer(make([]byte, 64*1024), maxLine)
 		for sc.Scan() {
-			inst.lines <- sc.Text()
+			inst.lines <- bytes.Clone(sc.Bytes())
 		}
 		inst.exited.Store(true)
 	}()
@@ -163,7 +243,7 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 			continue
 		case line, ok := <-inst.lines:
 			var r response
-			if !ok || json.Unmarshal([]byte(line), &r) != nil || !r.Ready {
+			if !ok || json.Unmarshal(line, &r) != nil || !r.Ready {
 				inst.kill()
 				return nil, fmt.Errorf("sandbox: %s did not become ready", spec.Name)
 			}
@@ -236,7 +316,11 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 	}
 	i.current.Store(ev.ID)
 	defer i.current.Store("")
-	b, err := json.Marshal(request{ID: ev.ID, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Identity: ev.Identity, Debug: ev.Debug, HTTP: ev.HTTP})
+	entry := ""
+	if ev.Entry == endpoint.EntryWebSocket {
+		entry = ev.Entry
+	}
+	b, err := json.Marshal(request{ID: ev.ID, Entry: entry, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Identity: ev.Identity, Debug: ev.Debug, MaxResponse: ev.MaxResponse, Stream: ev.Stream != nil, HTTP: ev.HTTP})
 	if err != nil {
 		return endpoint.Result{}, err
 	}
@@ -244,26 +328,41 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 		i.kill()
 		return endpoint.Result{}, fmt.Errorf("sandbox: write: %w", err)
 	}
+	streaming := false
 	for {
 		select {
 		case line, ok := <-i.lines:
 			if !ok {
 				i.kill()
-				return endpoint.Result{}, errors.New("sandbox: instance exited")
+				return endpoint.Result{Streamed: streaming}, errors.New("sandbox: instance exited")
 			}
 			var r response
-			if err := json.Unmarshal([]byte(line), &r); err != nil {
+			if err := json.Unmarshal(line, &r); err != nil {
 				i.kill()
-				return endpoint.Result{}, fmt.Errorf("sandbox: bad response: %w", err)
+				return endpoint.Result{Streamed: streaming}, fmt.Errorf("sandbox: bad response: %w", err)
+			}
+			if part, err := r.pass(ctx, &ev, streaming, len(i.lines) > 0); err != nil {
+				i.kill() // nobody takes the rest
+				return endpoint.Result{ID: ev.ID, Streamed: streaming}, err
+			} else if part {
+				if !streaming && ev.Socket != nil {
+					fctx, stop := context.WithCancel(ctx)
+					fed := make(chan struct{})
+					go func() { defer close(fed); i.feed(fctx, ev.ID, ev.Socket) }()
+					// The next call must not get a message of this connection.
+					defer func() { stop(); <-fed }()
+				}
+				streaming = true
+				continue
 			}
 			if r.Ready { // an answer to a late ping during startup
 				continue
 			}
 			i.drainLogs(ev.ID)
-			return endpoint.Result{ID: r.ID, Status: r.Status, Payload: r.Payload, Error: r.Error, HTTP: r.HTTP}, nil
+			return endpoint.Result{ID: r.ID, Status: r.Status, Payload: r.Payload, Error: r.Error, HTTP: r.HTTP, Session: r.Session, Data: r.Data, Close: r.Close, Streamed: streaming}, nil
 		case <-ctx.Done():
 			i.kill() // a late answer could be mistaken for the next call's
-			return endpoint.Result{ID: ev.ID, Status: 504, Error: &endpoint.Error{Code: "timeout", Message: "function timed out"}}, nil
+			return endpoint.Result{ID: ev.ID, Status: 504, Streamed: streaming, Error: &endpoint.Error{Code: "timeout", Message: "function timed out"}}, nil
 		}
 	}
 }

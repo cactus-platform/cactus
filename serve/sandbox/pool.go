@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cactus-platform/cactus/serve/endpoint"
+	"github.com/cactus-platform/cactus/settings"
 )
 
 type idle struct {
@@ -14,22 +15,20 @@ type idle struct {
 	since time.Time
 }
 
-// MaxWarm bounds how many instances KeepWarm holds per key: they use memory all
-// the time, so one function must not be able to claim a whole host.
-const MaxWarm = 16
-
 // Pool keeps idle instances per key (a function version) so repeat calls are
 // warm. Instances are never shared between concurrent invocations.
 type Pool struct {
 	Provider Provider
-	MaxIdle  int           // idle instances kept per key (default 4), more if KeepWarm asks
-	IdleTTL  time.Duration // idle instances older than this are closed (default 5m)
-	Now      func() time.Time
+	// MaxIdle and IdleTTL apply to the keys whose LaunchSpec has no Keep.
+	MaxIdle int           // idle instances kept per key, more if KeepWarm asks
+	IdleTTL time.Duration // idle instances older than this are closed
+	Now     func() time.Time
 
 	mu     sync.Mutex
 	idle   map[string][]idle // oldest first
 	busy   map[string]int    // instances serving a call
 	warm   map[string]*warm
+	keep   map[string]Keep // from the last LaunchSpec of a key
 	closed bool
 	fills  sync.WaitGroup
 }
@@ -50,15 +49,38 @@ func (p *Pool) now() time.Time {
 	return time.Now()
 }
 
-func (p *Pool) limits() (int, time.Duration) {
+// limits says how many idle instances of key to keep, and how long. Callers hold mu.
+func (p *Pool) limits(key string) (int, time.Duration) {
+	if k, ok := p.keep[key]; ok {
+		return k.MaxIdle, k.IdleTTL
+	}
+	var defaults settings.Set
 	max, ttl := p.MaxIdle, p.IdleTTL
 	if max == 0 {
-		max = 4
+		max = defaults.Int(settings.PoolMaxIdle)
 	}
 	if ttl == 0 {
-		ttl = 5 * time.Minute
+		ttl = defaults.Duration(settings.PoolIdleTTL)
 	}
 	return max, ttl
+}
+
+// remember takes the limits of a spec for key. Callers hold mu.
+func (p *Pool) remember(key string, spec LaunchSpec) {
+	if spec.Keep == nil {
+		return
+	}
+	if p.keep == nil {
+		p.keep = map[string]Keep{}
+	}
+	p.keep[key] = *spec.Keep
+}
+
+// forget drops the limits of a key that has no instance left. Callers hold mu.
+func (p *Pool) forget(key string) {
+	if len(p.idle[key]) == 0 && p.busy[key] == 0 && p.warm[key] == nil {
+		delete(p.keep, key)
+	}
 }
 
 // target is how many instances of key are kept warm. Callers hold mu.
@@ -73,7 +95,7 @@ func (p *Pool) target(key string) int {
 // returns them for closing. Age never takes a key below its warm target.
 // Callers hold mu.
 func (p *Pool) sweep(key string) []Instance {
-	_, ttl := p.limits()
+	_, ttl := p.limits(key)
 	list := p.idle[key]
 	var gone []Instance
 	alive := list[:0]
@@ -123,6 +145,7 @@ func (p *Pool) serving(key string, delta int) {
 // Every acquired instance must be given back with Release.
 func (p *Pool) Acquire(ctx context.Context, key string, spec LaunchSpec) (Instance, StartKind, error) {
 	p.mu.Lock()
+	p.remember(key, spec)
 	gone := p.sweep(key)
 	var inst Instance
 	if list := p.idle[key]; len(list) > 0 {
@@ -162,13 +185,16 @@ func (p *Pool) Release(key string, inst Instance) {
 		gone = append(gone, inst)
 	}
 	p.fill(key) // replaces an instance that died, e.g. on a timeout
+	for k := range p.keep {
+		p.forget(k)
+	}
 	p.mu.Unlock()
 	closeAll(gone)
 }
 
 // add makes inst idle, unless the pool is closed or has enough. Callers hold mu.
 func (p *Pool) add(key string, inst Instance) bool {
-	max, _ := p.limits()
+	max, _ := p.limits(key)
 	if n := p.target(key); n > max {
 		max = n
 	}
@@ -185,10 +211,6 @@ func (p *Pool) add(key string, inst Instance) bool {
 // names the one container or pod it starts. n <= 0 stops keeping them; the idle
 // ones then age out. Calling it again with the same n replaces what died.
 func (p *Pool) KeepWarm(key string, newSpec func() LaunchSpec, n int) {
-	if n > MaxWarm {
-		log.Printf("sandbox: %s asks for %d warm instances, keeping %d", key, n, MaxWarm)
-		n = MaxWarm
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if n <= 0 {
@@ -244,9 +266,11 @@ func (p *Pool) launchOne(key string, w *warm) bool {
 	newSpec := w.newSpec
 	p.mu.Unlock()
 
-	inst, err := p.Provider.Launch(context.Background(), newSpec()) // bounded by the provider's ready timeout
+	spec := newSpec()
+	inst, err := p.Provider.Launch(context.Background(), spec) // bounded by the provider's ready timeout
 
 	p.mu.Lock()
+	p.remember(key, spec)
 	if err != nil {
 		w.failures++
 		wait := min(5*time.Second<<min(w.failures-1, 6), 5*time.Minute)

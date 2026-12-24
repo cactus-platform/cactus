@@ -52,11 +52,13 @@ func Compile(targets []Target) (*Table, error) {
 	shapes := map[string]string{}
 	for _, t := range targets {
 		for _, e := range t.Spec.Entries {
-			if e.Kind != EntryHTTP {
-				continue
-			}
 			method := strings.ToUpper(e.Params["method"])
-			if method == "" {
+			switch {
+			case e.Kind == EntryWebSocket:
+				method = MethodWebSocket
+			case e.Kind != EntryHTTP:
+				continue
+			case method == "":
 				method = "GET"
 			}
 			prefix := t.Spec.Prefix
@@ -123,7 +125,7 @@ func (t *Table) Match(method, path string) MatchResult {
 		if !ok {
 			continue
 		}
-		if r.Method == MethodAny || r.Method == strings.ToUpper(method) {
+		if r.Method == MethodAny && method != MethodWebSocket || r.Method == strings.ToUpper(method) {
 			rest := "/" + strings.Join(segs[min(r.mount, len(segs)):], "/")
 			if rest != "/" && strings.HasSuffix(path, "/") {
 				rest += "/"

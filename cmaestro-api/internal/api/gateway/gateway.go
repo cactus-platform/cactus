@@ -15,19 +15,23 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/invoke"
+	"github.com/cactus-platform/cactus/settings"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
-// DefaultMaxBody is the request body limit (1 MiB).
-const DefaultMaxBody = 1 << 20
-
 // Invoker is implemented by *invoke.Invoker.
 type Invoker interface {
 	Invoke(ctx context.Context, req invoke.Request) (invoke.Response, error)
+	// ReadSettings starts reading the settings of a project.
+	ReadSettings(ctx context.Context, project crn.CRN) func() (settings.Set, error)
+	// SocketRoute finds the WebSocket function a caller may connect to.
+	SocketRoute(ctx context.Context, req invoke.Request) (invoke.SocketRoute, bool)
 }
 
 // Handler turns HTTP requests into Events and Results back into responses.
@@ -38,7 +42,8 @@ type Handler struct {
 	// ProjectID finds a project by its name. It returns ErrNoProject for an
 	// unknown one. Needed for calls by name.
 	ProjectID func(ctx context.Context, name string) (string, error)
-	MaxBody   int64
+	// Sockets are the open WebSockets. Without them no function can have one.
+	Sockets *Sockets
 }
 
 // ErrNoProject means that no project has a name.
@@ -62,6 +67,7 @@ func (h *Handler) Register(r chi.Router) {
 	r.HandleFunc("/run/{project}/preview/{owner}/{name}/{pr}/*", h.Serve)
 	r.HandleFunc("/run/{project}/{alias}", h.Serve)
 	r.HandleFunc("/run/{project}/{alias}/*", h.Serve)
+	h.registerConnections(r)
 }
 
 // aliasOf returns the alias a request addresses, or false for a malformed one.
@@ -104,9 +110,15 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.invoke(w, r, invoke.Request{
-		Project: ingest.ProjectCRN(project), Alias: alias, Method: r.Method, Path: "/" + chi.URLParam(r, "*"),
-	})
+	req := invoke.Request{Project: ingest.ProjectCRN(project), Alias: alias, Method: r.Method, Path: "/" + chi.URLParam(r, "*")}
+	if h.Sockets != nil && wantsSocket(r) {
+		req.Caller = auth.From(r.Context()).Caller()
+		if route, ok := h.Invoker.SocketRoute(r.Context(), req); ok {
+			h.connect(w, r, req, route)
+			return
+		}
+	}
+	h.invoke(w, r, req)
 }
 
 // Call handles a call of a function by its name. Whatever is missing, the answer
@@ -163,32 +175,61 @@ func (h *Handler) callOwn(w http.ResponseWriter, r *http.Request, function strin
 
 // invoke completes a request, runs it and writes the answer.
 func (h *Handler) invoke(w http.ResponseWriter, r *http.Request, req invoke.Request) {
-	body, payload, status, code, msg := h.payload(w, r)
+	req.Settings = h.Invoker.ReadSettings(r.Context(), req.Project)
+	body, payload, status, code, msg := payload(w, r, req.Settings)
 	if status != 0 {
 		writeError(w, status, code, msg)
 		return
 	}
+	req.Caller = auth.From(r.Context()).Caller()
+	req.Event = endpoint.Event{
+		Payload: payload,
+		HTTP:    &endpoint.HTTPRequest{Query: r.URL.RawQuery, Header: rawHeader(r), Body: body},
+		Headers: headersOf(r),
+		Debug:   r.Header.Get("X-Cactus-Debug") == "1",
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	req.Event.ID = crn.NewUUID().String()
+	out := &stream{w: w, out: http.NewResponseController(w), invocation: req.Event.ID, leave: cancel, beat: func() time.Duration {
+		set, _ := req.Settings() // read by now, and the default is fine otherwise
+		return set.Duration(settings.StreamHeartbeat)
+	}}
+	defer out.close()
+	req.Event.Stream = out
+	resp, err := h.Invoker.Invoke(ctx, req)
+	if resp.Result.Streamed {
+		if err != nil || resp.Result.Error != nil {
+			panic(http.ErrAbortHandler) // the only way left to tell the client that something is missing
+		}
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "internal error")
+		return
+	}
+
+	h.answer(w, r, req, resp)
+}
+
+// headersOf returns the first value of every header, by its name in lower case.
+func headersOf(r *http.Request) map[string]string {
 	headers := map[string]string{}
 	for k, v := range r.Header {
 		if len(v) > 0 {
 			headers[strings.ToLower(k)] = v[0]
 		}
 	}
+	return headers
+}
 
-	req.Caller = auth.From(r.Context()).Caller()
-	req.Event = endpoint.Event{
-		Payload: payload,
-		HTTP:    &endpoint.HTTPRequest{Query: r.URL.RawQuery, Header: rawHeader(r), Body: body},
-		Headers: headers,
-		Debug:   r.Header.Get("X-Cactus-Debug") == "1",
-	}
-	resp, err := h.Invoker.Invoke(r.Context(), req)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "internal error")
+// answer writes a reply that is complete.
+func (h *Handler) answer(w http.ResponseWriter, r *http.Request, req invoke.Request, resp invoke.Response) {
+	res := resp.Result
+	if resp.Cached != nil {
+		writeCached(w, r, res.ID, resp.Cached)
 		return
 	}
-
-	res := resp.Result
 	if req.Function != "" && res.Error != nil && res.Error.Code == "alias_not_found" {
 		res.Error = &endpoint.Error{Code: "route_not_found", Message: "no such route"}
 	}
@@ -210,13 +251,13 @@ func (h *Handler) invoke(w http.ResponseWriter, r *http.Request, req invoke.Requ
 		writeRaw(w, st, res.HTTP)
 		return
 	}
-	out := res.Payload
-	if len(out) == 0 {
-		out = json.RawMessage("null")
+	value := res.Payload
+	if len(value) == 0 {
+		value = json.RawMessage("null")
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(st)
-	_, _ = w.Write(out)
+	_, _ = w.Write(value)
 }
 
 // rawHeader is the request header as functions taking the raw request see it.
@@ -241,47 +282,64 @@ func writeRaw(w http.ResponseWriter, status int, res *endpoint.HTTPResponse) {
 		writeError(w, http.StatusBadGateway, "bad_response", "function returned an invalid status")
 		return
 	}
-	for k, values := range res.Header {
+	setHeader(w.Header(), res.Header)
+	w.WriteHeader(status)
+	_, _ = w.Write(res.Body)
+}
+
+func setHeader(out http.Header, chosen map[string][]string) {
+	for k, values := range chosen {
 		k = http.CanonicalHeaderKey(k)
 		if blockedHeaders[k] || strings.HasPrefix(k, "X-Cactus-") {
 			continue
 		}
 		for _, v := range values {
-			w.Header().Add(k, v)
+			out.Add(k, v)
 		}
 	}
-	w.Header().Add("Content-Security-Policy", "sandbox allow-scripts allow-forms")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(status)
-	_, _ = w.Write(res.Body)
+	out.Add("Content-Security-Policy", "sandbox allow-scripts allow-forms")
+	out.Set("X-Content-Type-Options", "nosniff")
 }
 
 // payload reads the body and builds the event payload: the body, or the query
 // string as an object when there is no body. Whether the payload must be JSON
 // depends on the function, so the invoker checks it after routing. A non-zero
 // status means the request is rejected.
-func (h *Handler) payload(w http.ResponseWriter, r *http.Request) ([]byte, json.RawMessage, int, string, string) {
-	max := h.MaxBody
-	if max == 0 {
-		max = DefaultMaxBody
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
-	if err != nil {
+func payload(w http.ResponseWriter, r *http.Request, read func() (settings.Set, error)) ([]byte, json.RawMessage, int, string, string) {
+	var body []byte
+	if r.Body != nil && r.Body != http.NoBody { // only a body has to wait for its limit
+		set, err := read()
+		if err != nil {
+			log.Printf("gateway: settings: %v", err)
+			return nil, nil, http.StatusServiceUnavailable, "unavailable", "the settings cannot be read"
+		}
+		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, set.Get(settings.CallMaxBody)))
+		if err == nil {
+			return withBody(r, body)
+		}
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			return nil, nil, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large"
 		}
 		return nil, nil, http.StatusBadRequest, "bad_request", "cannot read request body"
 	}
+	return withBody(r, body)
+}
+
+func withBody(r *http.Request, body []byte) ([]byte, json.RawMessage, int, string, string) {
 	if len(strings.TrimSpace(string(body))) > 0 {
 		return body, json.RawMessage(body), 0, "", ""
 	}
+	b, _ := json.Marshal(queryOf(r))
+	return body, b, 0, "", ""
+}
+
+func queryOf(r *http.Request) map[string]string {
 	q := map[string]string{}
 	for k, v := range r.URL.Query() {
 		if len(v) > 0 {
 			q[k] = v[0]
 		}
 	}
-	b, _ := json.Marshal(q)
-	return body, b, 0, "", ""
+	return q
 }

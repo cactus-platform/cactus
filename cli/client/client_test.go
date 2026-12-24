@@ -231,8 +231,9 @@ func TestInvoke(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &Client{BaseURL: srv.URL}
-	r, err := c.Invoke(context.Background(), "p-1", "preview/acme/shop/142", "POST", "/orders/42", []byte(`{"a":1}`), true)
-	if err != nil || r.Status != 201 || r.InvocationID != "inv-1" || string(r.Body) != `{"ok":true}` {
+	var out bytes.Buffer
+	r, err := c.Invoke(context.Background(), "p-1", "preview/acme/shop/142", "POST", "/orders/42", []byte(`{"a":1}`), true, &out)
+	if err != nil || r.Status != 201 || r.InvocationID != "inv-1" || out.String() != `{"ok":true}` {
 		t.Fatalf("%+v %v", r, err)
 	}
 	if method != "POST" || path != "/run/p-1/preview/acme/shop/142/orders/42" || ctype != "application/json" || dbg != "1" || string(body) != `{"a":1}` {

@@ -49,6 +49,7 @@ func (a *app) dispatch(name string, args []string, commands map[string]command, 
 
 type flagSet interface {
 	StringVar(p *string, name, value, usage string)
+	BoolVar(p *bool, name string, value bool, usage string)
 }
 
 func (a *app) userCmd(ctx context.Context, cl *client.Client, args []string) error {

@@ -194,3 +194,62 @@ func yamlList(s string) string {
 	}
 	return `"` + s + `"`
 }
+
+func TestCacheDeclarations(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	p := newPipeline(&fakeBuilder{})
+	run := func(options, yaml string) (Outcome, string) {
+		out, _ := p.Process(context.Background(), crn.New(crn.ServiceProject, "", crn.NewUUID(), crn.TypeProject), "shop", zipOf(t, map[string]string{
+			"cactus.yaml": yaml, "app.py": "from cactuskit import cactuize, ApiMethod\n@cactuize(" + options + ")\ndef f(): return {}\n",
+		}))
+		return out, strings.Join(out.Diagnostics, "\n")
+	}
+	for _, c := range [][3]string{
+		{`cache="soon"`, "", "CFG142] cache of f: \"soon\" is not a duration"},
+		{`cache="5m", method=ApiMethod.POST`, "", "no such route"},
+		{`cache="5m", auth=check`, "", "auth and middlewares would not run"},
+		{`cache="5m", middlewares=[check]`, "", "auth and middlewares would not run"},
+		{`cache="5m", vary="a b"`, "", "not the name of a header"},
+		{`vary="a"`, "", "without cache"},
+		{`auth=check`, "functions: { f: { cache: 5m } }", "CFG142"},
+		{`auth=check`, "defaults: { cache: 5m }", "warning [CFG143]"},
+	} {
+		if _, all := run(c[0], c[1]); !strings.Contains(all, c[2]) {
+			t.Errorf("%s with %q: no %q in %q", c[0], c[1], c[2], all)
+		}
+	}
+	for _, c := range [][4]string{
+		{`cache="5m", vary=["X-B", "a", "a"]`, "", "5m", "[a x-b]"},
+		{``, "defaults: { cache: 1m, vary: accept }", "1m", "[accept]"},
+		{`cache="5m"`, "functions: { f: { cache: 0s, precedence: override } }", "", "[]"},
+	} {
+		out, all := run(c[0], c[1])
+		if len(out.Functions) != 1 || out.Functions[0].Spec.Cache != c[2] || fmt.Sprint(out.Functions[0].Spec.Vary) != c[3] {
+			t.Errorf("%s with %q: %+v %s", c[0], c[1], out.Functions, all)
+		}
+	}
+}
+
+func TestSocketDeclarations(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	p := newPipeline(&fakeBuilder{})
+	for options, want := range map[string]string{
+		`stateful=True`: "CFG144] f: stateful is for WebSockets",
+		`entries=[websocket("/"), http("GET", "/")]`:                                "CFG144] f: a WebSocket function has no other entries",
+		`protocol=ApiProtocol.WS, middlewares=[check]`:                              "CFG144] f: middlewares",
+		`protocol=ApiProtocol.WS, cache="5m"`:                                       "CFG142",
+		`protocol=ApiProtocol.WS, stateful=True, resources=Resources(timeout="1h")`: "",
+	} {
+		out, _ := p.Process(context.Background(), crn.New(crn.ServiceProject, "", crn.NewUUID(), crn.TypeProject), "shop", zipOf(t, map[string]string{
+			"app.py": "from cactuskit import *\n@cactuize(" + options + ")\ndef f(event): return {}\n",
+		}))
+		all := strings.Join(out.Diagnostics, "\n")
+		if want == "" && strings.Contains(all, "error") || !strings.Contains(all, want) {
+			t.Errorf("%s: no %q in %q", options, want, all)
+		}
+	}
+}

@@ -3,6 +3,8 @@ package collection
 import (
 	"cmaestro-api/internal/config"
 	"cmaestro-api/internal/people"
+	"cmaestro-api/internal/settings"
+	"cmaestro-api/internal/store"
 	"context"
 	"errors"
 	"fmt"
@@ -12,12 +14,15 @@ import (
 	"github.com/cactus-platform/cmaestro-core/storage/bucket"
 	"github.com/cactus-platform/cmaestro-core/storage/keyval"
 	"github.com/cactus-platform/cmaestro-core/storage/sql"
+	"github.com/redis/go-redis/v9"
 )
 
 type Connections struct {
 	SQL           *sql.Client
 	ArtifactStore *bucket.Client
 	KeyVal        *keyval.Client
+	// Store holds cached replies, sessions and settings. Nil when none is configured.
+	Store *redis.Client
 
 	closeFns []func() error
 }
@@ -62,6 +67,14 @@ func NewCollections(ctx context.Context, runtimeConfig *config.RuntimeConfig) (*
 	conn.KeyVal = keyValClient
 	conn.addCloser("KeyVal Database", keyValClient)
 
+	if cfg := runtimeConfig.Store; cfg.Endpoint != "" {
+		log.Println("creating [Store] connection...")
+		conn.Store = store.Open(ctx, store.Config{Addr: cfg.Endpoint, Password: cfg.Password, Timeout: cfg.Timeout})
+		conn.addCloser("Store", conn.Store)
+	} else {
+		log.Println("WARNING: no store (CMAESTRO_STORE_ENDPOINT): nothing is cached, and WebSocket functions must be stateful")
+	}
+
 	success = true
 	log.Println("Connections created!")
 	return conn, nil
@@ -103,6 +116,7 @@ func initSQL(cfg config.SQLRuntimeConfig) (*sql.Client, error) {
 	}
 
 	err = client.AutoMigrate(append(people.Models(),
+		&settings.Row{},
 		&models.Repository{},
 		&models.Artifact{},
 		&models.Change{},

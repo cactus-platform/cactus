@@ -39,9 +39,17 @@ type LaunchSpec struct {
 	// Ping makes the provider send {"ping": true} until the shim answers ready,
 	// for transports that can miss the first ready line (kubectl attach).
 	Ping bool
+	// Keep, when set, says how many idle instances of the spec's key a Pool keeps.
+	Keep *Keep
 	// Cleanup runs once after the instance is closed or killed, for resources
 	// the process cannot release itself (e.g. a container left by a killed client).
 	Cleanup func()
+}
+
+// Keep are the limits of the idle instances of one key.
+type Keep struct {
+	MaxIdle int
+	IdleTTL time.Duration
 }
 
 // Instance is one running function process, microVM or pod.

@@ -8,9 +8,9 @@ import json
 import os
 import sys
 
-BINDINGS = {"http", "graphql", "cli", "kafka", "cron", "grpc", "webhook", "queue", "response", "function"}
+BINDINGS = {"http", "websocket", "graphql", "cli", "kafka", "cron", "grpc", "webhook", "queue", "response", "function"}
 POS = {
-    "http": ["method", "path"], "graphql": ["query", "mutation"], "cli": ["command"],
+    "http": ["method", "path"], "websocket": ["path"], "graphql": ["query", "mutation"], "cli": ["command"],
     "kafka": ["topic"], "cron": ["schedule"], "grpc": ["method"], "webhook": ["target"],
     "queue": ["name"], "function": ["name"], "response": [],
 }
@@ -124,10 +124,10 @@ def decorator_call(dec, name):
 POSITIONAL = {"cactuize": ["protocol", "method", "auth", "middleware", "args_mtable"], "cactuize_controller": ["prefix"]}
 # Recorded by the library and not acted on by the platform: their value does not matter.
 UNUSED = {"exits", "on_error", "pre", "post", "then", "optimize", "debug", "env", "secrets",
-          "protocol", "args_mtable"}
+          "args_mtable"}
 OPTIONS = {
-    "cactuize": UNUSED | {"method", "auth", "entries", "middlewares", "resources", "concurrency", "warm",
-                          "isolation", "network", "id", "renamed_from", "visibility", "scopes", "attributes"},
+    "cactuize": UNUSED | {"protocol", "stateful", "method", "auth", "entries", "middlewares", "resources", "concurrency", "warm",
+                          "isolation", "network", "id", "renamed_from", "visibility", "scopes", "attributes", "cache", "vary"},
     "cactuize_controller": {"prefix", "middlewares", "pre", "resources", "isolation", "network", "optimize"},
 }
 
@@ -174,10 +174,14 @@ def misread(option, v):
         return f"'{option}' must be written as a literal value"
     if option == "method":
         return None if ref_name(v).upper() in METHODS else f"unknown method '{ref_name(v)}'"
+    if option == "protocol":
+        return None if ref_name(v) in ("HTTP", "WS") else "'protocol' must be ApiProtocol.HTTP or ApiProtocol.WS"
+    if option == "stateful":
+        return None if isinstance(v, bool) else "'stateful' must be True or False"
     if option in ("warm", "concurrency"):
         whole = isinstance(v, int) and not isinstance(v, bool) and v >= 0
         return None if whole else f"'{option}' must be a whole number"
-    if option in ("visibility", "scopes"):
+    if option in ("visibility", "scopes", "vary"):
         fine = isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v)
         return None if fine else f"'{option}' must be a literal string or a list of them"
     if option == "attributes":
@@ -296,6 +300,15 @@ def build_spec(fn, cdec, path, diags, functions, controller=None):
     check_order(chain, fn, functions, path, fn.lineno, diags)
     raw = request_parameter(fn)
     entries = bindings(kw.get("entries"))
+    socket = ref_name(kw.get("protocol")) == "WS" or any(e["kind"] == "websocket" for e in entries)
+    if socket:
+        for e in entries:
+            e["params"].setdefault("path", "/")
+        entries = entries or [{"kind": "websocket", "params": {"path": "/"}}]
+        if raw or len(params_of(fn, bool(controller))) != 1:
+            diags.append({"severity": "error", "code": "PY006", "file": path, "line": fn.lineno,
+                          "message": f"{fn.name}: a WebSocket function takes one argument, a SocketEvent, "
+                                     "or a Socket when it is stateful"})
     if not entries:
         m = kw.get("method")
         # A function taking the request serves every method and path by default.
@@ -309,7 +322,7 @@ def build_spec(fn, cdec, path, diags, functions, controller=None):
     spec = {
         "name": f"{ctl}.{fn.name}" if ctl else fn.name,
         "controller": ctl, "prefix": controller["prefix"] if controller else "", "file": path, "line": fn.lineno,
-        "args": [p for p in params_of(fn, bool(controller)) if p["name"] != raw],
+        "args": [] if socket else [p for p in params_of(fn, bool(controller)) if p["name"] != raw],
         "return": type_name(fn.returns) if fn.returns else "",
         "entries": entries,
         "exits": bindings(kw.get("exits")),
@@ -329,6 +342,9 @@ def build_spec(fn, cdec, path, diags, functions, controller=None):
         "visibility": listed(kw.get("visibility")),
         "scopes": listed(kw.get("scopes")),
         "attributes": kw.get("attributes"),
+        "stateful": bool(kw.get("stateful")),
+        "cache": kw.get("cache") or "",
+        "vary": listed(kw.get("vary")),
         "resources": resources(kw.get("resources")),
         "renamed_from": kw.get("renamed_from") or "",
         "id": kw.get("id") or "",

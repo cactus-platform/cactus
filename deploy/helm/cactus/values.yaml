@@ -12,8 +12,8 @@ fullnameOverride: ""
 publicUrl: ""
 
 # Credentials are generated on first install and kept across upgrades. To bring your own,
-# create a Secret with the keys admin-token, pass-key, postgres-password, s3-access-key and
-# s3-secret-key, and name it here.
+# create a Secret with the keys admin-token, pass-key, postgres-password, store-password,
+# s3-access-key and s3-secret-key, and name it here.
 credentials:
   existingSecret: ""
 
@@ -72,6 +72,20 @@ redis:
   persistence: { size: 1Gi }
   external:
     endpoint: "" # host:port
+
+store: # a second Redis: cached replies, WebSocket sessions and a copy of the settings
+  enabled: true
+  image: redis:8.6.3-alpine3.23
+  # Sessions are never evicted: when they fill most of it, new connections are refused.
+  memory: 512mb
+  timeout: 250ms # per operation; calls go on without the store after it
+  resources:
+    requests: { cpu: 100m, memory: 640Mi }
+    limits: { memory: 768Mi } # keep it well above memory
+  external: # used when enabled: false; needs maxmemory-policy volatile-lru
+    endpoint: "" # host:port
+    existingSecret: "" # Secret holding the password, if there is one
+    passwordKey: password
 
 seaweedfs: # S3 storage for source archives and for the registry
   enabled: true

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/cactus-platform/cactus/build/discovery"
@@ -144,6 +145,31 @@ func TestProcessInvalidConfigBlocks(t *testing.T) {
 	out, err := p.Process(context.Background(), project, "shop", src)
 	if !errors.Is(err, ErrInvalid) || fb.n != 0 || len(out.Diagnostics) == 0 {
 		t.Fatalf("err=%v builds=%d diags=%v", err, fb.n, out.Diagnostics)
+	}
+}
+
+func TestProcessSettings(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	p := newPipeline(&fakeBuilder{})
+	p.Settings = func(_ context.Context, project string, file map[string]string) (map[string]string, []string, error) {
+		if file["call.timeout"] == "2h" {
+			return map[string]string{"call.timeout": "too long"}, nil, nil
+		}
+		return nil, []string{"replaced"}, nil
+	}
+	run := func(value string) (string, error) {
+		out, err := p.Process(context.Background(), crn.New(crn.ServiceProject, "", crn.NewUUID(), crn.TypeProject), "shop", zipOf(t, map[string]string{
+			"app.py": app, "requirements.txt": "", "cactus.yaml": "project: shop\nsettings:\n  call.timeout: " + value + "\n",
+		}))
+		return strings.Join(out.Diagnostics, "\n"), err
+	}
+	if all, err := run("2h"); err == nil || !strings.Contains(all, "[CFG140] settings: too long") || !strings.Contains(all, "ln. 3") {
+		t.Errorf("a wrong setting must block, with its line: %v\n%s", err, all)
+	}
+	if all, err := run("2m"); err != nil || !strings.Contains(all, "[CFG141] settings: replaced") {
+		t.Errorf("%v\n%s", err, all)
 	}
 }
 

@@ -62,6 +62,7 @@ portless alias openbao.cactus "$(published openbao 8200)" --force >/dev/null
 
 wait_for postgres compose exec -T postgres pg_isready -U cactus
 wait_for redis compose exec -T redis redis-cli ping
+wait_for store compose exec -T store redis-cli ping
 wait_for seaweedfs curl -sf -o /dev/null "http://127.0.0.1:$(published seaweedfs 8333)/healthz"
 wait_for registry curl -sf "http://127.0.0.1:5001/v2/"
 wait_for openbao curl -sf "$BAO/v1/sys/health" # reached through portless: fails if its proxy is down
@@ -81,6 +82,7 @@ fi
 
 export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=25432 CMAESTRO_SQL_USER=cactus CMAESTRO_SQL_PASSWD=cactus
 export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:26379 CMAESTRO_KEYVAL_USERNAME=default CMAESTRO_KEYVAL_PASSWORD=unused
+export CMAESTRO_STORE_ENDPOINT=127.0.0.1:26380
 export CMAESTRO_ARTIFACT_ENDPOINT="$S3" CMAESTRO_ARTIFACT_ACCESS_KEY=cactus CMAESTRO_ARTIFACT_SECRET_KEY=cactus-dev-secret
 export CMAESTRO_REGISTRY_ENDPOINT=localhost:5001
 export CMAESTRO_OPENBAO_ADDR="$BAO" CMAESTRO_OPENBAO_TOKEN=cactus-dev

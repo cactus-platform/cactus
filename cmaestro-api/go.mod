@@ -3,7 +3,7 @@ module cmaestro-api
 go 1.26.3
 
 require (
-	github.com/cactus-platform/cactus/build v0.0.0-20261205072512-ec33ff78b3f7
+	github.com/cactus-platform/cactus/build v0.0.0-20261223205707-97d17a986e54
 	github.com/cactus-platform/cactus/catalog v0.0.0-20261205073815-544921d416e2
 	github.com/cactus-platform/cactus/id v0.0.0-20261205080324-6ef0b56f948c
 	github.com/cactus-platform/cactus/insight v0.0.0-20261205081317-7a686565c911
@@ -14,7 +14,14 @@ require (
 	github.com/google/uuid v1.6.0
 )
 
-require github.com/cactus-platform/cactus/secrets v0.0.0-20261205082151-9a45c4faca24
+require (
+	github.com/alicebob/miniredis/v2 v2.39.0
+	github.com/cactus-platform/cactus/access v0.0.0-20261223205707-97d17a986e54
+	github.com/cactus-platform/cactus/secrets v0.0.0-20261205082151-9a45c4faca24
+	github.com/coder/websocket v1.8.17
+)
+
+require github.com/yuin/gopher-lua v1.1.1 // indirect
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.45.1 // indirect
@@ -45,7 +52,7 @@ require (
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect
 	github.com/kr/text v0.2.0 // indirect
-	github.com/redis/go-redis/v9 v9.22.0 // indirect
+	github.com/redis/go-redis/v9 v9.22.0
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	go.uber.org/atomic v1.11.0 // indirect
 	golang.org/x/sync v0.17.0 // indirect

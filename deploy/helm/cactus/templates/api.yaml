@@ -27,6 +27,7 @@ spec:
         {{- include "cactus.selector" (dict "root" . "component" "api") | nindent 8 }}
         cactus.dev/builder-client: "true"
         cactus.dev/platform-client: "true"
+        cactus.dev/store-client: "true"
     spec:
       serviceAccountName: {{ $fn }}-api
       {{- with .Values.api.imagePullSecrets }}
@@ -90,6 +91,19 @@ spec:
               value: default
             - name: CMAESTRO_KEYVAL_PASSWORD
               value: unused
+            - name: CMAESTRO_STORE_ENDPOINT
+              value: {{ include "cactus.store.endpoint" . | quote }}
+            - name: CMAESTRO_STORE_TIMEOUT
+              value: {{ .Values.store.timeout | quote }}
+            {{- if .Values.store.enabled }}
+            - name: CMAESTRO_STORE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ $cred }}, key: store-password }
+            {{- else if .Values.store.external.existingSecret }}
+            - name: CMAESTRO_STORE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ .Values.store.external.existingSecret }}, key: {{ .Values.store.external.passwordKey }} }
+            {{- end }}
             - name: CMAESTRO_ARTIFACT_ENDPOINT
               value: {{ include "cactus.s3.endpoint" . | quote }}
             - name: CMAESTRO_ARTIFACT_ACCESS_KEY
