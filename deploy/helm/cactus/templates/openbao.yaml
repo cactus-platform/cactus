@@ -36,6 +36,8 @@ metadata:
 spec:
   selector:
     {{- include "cactus.selector" (dict "root" . "component" "openbao") | nindent 4 }}
+  # The bootstrap Job unseals OpenBao through this Service, and it is only ready after that.
+  publishNotReadyAddresses: true
   ports:
     - name: api
       port: 8200
