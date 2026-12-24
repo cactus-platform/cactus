@@ -69,6 +69,22 @@ _Avoid_: cache database, Redis
 The answer of a Function, kept in the Store and given again to the same question.
 _Avoid_: memoized, static response
 
+**Event stream**:
+A reply sent in parts while the Function writes it, as Server-Sent Events.
+_Avoid_: SSE channel, subscription
+
+**Connection**:
+An open WebSocket between one client and one Function.
+_Avoid_: socket, channel
+
+**Session**:
+What a Connection remembers from one call to the next. It ends with the Connection.
+_Avoid_: state, context
+
+**Stateful function**:
+A Function that serves each Connection with one call, in an Instance of its own.
+_Avoid_: persistent, long-running
+
 **Role**:
 A named set of actions. A role assignment gives it to a user or a group, on a resource.
 
@@ -77,7 +93,7 @@ Who may call a Function: anyone, its project, no Function, or those that a patte
 
 **Pass**:
 Short-lived proof of which Function is calling and, if there is one, for which user.
-_Avoid_: delegated token, session
+_Avoid_: delegated token
 
 **Attribute**:
 Information on a Function, for an outside project, that Cactus stores and does not interpret.

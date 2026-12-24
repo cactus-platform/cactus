@@ -37,6 +37,10 @@ Functions are public by default. `visibility: project`, `private` or a list of c
 `scopes` say what a function may do on Cactus. Users, groups and roles say what people may do. See
 [access control](docs/access.md).
 
+Replies can be [cached](docs/cache.md), and functions can send [event streams and serve
+WebSockets](docs/realtime.md). Timeouts, sizes and limits are [settings](docs/settings.md), for the
+platform or one project.
+
 OpenBao runs in dev mode, so secrets set with `cactus env set` are lost when it restarts.
 The end-to-end test is `devtools/smoke/smoke.sh`; it can run next to `run.sh`.
 
@@ -176,6 +180,7 @@ This is a Go workspace (`go.work`), one module per directory.
 | `catalog` | Catalog of published functions |
 | `serve` | Entrypoint exposure and invocation |
 | `source` | Project config, sync and change tracking |
+| `settings` | Numbers that change while Cactus runs, and their defaults |
 | `secrets` | Environment/secret connector (OpenBao) |
 | `id` | Resource identifiers (`crn`) |
 | `insight` | Telemetry |
