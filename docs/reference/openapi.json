@@ -1676,6 +1676,20 @@
         }
       }
     },
+    "/api/v1/stack": {
+      "get": {
+        "operationId": "ReadStack",
+        "summary": "Read the state of the services that Cactus runs on",
+        "responses": {
+          "200": {
+            "description": "The services, and what needs them. The state is ok, down or not_set_up"
+          },
+          "403": {
+            "description": "Only for administrators"
+          }
+        }
+      }
+    },
     "/api/v1/telemetry/calls": {
       "get": {
         "operationId": "ListCalls",
@@ -1762,6 +1776,51 @@
         "responses": {
           "200": {
             "description": "Calls, newest first"
+          },
+          "403": {
+            "description": "Not allowed"
+          },
+          "503": {
+            "description": "No history is kept on this platform"
+          }
+        }
+      }
+    },
+    "/api/v1/telemetry/map": {
+      "get": {
+        "operationId": "ReadMap",
+        "summary": "Read which functions call each other",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "description": "id of a project; required",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "15m by default and 24h at most",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Functions with their traffic, and the calls between them"
           },
           "403": {
             "description": "Not allowed"

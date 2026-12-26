@@ -132,6 +132,51 @@ func TestHistory(t *testing.T) {
 	}
 }
 
+func TestLinks(t *testing.T) {
+	c, ctx := server(t), context.Background()
+	if err := c.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mine, other, third := crn.NewUUID().String(), crn.NewUUID().String(), crn.NewUUID().String()
+	now := time.Now()
+	var b telemetry.Batch
+	call := func(project, environment, function, parent string, status int, at time.Time) string {
+		id := crn.NewUUID().String()
+		b.Calls = append(b.Calls, telemetry.Kept[telemetry.Call]{Row: telemetry.Call{Invocation: id, Parent: parent, Time: at, Project: project, Environment: environment,
+			Function: function, Status: status, Total: 1000}, Expires: now.Add(time.Hour)})
+		return id
+	}
+	web := call(mine, "prod", "web", "", 200, now.Add(-20*time.Minute)) // it began before the period
+	orders := call(mine, "prod", "orders", web, 200, now)
+	call(mine, "prod", "orders", web, 502, now)
+	call(mine, "prod", "web", orders, 200, now) // a loop
+	call(other, "prod", "stock", orders, 200, now)
+	theirs := call(other, "prod", "shop", "", 200, now)
+	call(mine, "prod", "web", theirs, 200, now)
+	call(third, "prod", "far", theirs, 200, now)                                  // has nothing to do with it
+	call(mine, "prod", "orders", crn.NewUUID().String(), 200, now)                // its caller was not kept
+	call(mine, "prod", "web", web, 200, now.Add(-30*time.Minute))                 // too old
+	call(mine, "dev", "orders", call(mine, "dev", "web", "", 200, now), 200, now) // another environment
+	if err := c.Write(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	links, err := c.Links(ctx, Filter{Project: mine, Environment: "prod", Since: now.Add(-15 * time.Minute), Until: now.Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Link{}
+	for _, l := range links {
+		got[l.FromFunction+">"+l.Function] = l
+	}
+	if len(got) != 4 || got["web>orders"].Calls != 2 || got["web>orders"].Errors != 1 || got["web>orders"].P95 != 1000 ||
+		got["orders>web"].Calls != 1 || got["orders>stock"].Project != other || got["shop>web"].FromProject != other {
+		t.Errorf("%+v", links)
+	}
+	if all, err := c.Links(ctx, Filter{Project: mine, Since: now.Add(-15 * time.Minute), Until: now.Add(time.Minute)}); err != nil || len(all) != 5 {
+		t.Errorf("all environments: %v %+v", err, all)
+	}
+}
+
 func TestErrorsDoNotShowTheQuery(t *testing.T) {
 	c := &ClickHouse{URL: "http://127.0.0.1:1", Writer: User{"u", "hunter2"}}
 	_, err := c.Calls(context.Background(), Filter{Project: "p", Function: "secret-name", Limit: 1})

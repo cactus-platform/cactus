@@ -12,6 +12,7 @@ import (
 	"cmaestro-api/internal/replies"
 	"cmaestro-api/internal/sessions"
 	"cmaestro-api/internal/settings"
+	"cmaestro-api/internal/stack"
 	"cmaestro-api/internal/xray"
 	"context"
 	"crypto/rand"
@@ -78,6 +79,8 @@ type Services struct {
 	Settings *settings.Settings
 	// History keeps past calls, traces, logs and usage. Nil when none is configured.
 	History *history.ClickHouse
+	// Stack is the state of the services that Cactus runs on.
+	Stack *stack.Stack
 	// Reports keeps the X-rays of debug calls.
 	Reports xray.Reports
 	// ProjectID finds a project by its name or id.
@@ -244,6 +247,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		People:     who,
 		Settings:   numbers,
 		History:    watch.history,
+		Stack:      newStack(conns, registry, watch.history),
 		Reports:    watch.reports,
 		ProjectID:  projectID(repos.Repository),
 		Catalog:    catalog.Catalog{Store: store},

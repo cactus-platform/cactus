@@ -39,6 +39,7 @@ type History interface {
 	Spans(ctx context.Context, trace string) ([]telemetry.Span, error)
 	Stats(ctx context.Context, f history.Filter, step time.Duration) ([]history.Stat, error)
 	Usage(ctx context.Context, f history.Filter) ([]history.UsageRow, error)
+	Links(ctx context.Context, f history.Filter) ([]history.Link, error)
 }
 
 // Handler serves the routes of this package.
@@ -69,6 +70,8 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, base string) {
 		Query: with(docs.Query{Name: "step", Description: "such as 5m, for a series over time"}), Responses: answers("Sums, of the last hour by default")})
 	docs.Register("GET", base+"/usage", docs.RouteMeta{ID: "ReadUsage", Summary: "Read the CPU and memory of instances",
 		Query: with(docs.Query{Name: "limit", Description: "50 by default and 1000 at most"}), Responses: answers("Measurements, newest first")})
+	docs.Register("GET", base+"/map", docs.RouteMeta{ID: "ReadMap", Summary: "Read which functions call each other",
+		Query: []docs.Query{{Name: "project", Description: "id of a project; required"}, {Name: "environment"}, {Name: "since", Description: "15m by default and 24h at most"}}, Responses: answers("Functions with their traffic, and the calls between them")})
 	docs.Register("GET", base+"/traces/{trace}", docs.RouteMeta{ID: "ReadTrace", Summary: "Read a trace, as far as you may see it", Responses: answers("Spans, in the order they began")})
 	docs.Register("GET", base+"/xray/{invocation}", docs.RouteMeta{ID: "ReadXray", Summary: "Read everything about a debug call", Responses: map[string]docs.Response{
 		"200": {Description: "The report"}, "202": {Description: "It is still being written: ask again in a moment"}, "404": {Description: "No such report, or not any more, or you may not read it"}}})
@@ -79,6 +82,11 @@ func (h *Handler) routes(r chi.Router, g auth.Guard) {
 	r.With(g.RequireOn(access.TelemetryRead, resource)).Get("/calls", h.calls)
 	r.With(g.RequireOn(access.TelemetryRead, resource)).Get("/stats", h.stats)
 	r.With(g.RequireOn(access.TelemetryRead, resource)).Get("/usage", h.usage)
+	r.With(g.RequireOn(access.TelemetryRead, func(r *http.Request) access.Resource {
+		on := resource(r)
+		on.Function = "" // it is about all of them
+		return on
+	})).Get("/map", h.links)
 	r.With(g.RequireScope(access.TelemetryRead)).Get("/traces/{trace}", h.trace)
 	r.With(g.RequireScope(access.LogRead)).Get("/xray/{invocation}", h.xray)
 }

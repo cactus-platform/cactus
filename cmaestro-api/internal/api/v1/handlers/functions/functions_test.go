@@ -45,7 +45,8 @@ func (fake) Functions(_ context.Context, project, alias string, s access.Subject
 	raw := []lookup.Binding{{Kind: "http", Params: map[string]string{endpoint.ParamRequest: endpoint.RequestRaw}}}
 	return []invoke.Served{
 		{Target: endpoint.Target{Spec: lookup.Spec{Name: "count", Description: "Count words.", Args: []lookup.Param{{Name: "text", Type: "string"}},
-			Scopes: []string{"cactus.role.viewer"}, Attributes: map[string]any{"x": map[string]any{"v1": map[string]any{"on": true}}}}}, Callable: true},
+			Scopes: []string{"cactus.role.viewer"}, Auth: "check_token", Cache: "5m", Vary: []string{"Accept"}, Return: "number", Stateful: true,
+			Middlewares: []string{"log", "user", "cart"}, MiddlewareGroups: [][]string{{"user", "cart"}}, Entries: []lookup.Binding{{Kind: "http", Params: map[string]string{"path": "/count"}}}, Attributes: map[string]any{"x": map[string]any{"v1": map[string]any{"on": true}}}}}, Callable: true},
 		{Target: endpoint.Target{Spec: lookup.Spec{Name: "raw", Entries: raw, Attributes: map[string]any{"x": map[string]any{"v1": map[string]any{"on": false}}}}}},
 	}, nil
 }
@@ -115,6 +116,15 @@ func TestListsShowWhatTheCallerMaySee(t *testing.T) {
 	one := get(viewer, "/"+tools.String()+"/prod/count", 200)
 	if !strings.Contains(one, `"visibility":["public"]`) || !strings.Contains(one, `"callable":true`) || !strings.Contains(one, "cactus.role.viewer") {
 		t.Fatal(one)
+	}
+	for _, part := range []string{`"auth":"check_token"`, `"middlewares":["log","user","cart"]`, `"middleware_groups":[["user","cart"]]`, `"cache":"5m"`, `"vary":["Accept"]`,
+		`"return":"number"`, `"stateful":true`, `"entries":[{"kind":"http","params":{"path":"/count"}}]`} {
+		if !strings.Contains(one, part) {
+			t.Errorf("no %s in %s", part, one)
+		}
+		if strings.Contains(get(invoker, "/", 200), part) {
+			t.Errorf("someone who may only call a function sees %s", part)
+		}
 	}
 	if list := get(viewer, "/", 200); strings.Contains(list, "scopes") || !strings.Contains(list, `"raw":true`) {
 		t.Fatal(list)

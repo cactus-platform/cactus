@@ -108,6 +108,17 @@ type settings struct {
 	Resources  lookup.Resources `json:"resources"`
 	File       string           `json:"file"`
 	Line       int              `json:"line"`
+	Isolation  string           `json:"isolation,omitempty"`
+	Stateful   bool             `json:"stateful,omitempty"`
+	Return     string           `json:"return,omitempty"`
+	// Entries, Auth, Middlewares and MiddlewareGroups are what a call goes through.
+	// Groups are the Middlewares that run at the same time.
+	Entries          []lookup.Binding `json:"entries"`
+	Auth             string           `json:"auth,omitempty"`
+	Middlewares      []string         `json:"middlewares"`
+	MiddlewareGroups [][]string       `json:"middleware_groups,omitempty"`
+	Cache            string           `json:"cache,omitempty"`
+	Vary             []string         `json:"vary,omitempty"`
 }
 
 func toView(p *models.Repository, environment string, f invoke.Served) view {
@@ -207,6 +218,8 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 				v.settings = &settings{
 					Version: f.Target.Version.String(), Visibility: s.Visibility, Scopes: append([]string{}, s.Scopes...),
 					Network: s.Network, Warm: s.Warm, Resources: s.Resources, File: s.File, Line: s.Line,
+					Isolation: s.Isolation, Stateful: s.Stateful, Return: s.Return, Entries: append([]lookup.Binding{}, s.Entries...),
+					Auth: s.Auth, Middlewares: append([]string{}, s.Middlewares...), MiddlewareGroups: s.MiddlewareGroups, Cache: s.Cache, Vary: s.Vary,
 				}
 				if len(v.Visibility) == 0 {
 					v.Visibility = []string{"public"}

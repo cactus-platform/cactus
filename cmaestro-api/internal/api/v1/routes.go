@@ -8,6 +8,7 @@ import (
 	"cmaestro-api/internal/api/v1/handlers/people"
 	"cmaestro-api/internal/api/v1/handlers/repositories"
 	"cmaestro-api/internal/api/v1/handlers/settings"
+	"cmaestro-api/internal/api/v1/handlers/stack"
 	"cmaestro-api/internal/api/v1/handlers/telemetry"
 	"cmaestro-api/internal/api/v1/handlers/tokens"
 	"cmaestro-api/internal/bootstrap"
@@ -18,6 +19,7 @@ import (
 // RegisterRoutes registers v1 routes onto the provided router.
 func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 	people.RegisterRoutes(r, app, basePath)
+	stack.RegisterRoutes(r, app, basePath)
 
 	r.Route("/functions", func(r chi.Router) {
 		functions.RegisterRoutes(r, app, basePath+"/functions")
