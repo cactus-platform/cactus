@@ -4,6 +4,7 @@ import (
 	"cmaestro-api/internal/api/transport/http/response"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
+	"cmaestro-api/internal/deployments"
 	"cmaestro-api/internal/ingest"
 	"cmaestro-api/internal/people"
 	"context"
@@ -57,6 +58,9 @@ type Projects struct {
 	Settings  forgetter
 	// History is what is kept about calls. Optional.
 	History forgetter
+	// Deployments are the records, and Switch changes what environments serve.
+	Deployments deployments.Store
+	Switch      switcher
 }
 
 type forgetter interface {
@@ -74,6 +78,9 @@ func newProjects(app *bootstrap.App) *Projects {
 		Instances:    app.Services.Invoker,
 		People:       app.Services.People,
 		Settings:     app.Services.Settings,
+	}
+	if app.Services.Ingestor != nil {
+		p.Deployments, p.Switch = app.Services.Ingestor.Records, app.Services.Ingestor
 	}
 	if app.Services.History != nil {
 		p.History = app.Services.History
@@ -259,6 +266,11 @@ func (h *Projects) Delete(w http.ResponseWriter, r *http.Request) {
 			log.Printf("projects: %s: forgetting its calls and logs, which expire by themselves: %v", id, err)
 		}
 	}
+	if h.Deployments != nil {
+		if err := h.Deployments.Forget(r.Context(), id.String()); err != nil {
+			log.Printf("projects: %s: forgetting its deployments: %v", id, err)
+		}
+	}
 	if h.People.Store != nil {
 		if err := h.People.Store.ForgetProject(r.Context(), id); err != nil {
 			log.Printf("projects: %s: forgetting its roles and limit: %v", id, err)
@@ -274,6 +286,12 @@ type environmentView struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 	ExpiresAt *time.Time     `json:"expires_at,omitempty"`
 	Functions []functionView `json:"functions"`
+	// Deployment is what it serves, unless that is from before they were recorded.
+	Deployment *deploymentView `json:"deployment,omitempty"`
+	// Stage is its position among the stages of the project, from 1.
+	Stage int `json:"stage,omitempty"`
+	// Restricted environments serve real users.
+	Restricted bool `json:"restricted"`
 }
 
 type functionView struct {
@@ -293,14 +311,25 @@ func (h *Projects) Environments(w http.ResponseWriter, r *http.Request) {
 		internal(w, "listing environments", err)
 		return
 	}
+	stages, err := h.stages(r.Context(), repository.ID)
+	if err != nil {
+		internal(w, "reading the stages", err)
+		return
+	}
 	project := ingest.ProjectCRN(repository.ID)
 	out := make([]environmentView, 0, len(aliases))
 	for _, a := range aliases {
 		if !sees(r, access.Resource{Project: repository.ID.String(), Environment: a.Name}) {
 			continue
 		}
-		view := environmentView{Name: a.Name, Kind: a.Kind, UpdatedAt: a.UpdatedAt, ExpiresAt: a.ExpiresAt}
-		view.Functions, err = h.functions(r.Context(), project, a.Name)
+		alias, err := h.Catalog.Alias(r.Context(), project, a.Name)
+		if errors.Is(err, catalog.ErrNotFound) { // retired in the meantime
+			continue
+		}
+		var view environmentView
+		if err == nil {
+			view, err = h.describe(r, repository.ID, alias, stages)
+		}
 		if err != nil {
 			internal(w, "reading environment "+a.Name, err)
 			return
@@ -311,6 +340,44 @@ func (h *Projects) Environments(w http.ResponseWriter, r *http.Request) {
 		out = append(out, view)
 	}
 	response.OK(w, out)
+}
+
+func (h *Projects) stages(ctx context.Context, project uuid.UUID) ([]string, error) {
+	if h.Deployments == nil {
+		return nil, nil
+	}
+	return ingest.Stages(ctx, h.Deployments, project)
+}
+
+// describe returns everything about what an alias serves.
+func (h *Projects) describe(r *http.Request, project uuid.UUID, alias catalog.Alias, stages []string) (environmentView, error) {
+	ctx := r.Context()
+	view := environmentView{Name: alias.Name, Kind: string(alias.Kind), UpdatedAt: alias.UpdatedAt}
+	if !alias.ExpiresAt.IsZero() {
+		view.ExpiresAt = &alias.ExpiresAt
+	}
+	release, err := h.Catalog.Release(ctx, alias.Release)
+	if err != nil {
+		return view, err
+	}
+	view.Restricted = ingest.RestrictedAlias(alias, release)
+	if view.Functions, err = h.functions(ctx, release); err != nil {
+		return view, err
+	}
+	if alias.Kind == catalog.AliasEnv {
+		view.Stage = slices.Index(stages, alias.Name) + 1
+	}
+	if h.Deployments != nil {
+		live, err := ingest.Live(ctx, h.Deployments, project, alias.Name, alias.Release)
+		if err != nil && !errors.Is(err, deployments.ErrNotFound) {
+			return view, err
+		}
+		if err == nil {
+			d := viewDeployment(live)
+			view.Deployment = &d
+		}
+	}
+	return view, nil
 }
 
 // sees reports whether the caller may see something in a list. Someone with
@@ -335,11 +402,13 @@ func (h *Projects) Environment(w http.ResponseWriter, r *http.Request) {
 		internal(w, "reading an environment", err)
 		return
 	}
-	view := environmentView{Name: alias.Name, Kind: string(alias.Kind), UpdatedAt: alias.UpdatedAt}
-	if !alias.ExpiresAt.IsZero() {
-		view.ExpiresAt = &alias.ExpiresAt
+	stages, err := h.stages(r.Context(), repository.ID)
+	if err != nil {
+		internal(w, "reading the stages", err)
+		return
 	}
-	if view.Functions, err = h.functions(r.Context(), project, alias.Name); err != nil {
+	view, err := h.describe(r, repository.ID, alias, stages)
+	if err != nil {
 		internal(w, "reading environment "+alias.Name, err)
 		return
 	}
@@ -356,15 +425,7 @@ func environmentParam(r *http.Request) string {
 	return s
 }
 
-func (h *Projects) functions(ctx context.Context, project crn.CRN, name string) ([]functionView, error) {
-	alias, err := h.Catalog.Alias(ctx, project, name)
-	if err != nil {
-		return nil, err
-	}
-	release, err := h.Catalog.Release(ctx, alias.Release)
-	if err != nil {
-		return nil, err
-	}
+func (h *Projects) functions(ctx context.Context, release catalog.Release) ([]functionView, error) {
 	targets, err := invoke.CatalogTargets{Store: h.Catalog}.Targets(ctx, release)
 	if err != nil {
 		return nil, err

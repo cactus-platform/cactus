@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -81,6 +82,10 @@ func TestDockerFailureSurfacesLogs(t *testing.T) {
 	if err == nil || !strings.Contains(logs.String(), "boom") {
 		t.Fatalf("err=%v logs=%q", err, logs.String())
 	}
+	var failed *Error
+	if !errors.As(err, &failed) || failed.Output != "boom\n" || err.Error() != "imagebuild: docker build: exit 1" {
+		t.Fatalf("the error has the output: %#v", err)
+	}
 	_, err = Docker{Runner: &fakeRunner{failOn: "push"}}.Build(context.Background(), request(nil))
 	if err == nil {
 		t.Fatal("push failure must fail")
@@ -110,5 +115,20 @@ func TestIdempotentReusesDigest(t *testing.T) {
 	}
 	if len(r.calls) != 2 {
 		t.Fatalf("docker must only run for the first build: %v", r.calls)
+	}
+}
+
+func TestTailKeepsTheEnd(t *testing.T) {
+	var w tail
+	for i := range 40_000 {
+		fmt.Fprintf(&w, "line %d\n", i)
+	}
+	s := w.String()
+	if len(s) > maxOutput || len(s) < maxOutput-20 || !strings.HasPrefix(s, "line ") || !strings.HasSuffix(s, "line 39999\n") {
+		t.Fatalf("%d bytes, %q ... %q", len(s), s[:20], s[len(s)-20:])
+	}
+	w = tail{b: []byte("a\x00\xffb")}
+	if s := w.String(); s != "a\uFFFDb" {
+		t.Fatalf("text that a database takes: %q", s)
 	}
 }

@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"bytes"
+	"cmaestro-api/internal/deployments"
 	"context"
 	"encoding/json"
 	"errors"
@@ -131,7 +132,7 @@ func TestRunnerBlocksAliasMoveWhenSecretsAreMissing(t *testing.T) {
 	log := &statusLog{}
 	reg := envconn.Registry{envconn.DefaultConnector: &envconn.Memory{}}
 	r := &Runner{Processor: fakeProcessor{out: envOutcome(t)}, Status: log, Catalog: pub, Secrets: reg}
-	r.Start(&models.Repository{ID: uuid.New(), Name: "shop"}, zipBytes(t))
+	r.Start(&models.Repository{ID: uuid.New(), Name: "shop"}, zipBytes(t), Target{})
 	r.Wait()
 	if pub.alias != "" || log.s[len(log.s)-1] != StatusFailed {
 		t.Fatalf("alias=%q status=%s", pub.alias, log.s[len(log.s)-1])
@@ -145,7 +146,7 @@ func TestRunnerBlocksAliasMoveWhenSecretsAreMissing(t *testing.T) {
 	mem.Set(envconn.Ref{Connector: envconn.DefaultConnector, Path: shopID.String() + "/prod/STRIPE_KEY", Name: "STRIPE_KEY"}, "sk_live_123456")
 	pub2, log2 := &recPublisher{}, &statusLog{}
 	r = &Runner{Processor: fakeProcessor{out: envOutcome(t)}, Status: log2, Catalog: pub2, Secrets: envconn.Registry{envconn.DefaultConnector: mem}}
-	r.Start(&models.Repository{ID: shopID, Name: "shop"}, zipBytes(t))
+	r.Start(&models.Repository{ID: shopID, Name: "shop"}, zipBytes(t), Target{})
 	r.Wait()
 	if pub2.alias != "prod" || log2.s[len(log2.s)-1] != StatusReady {
 		t.Fatalf("alias=%q status=%s", pub2.alias, log2.s[len(log2.s)-1])
@@ -191,9 +192,9 @@ func TestRunnerDeploysToTagAndPreviewTargetsWithTheBaseEnvironment(t *testing.T)
 		kind   catalog.AliasKind
 		alias  string
 	}{
-		{"tag", Target{Alias: "v1.4.2", Kind: catalog.AliasTag, Env: "prod"}, catalog.AliasTag, "v1.4.2"},
-		{"preview", Target{Alias: "acme/shop/142", Kind: catalog.AliasPreview, TTL: 48 * time.Hour, Env: "prod"}, catalog.AliasPreview, "acme/shop/142"},
-		{"branch", Target{Env: "staging"}, catalog.AliasEnv, "staging"},
+		{"tag", Target{Source: deployments.Git, Alias: "v1.4.2", Kind: catalog.AliasTag, Env: "prod"}, catalog.AliasTag, "v1.4.2"},
+		{"preview", Target{Source: deployments.Git, Alias: "acme/shop/142", Kind: catalog.AliasPreview, TTL: 48 * time.Hour, Env: "prod"}, catalog.AliasPreview, "acme/shop/142"},
+		{"branch", Target{Source: deployments.Git, Env: "staging"}, catalog.AliasEnv, "staging"},
 	} {
 		pub, log := &recPublisher{}, &statusLog{}
 		r := &Runner{Processor: fakeProcessor{out: envOutcome(t)}, Status: log, Catalog: pub, Secrets: reg}
@@ -214,7 +215,7 @@ func TestRunnerDeploysToTagAndPreviewTargetsWithTheBaseEnvironment(t *testing.T)
 	pub, log := &recPublisher{}, &statusLog{}
 	r := &Runner{Processor: fakeProcessor{out: envOutcome(t)}, Status: log, Catalog: pub, Secrets: envconn.Registry{envconn.DefaultConnector: &envconn.Memory{}}}
 	src, err := change.NewZipSource(bytes.NewReader(zipBytes(t)))
-	r.StartSource(repo, src, err, Target{Alias: "acme/shop/9", Kind: catalog.AliasPreview, Env: "prod"})
+	r.StartSource(repo, src, err, Target{Source: deployments.Git, Alias: "acme/shop/9", Kind: catalog.AliasPreview, Env: "prod"})
 	r.Wait()
 	if pub.alias != "" || log.s[len(log.s)-1] != StatusFailed {
 		t.Fatalf("alias=%q status=%s", pub.alias, log.s[len(log.s)-1])

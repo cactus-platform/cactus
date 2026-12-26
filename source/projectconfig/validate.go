@@ -70,6 +70,16 @@ func (c *Config) Validate(file string) []Diagnostic {
 			errf("CFG107", "environments.%s.optimize %q is invalid", name, e.Optimize)
 		}
 	}
+	stages := map[string]bool{}
+	for _, name := range c.Stages {
+		if _, ok := c.Environments[name]; !ok {
+			errf("CFG112", "stages: %q is not a declared environment", name)
+		}
+		if stages[name] {
+			errf("CFG113", "stages: %q comes twice", name)
+		}
+		stages[name] = true
+	}
 	ds = append(ds, c.validateFunction("defaults", c.Defaults, file)...)
 	for _, name := range sortedKeys(c.Functions) {
 		ds = append(ds, c.validateFunction("functions."+name, c.Functions[name], file)...)

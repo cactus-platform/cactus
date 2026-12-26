@@ -34,6 +34,41 @@ type Docker struct {
 
 var digestRe = regexp.MustCompile(`digest: (sha256:[0-9a-f]{64})`)
 
+// maxOutput is how much of the output an Error keeps: its end, where the reason is.
+const maxOutput = 64 << 10
+
+// Error is a build that failed, with the end of what it wrote.
+type Error struct {
+	Step   string // "docker build" or "docker push"
+	Err    error
+	Output string
+}
+
+func (e *Error) Error() string { return "imagebuild: " + e.Step + ": " + e.Err.Error() }
+func (e *Error) Unwrap() error { return e.Err }
+
+// tail keeps the last bytes written to it.
+type tail struct{ b []byte }
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if extra := len(t.b) - 2*maxOutput; extra > 0 { // not on every write
+		t.b = append(t.b[:0], t.b[len(t.b)-maxOutput:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tail) String() string {
+	b := t.b
+	if len(b) > maxOutput {
+		b = b[len(b)-maxOutput:]
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			b = b[i+1:] // not from the middle of a line
+		}
+	}
+	return strings.ToValidUTF8(strings.ReplaceAll(string(b), "\x00", ""), "\uFFFD")
+}
+
 // Build implements Builder.
 func (d Docker) Build(ctx context.Context, req Request) (Result, error) {
 	bin, run := d.Bin, d.Runner
@@ -50,15 +85,17 @@ func (d Docker) Build(ctx context.Context, req Request) (Result, error) {
 	}
 
 	logs := &lineWriter{dst: req.Logs}
-	if err := run.Run(ctx, tarball, logs, bin, "build", "--tag", image, "--label", "cactus.content-hash="+req.Context.Hash, "-"); err != nil {
+	end := &tail{}
+	out := io.MultiWriter(end, logs)
+	if err := run.Run(ctx, tarball, out, bin, "build", "--tag", image, "--label", "cactus.content-hash="+req.Context.Hash, "-"); err != nil {
 		logs.Flush()
-		return Result{}, fmt.Errorf("imagebuild: docker build: %w", err)
+		return Result{}, &Error{Step: "docker build", Err: err, Output: end.String()}
 	}
 
 	var push bytes.Buffer
-	if err := run.Run(ctx, nil, io.MultiWriter(&push, logs), bin, "push", image); err != nil {
+	if err := run.Run(ctx, nil, io.MultiWriter(&push, out), bin, "push", image); err != nil {
 		logs.Flush()
-		return Result{}, fmt.Errorf("imagebuild: docker push: %w", err)
+		return Result{}, &Error{Step: "docker push", Err: err, Output: end.String()}
 	}
 	logs.Flush()
 	m := digestRe.FindStringSubmatch(push.String())

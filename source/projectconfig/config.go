@@ -9,18 +9,20 @@ import (
 
 // Config is the parsed cactus.yaml.
 type Config struct {
-	Version      int                       `yaml:"version"`
-	Project      string                    `yaml:"project"`
-	Runtime      string                    `yaml:"runtime"`
-	Source       Source                    `yaml:"source"`
-	Routing      Routing                   `yaml:"routing"`
-	Environments map[string]Environment    `yaml:"environments"`
-	Previews     Previews                  `yaml:"previews"`
-	Versions     Versions                  `yaml:"versions"`
-	Defaults     FunctionConfig            `yaml:"defaults"`
-	Connectors   map[string]Connector      `yaml:"env_connectors"`
-	Env          map[string]EnvVars        `yaml:"env"`
-	Functions    map[string]FunctionConfig `yaml:"functions"`
+	Version      int                    `yaml:"version"`
+	Project      string                 `yaml:"project"`
+	Runtime      string                 `yaml:"runtime"`
+	Source       Source                 `yaml:"source"`
+	Routing      Routing                `yaml:"routing"`
+	Environments map[string]Environment `yaml:"environments"`
+	// Stages are environments in the order that a release goes through them.
+	Stages     []string                  `yaml:"stages"`
+	Previews   Previews                  `yaml:"previews"`
+	Versions   Versions                  `yaml:"versions"`
+	Defaults   FunctionConfig            `yaml:"defaults"`
+	Connectors map[string]Connector      `yaml:"env_connectors"`
+	Env        map[string]EnvVars        `yaml:"env"`
+	Functions  map[string]FunctionConfig `yaml:"functions"`
 	// Settings are numbers of the platform that the project asks to change, such
 	// as call.timeout. The pipeline checks them.
 	Settings map[string]Setting `yaml:"settings"`

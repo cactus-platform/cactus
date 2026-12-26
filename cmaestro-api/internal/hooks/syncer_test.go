@@ -59,11 +59,17 @@ type started struct {
 	repo   *models.Repository
 	src    change.Source
 	target ingest.Target
+	reject string
 }
 
-func (s *started) StartSource(r *models.Repository, src change.Source, _ error, t ingest.Target) {
+func (s *started) StartSource(r *models.Repository, src change.Source, _ error, t ingest.Target) uuid.UUID {
 	s.n++
 	s.repo, s.src, s.target = r, src, t
+	return uuid.Nil
+}
+
+func (s *started) Reject(_ uuid.UUID, t ingest.Target, reason string, _ []string) {
+	s.target, s.reject = t, reason
 }
 
 type project struct{ r *models.Repository }
@@ -144,6 +150,13 @@ func TestFailuresAreRetriedOnlyWhenRetryCanHelp(t *testing.T) {
 	s, f, st, b, _ = setup(map[string]string{"cactus.yaml": "version: 1\nenvironments: [\n"})
 	if err := s.Handle(ctx, b, ev); err != nil || st.n != 0 {
 		t.Fatalf("an unparseable cactus.yaml will not improve: %v built=%d", err, st.n)
+	}
+	if !strings.Contains(st.reject, "CFG100") || st.target.Commit != "abc" || st.target.Ref != "refs/heads/main" {
+		t.Fatalf("it is recorded: %q %+v", st.reject, st.target)
+	}
+	s, f, st, b, _ = setup(map[string]string{"cactus.yaml": "version: 9\n"})
+	if err := s.Handle(ctx, b, ev); err != nil || st.n != 0 || !strings.Contains(st.reject, "CFG101") {
+		t.Fatalf("an invalid cactus.yaml is recorded: %v built=%d %q", err, st.n, st.reject)
 	}
 	s, f, st, b, _ = setup(nil)
 	f.data = []byte("not a zip")

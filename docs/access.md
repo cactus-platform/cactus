@@ -264,11 +264,11 @@ address they get in `CACTUS_API`.
 | `project.get` | x | | | x | x | `GET /repositories/{id}` |
 | `project.create` | | | | | | `POST /repositories` |
 | `project.update` | | | | x | x | `PATCH /repositories/{id}` |
-| `project.deploy` | | | | x | x | `POST /repositories`, with source |
+| `project.deploy` | | | | x | x | `POST /repositories`, with source; `POST …/environments/{environment}/rollback` and `/promote` |
 | `project.delete` | | | | | x | `DELETE /repositories/{id}` |
 | `binding.get` | x | | | x | x | `GET /bindings/{id}` |
-| `binding.set` | | | | | x | `PUT /bindings/{id}` |
-| `environment.list` | x | | | x | x | `GET /repositories/{id}/environments` |
+| `binding.set` | | | | | x | `PUT /bindings/{id}`, `DELETE /bindings/{id}` |
+| `environment.list` | x | | | x | x | `GET /repositories/{id}/environments`, `GET /repositories/{id}/deployments` |
 | `environment.get` | x | | | x | x | `GET /repositories/{id}/environments/{env}` |
 | `environment.retire` | | | | | x | `DELETE /env/{project}/{env}` |
 | `variable.list` | x | | | x | x | `GET /env/{project}/{env}` |
@@ -278,8 +278,8 @@ address they get in `CACTUS_API`.
 | `function.list` | x | | | x | x | `GET /functions` |
 | `function.get` | x | | | x | x | `GET /functions/{project}/{env}/{function}` |
 | `function.invoke` | | x | | x | x | `/run/...` and `/call/...` |
-| `log.read` | | | x | x | x | `GET /logs`, `GET /logs/lines` without a stream, debug calls and `GET /telemetry/xray` |
-| `telemetry.read` | | | x | x | x | the calls, traces, sums and usage under `GET /telemetry` |
+| `log.read` | | | x | x | x | `GET /logs`, `GET /logs/lines` without a stream, debug calls, `GET /telemetry/xray`, and the output of failed builds |
+| `telemetry.read` | | | x | x | x | the calls, traces, sums, usage and map under `GET /telemetry` |
 
 - `project.create` is for the whole platform: the role `creator` gives it. A user who creates a project
   becomes its owner. To let a function create projects, name the action in its scopes and in the limit

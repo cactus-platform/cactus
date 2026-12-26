@@ -210,6 +210,12 @@ func (c *ClickHouse) CreateSoon(ctx context.Context, failed func(error)) {
 	}
 }
 
+// Ping checks that the history can be read.
+func (c *ClickHouse) Ping(ctx context.Context) error {
+	_, err := query[struct{}](ctx, c, "SELECT 1 AS one FROM "+c.database()+".calls LIMIT 1", nil)
+	return err
+}
+
 // Forget deletes everything about a project.
 func (c *ClickHouse) Forget(ctx context.Context, project string) error {
 	for _, t := range []string{"calls", "spans", "logs", "usage", "minutes"} {

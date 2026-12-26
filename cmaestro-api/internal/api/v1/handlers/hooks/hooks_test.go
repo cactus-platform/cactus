@@ -39,6 +39,13 @@ func (m *memBindings) SaveBinding(_ context.Context, b *models.ProjectBinding) e
 	m.by[b.RepositoryID] = b
 	return nil
 }
+func (m *memBindings) DeleteBinding(_ context.Context, id uuid.UUID) error {
+	if m.by[id] == nil {
+		return coreRepositories.ErrBindingNotFound
+	}
+	delete(m.by, id)
+	return nil
+}
 
 type fakeProjects struct{ known uuid.UUID }
 
@@ -62,6 +69,7 @@ func setup() (*chi.Mux, *memBindings, uuid.UUID, *envconn.Memory) {
 	r.Post("/hooks/{provider}", h.Receive)
 	r.Get("/bindings/{id}", h.GetBinding)
 	r.Put("/bindings/{id}", h.PutBinding)
+	r.Delete("/bindings/{id}", h.DeleteBinding)
 	return r, b, project, secrets
 }
 
@@ -126,5 +134,23 @@ func TestBindingLifecycleAndWebhook(t *testing.T) {
 	}
 	if w := do(r, "POST", "/hooks/github", `nope`, hdr); w.Code != 400 {
 		t.Fatalf("garbage: %d", w.Code)
+	}
+}
+
+func TestUnbind(t *testing.T) {
+	r, b, project, secrets := setup()
+	path := "/bindings/" + project.String()
+	if w := do(r, "DELETE", path, "", nil); w.Code != 404 {
+		t.Fatalf("not bound: %d", w.Code)
+	}
+	b.by[project] = &models.ProjectBinding{RepositoryID: project, Provider: "github", Owner: "acme", Name: "shop"}
+	secrets.Set(hooks.SecretPath(project), "whsec")
+	if w := do(r, "DELETE", path, "", nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"owner":"acme"`) || len(b.by) != 0 {
+		t.Fatalf("unbind: %d %s", w.Code, w.Body)
+	}
+	body := `{"ref":"refs/heads/main","after":"abc","repository":{"full_name":"acme/shop"}}`
+	hdr := map[string]string{"X-GitHub-Event": "push", "X-GitHub-Delivery": "d1", "X-Hub-Signature-256": projectsync.Sign([]byte("whsec"), []byte(body))}
+	if w := do(r, "POST", "/hooks/github", body, hdr); w.Code == 202 {
+		t.Fatal("a push still deploys")
 	}
 }

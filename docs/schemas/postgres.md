@@ -116,6 +116,23 @@ All of them also have `tenant_id` and `region`.
 | `expires_at` | time | previews only |
 | `updated_at` | time | |
 
+**`deployments`**: every attempt to deploy, since Cactus records them.
+
+| Column | Type | About |
+|---|---|---|
+| `id` | text, PK | |
+| `project_id`, `number` | text, bigint, UQ together | numbers of a project start at 1 |
+| `alias`, `kind` | text | what it changes; empty when it failed before that was known |
+| `source` | text | `upload`, `git`, `rollback` or `promotion` |
+| `ref`, `commit`, `dirty` | text, text, boolean | for an upload, what the client says |
+| `from_id` | text | the deployment that a rollback or a promotion took its release from |
+| `status` | text | `building`, `ready` or `failed` |
+| `reason`, `diagnostics`, `output` | text | why it failed, and the last 64 KiB of the build |
+| `release` | text | the CRN of a release |
+| `settings`, `stages`, `main` | text | from its `cactus.yaml` |
+| `made_by` | text | who began it |
+| `started_at`, `finished_at` | time | |
+
 **`function_builds`**: images that exist, so that none is built twice.
 
 | Column | Type | About |

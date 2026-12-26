@@ -84,3 +84,5 @@
   * [ClickHouse keeps the history of calls, and is optional](adr/0015-clickhouse-keeps-the-history-of-calls.md)
   * [Calls are observed in place, off by default, and dropped under load](adr/0016-calls-are-observed-in-place-and-dropped-under-load.md)
   * [The pass carries the trace](adr/0017-the-pass-carries-the-trace.md)
+  * [Every attempt to deploy is recorded, and a rollback moves the alias](adr/0018-every-attempt-to-deploy-is-recorded.md)
+  * [Stages are environments in an order, and promotion reuses the release](adr/0019-stages-promote-one-release.md)

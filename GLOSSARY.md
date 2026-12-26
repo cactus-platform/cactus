@@ -90,6 +90,26 @@ An environment that serves real users, where debug calls are refused: `prod`, `p
 that `cactus.yaml` marks. Tags are restricted too.
 _Avoid_: production, protected, locked
 
+**Deployment**:
+One attempt to change what an environment, a tag or a preview serves, with its source and its result.
+_Avoid_: build, rollout
+
+**Stage**:
+An environment with a place in the order that `cactus.yaml` declares.
+_Avoid_: phase, tier
+
+**Promotion**:
+A Deployment that serves the release of one Stage in the next, without building.
+_Avoid_: release, copy
+
+**Rollback**:
+A Deployment that serves the release of an earlier one again, without building.
+_Avoid_: revert, undo
+
+**Stack**:
+The services that Cactus itself runs on, such as its database and its registry.
+_Avoid_: infrastructure, backend
+
 **Observation**:
 What Cactus measured about one call. Its history, trace and X-ray are made from it.
 _Avoid_: event, record

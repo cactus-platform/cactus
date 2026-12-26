@@ -47,6 +47,7 @@ settings:
 | `runtime` | detected | such as `python3.12` or `node24` |
 | `source.root` | `.` | where the code is, below the project |
 | `environments.<name>` | | see [environments](#environments) |
+| `stages` | none | see [stages](#stages) |
 | `previews` | off | see [previews](#previews) |
 | `versions.tags` | none | pattern of the Git tags to publish, such as `v*` |
 | `defaults` | | options for every function |
@@ -65,6 +66,19 @@ A name cannot be `preview`, nor have a `/` or a space. Two environments cannot h
 
 `cactus deploy` has no branch. It deploys to `prod` if that is declared or nothing is, and otherwise to the first
 environment in alphabetical order.
+
+### Stages
+
+```yaml
+environments: { dev: {}, staging: { branch: develop }, prod: { branch: main } }
+stages: [dev, staging, prod]
+```
+
+The order in which a release goes through environments. Each must be declared, and comes once. What a stage serves can then be
+[promoted](../deploy/releases-and-aliases.md#promote) to the next.
+
+The order is the one of the last deploy to the main environment: to `prod` if that is declared, and otherwise to the first environment in
+alphabetical order. A project that was never deployed there takes it from its last deploy to any environment.
 
 ### Previews
 

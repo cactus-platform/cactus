@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"cmaestro-api/internal/deployments"
 	"cmaestro-api/internal/ingest"
 	"context"
 	"errors"
@@ -27,7 +28,9 @@ type Fetcher interface {
 
 // Starter runs builds (ingest.Runner).
 type Starter interface {
-	StartSource(repository *models.Repository, src change.Source, srcErr error, target ingest.Target)
+	StartSource(repository *models.Repository, src change.Source, srcErr error, target ingest.Target) uuid.UUID
+	// Reject records a deployment that cannot start.
+	Reject(project uuid.UUID, target ingest.Target, reason string, diagnostics []string)
 }
 
 // Retirer removes aliases (catalog.Catalog).
@@ -98,13 +101,21 @@ func (s *Syncer) Handle(ctx context.Context, b *models.ProjectBinding, ev projec
 	if err != nil {
 		return err
 	}
+	// What the record of the deployment says, whatever becomes of it.
+	from := ingest.Target{Source: deployments.Git, Ref: refName(ev), Commit: ev.SHA, By: "a push to " + ev.Repo.Provider}
 	cfg, diags, err := projectconfig.Load(fsys, ".")
 	if err != nil {
+		s.Runner.Reject(b.RepositoryID, from, "cactus.yaml cannot be read: "+err.Error(), nil)
 		log.Printf("projectsync: project %s: cactus.yaml at %s: %v", b.RepositoryID, short(ev.SHA), err)
 		return nil
 	}
+	var problems []string
 	for _, d := range diags {
+		problems = append(problems, fmt.Sprintf("%s: %s [%s] %s", d.File, d.Severity, d.Code, d.Message))
+	}
+	for i, d := range diags {
 		if d.Severity == "error" {
+			s.Runner.Reject(b.RepositoryID, from, problems[i], problems)
 			log.Printf("projectsync: project %s: %s: %s [%s] %s", b.RepositoryID, d.File, d.Severity, d.Code, d.Message)
 			return nil // the pipeline would reject it; do not build
 		}
@@ -123,6 +134,7 @@ func (s *Syncer) Handle(ctx context.Context, b *models.ProjectBinding, ev projec
 		log.Printf("projectsync: project %s: %s %q ignored: %s", b.RepositoryID, ev.Kind, ev.Name, d.Reason)
 		return nil
 	}
+	target.Source, target.Ref, target.Commit, target.By = from.Source, from.Ref, from.Commit, from.By
 	target.Notify = s.notifier(b.RepositoryID, ev, token, orDefault(target.Alias, target.Env))
 	log.Printf("projectsync: project %s: %s %q at %s -> %s %q", b.RepositoryID, ev.Kind, ev.Name, short(ev.SHA), d.Kind, orDefault(target.Alias, target.Env))
 	s.Runner.StartSource(repository, src, nil, target)

@@ -95,6 +95,7 @@ RESP="$(curl -sf -H "$AUTHH" -F "platform.cactus.repository.name=smoke-$$" -F "p
 REPO="$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["repository"]["id"])')"
 echo "repository $REPO"
 
+json() { python3 -c "import json,sys; d=json.load(sys.stdin)['data']; print($1)"; } # json <python about d>
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 wait_status() { # wait_status <ready|failed>
   STATUS=""
@@ -499,6 +500,58 @@ KEYS="$(for B in $(curl -sf "$S3/" | grep -o '<Name>[^<]*' | sed 's/<Name>//'); 
 printf '%s' "$KEYS" | grep -q "$REPO" || fail "could not list the archives: $KEYS"
 if printf '%s' "$KEYS" | grep -q "$PID_"; then fail "archives left after deletion: $KEYS"; fi
 echo "project: create, configure, deploy, list, rename and delete work; nothing left behind"
+
+log "deployments, stages and rollback"
+STAGED="$(curl -sf -H "$AUTHH" -H 'Content-Type: application/json' -d "{\"name\":\"smoke-stages-$$\"}" "$API/api/v1/repositories/" | json "d['repository']['id']")" || fail "create the staged project"
+REPOS="$API/api/v1/repositories"
+mkdir "$WORK/staged"
+version() { # version <name>: writes the code
+  printf 'version: 1\nenvironments: { dev: {}, prod: {} }\nstages: [dev, prod]\nenv: { prod: { KEY: { secret: true } } }\n' >"$WORK/staged/cactus.yaml"
+  printf 'from cactuskit import ApiMethod, cactuize\n\n@cactuize(method=ApiMethod.GET)\ndef hello():\n    return {"version": "%s"}\n' "$1" >"$WORK/staged/app.py"
+  (cd "$WORK/staged" && rm -f ../staged.zip && zip -qr ../staged.zip .)
+}
+deployment() { curl -sf -H "$AUTHH" "$REPOS/$STAGED/deployments/$1"; }
+staged() { # staged <environment> <commit>: uploads, waits, and prints the id of the deployment
+  local id status
+  id="$(curl -sf -H "$AUTHH" -F "platform.cactus.repository.id=$STAGED" -F "platform.cactus.repository.source=@$WORK/staged.zip" \
+    -F "platform.cactus.deployment.environment=$1" -F "platform.cactus.deployment.commit=$2" "$REPOS/" | json "d['deployment']")" || return 1
+  for _ in $(seq 1 90); do
+    status="$(deployment "$id" | json "d['status']")"
+    [ "$status" = building ] || break
+    sleep 2
+  done
+  echo "$id"
+}
+serves() { curl -s "$API/run/$STAGED/$1/hello"; }
+post() { curl -s -X POST -H "$AUTHH" -d "$2" "$REPOS/$STAGED/environments/$1"; }
+ONE="$(printf 'a%.0s' $(seq 40))"; TWO="$(printf 'b%.0s' $(seq 40))"
+version one; FIRST="$(staged dev "$ONE")" || fail "deploying to dev"
+serves dev | grep -q one || fail "dev does not serve: $(deployment "$FIRST")"
+[ "$(code "$API/run/$STAGED/prod/hello")" = 404 ] || fail "deploying to dev must not touch prod"
+post prod/promote "{\"from\":\"dev\",\"deployment\":\"$FIRST\"}" | grep -q variables_missing || fail "prod needs KEY"
+curl -sf -X PUT -H "$AUTHH" -d '{"value":"v"}' "$API/api/v1/env/$STAGED/prod/KEY" >/dev/null || fail "set KEY"
+post prod/promote "{\"from\":\"dev\",\"deployment\":\"$FIRST\"}" | grep -q "\"commit\":\"$ONE\"" || fail "promote"
+serves prod | grep -q one || fail "prod must serve what dev served"
+version two; SECOND="$(staged dev "$TWO")" || fail "deploying again"
+post prod/promote "{\"from\":\"dev\",\"deployment\":\"$FIRST\"}" | grep -q source_changed || fail "dev has changed since"
+serves prod | grep -q one || fail "a refused promotion must change nothing"
+post prod/promote "{\"from\":\"dev\",\"deployment\":\"$SECOND\"}" >/dev/null
+serves prod | grep -q two || fail "the second promotion"
+post prod/rollback '' | grep -q "\"commit\":\"$ONE\"" || fail "rollback"
+serves prod | grep -q one || fail "prod must serve the first version again"
+curl -sf -H "$AUTHH" "$REPOS/$STAGED/environments/prod" | grep -q "\"commit\":\"$ONE\"" || fail "prod must tell its commit"
+printf 'no-such-package-of-cactus==9.9.9\n' >"$WORK/staged/requirements.txt"
+version three; BROKEN="$(deployment "$(staged dev "$TWO")")"
+[ "$(printf '%s' "$BROKEN" | json "d['status']")" = failed ] || fail "a build that cannot work: $BROKEN"
+printf '%s' "$BROKEN" | json "d['output']" | grep -q no-such-package-of-cactus || fail "the output of the build is lost: $BROKEN"
+rm "$WORK/staged/requirements.txt"
+staged nowhere "$TWO" >/dev/null
+curl -sf -H "$AUTHH" "$REPOS/$STAGED/deployments?limit=1" | grep -q 'nowhere' || fail "an environment that is not declared must be named"
+STACK="$(curl -sf -H "$AUTHH" "$API/api/v1/stack")" || fail "stack"
+printf '%s' "$STACK" | json "','.join(s['name'] for s in d['services'] if s['state'] != 'ok')" | grep -qx '' || fail "a service does not work: $STACK"
+if printf '%s' "$STACK" | grep -q 'localhost\|127.0.0.1'; then fail "the stack names an address: $STACK"; fi
+curl -sf -X DELETE -H "$AUTHH" "$REPOS/$STAGED" >/dev/null || fail "delete the staged project"
+echo "deployments: to dev, promoted, rolled back; failures keep their reason; every service answers"
 
 log "api docs"
 curl -sf "$API/openapi.json" | grep -q '"securitySchemes":{"apiToken"' || fail "the docs must offer a token input"

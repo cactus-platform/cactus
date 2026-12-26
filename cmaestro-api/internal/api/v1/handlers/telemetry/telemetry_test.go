@@ -52,6 +52,17 @@ func (p *past) Stats(_ context.Context, f history.Filter, _ time.Duration) ([]hi
 }
 func (p *past) Usage(context.Context, history.Filter) ([]history.UsageRow, error) { return nil, nil }
 
+func (p *past) Links(_ context.Context, f history.Filter) ([]history.Link, error) {
+	p.asked = f
+	link := func(from, fromFn, to, toFn string) history.Link {
+		return history.Link{FromProject: from, FromEnvironment: "prod", FromFunction: fromFn, Project: to, Environment: "prod", Function: toFn, Calls: 2, Errors: 1, P95: 10}
+	}
+	return []history.Link{
+		link(shop.String(), "web", shop.String(), "orders"), link(shop.String(), "orders", shop.String(), "web"),
+		link(shop.String(), "orders", bank.String(), "vault"), link(shop.String(), "orders", bank.String(), "ledger"), link(bank.String(), "vault", shop.String(), "web"),
+	}, nil
+}
+
 func TestTelemetryAPI(t *testing.T) {
 	reports := &xray.Memory{}
 	old := crn.NewUUIDAt(time.Now().Add(-time.Hour)).String()
@@ -92,6 +103,18 @@ func TestTelemetryAPI(t *testing.T) {
 	call("cact_logs", "/stats"+mine+"&since=2400h&step=1m", 400, "too short")
 	call("cact_logs", "/stats"+mine+"&step=90s", 400, "whole minutes")
 
+	body := call("cact_logs", "/map"+mine+"&environment=prod", 200, `"from":{"project":"`+shop.String()+`","environment":"prod","function":"web"}`)
+	if strings.Contains(body, "vault") || strings.Contains(body, bank.String()) || strings.Count(body, `"hidden":true`) != 2 || !strings.Contains(body, `"calls":4`) {
+		t.Errorf("a map shows another project: %s", body)
+	}
+	if time.Since(p.asked.Since).Round(time.Minute) != 15*time.Minute {
+		t.Errorf("%+v", p.asked)
+	}
+	call(admin, "/map"+mine, 200, "vault")
+	call("cact_logs", "/map"+mine+"&since=25h", 400, "24h")
+	call("cact_logs", "/map"+other, 403, "")
+	call("cact_invoke", "/map"+mine, 403, "")
+
 	trace := "/traces/" + strings.ReplaceAll(old, "-", "")
 	if body := call("cact_logs", trace, 200, "mine"); strings.Contains(body, "theirs") {
 		t.Errorf("a trace shows another project: %s", body)
@@ -108,4 +131,5 @@ func TestTelemetryAPI(t *testing.T) {
 
 	h.History = nil
 	call("cact_logs", "/calls"+mine, 503, "history_off")
+	call("cact_logs", "/map"+mine, 503, "history_off")
 }

@@ -46,11 +46,14 @@ func RegisterBindingRoutes(r chi.Router, app *bootstrap.App, base string) {
 		RequestBody: &docs.RequestBody{Required: true, Content: map[string]docs.Content{"application/json": {Schema: docs.Schema{Type: "object",
 			Required: []string{"provider", "owner", "name"}, Properties: map[string]docs.Schema{"provider": text, "owner": text, "name": text}}}}},
 		Responses: map[string]docs.Response{"200": {Description: "Bound"}}})
+	docs.Register("DELETE", base+"/{id}", docs.RouteMeta{ID: "DeleteBinding", Summary: "Unbind a project, so that pushes no longer deploy it",
+		Responses: map[string]docs.Response{"200": {Description: "The repository it was bound to"}, "404": {Description: "Not bound"}}})
 	h := &Handler{Hooks: app.Services.Hooks, Bindings: app.Repositories.Binding, Projects: projects{app}}
 	g := app.Services.Guard
 	byID := func(r *http.Request) string { return chi.URLParam(r, "id") }
 	r.With(g.RequireProject(access.BindingGet, byID)).Get("/{id}", h.GetBinding)
 	r.With(g.RequireProject(access.BindingSet, byID)).Put("/{id}", h.PutBinding)
+	r.With(g.RequireProject(access.BindingSet, byID)).Delete("/{id}", h.DeleteBinding)
 }
 
 type projects struct{ app *bootstrap.App }
@@ -110,14 +113,41 @@ func (h *Handler) GetBinding(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if b, ok := h.binding(w, r, id); ok {
+		response.OK(w, bindingBody{Provider: b.Provider, Owner: b.Owner, Name: b.Name})
+	}
+}
+
+func (h *Handler) binding(w http.ResponseWriter, r *http.Request, id uuid.UUID) (*models.ProjectBinding, bool) {
 	b, err := h.Bindings.BindingByProject(r.Context(), id)
+	if err != nil {
+		failBinding(w, "lookup", err)
+	}
+	return b, err == nil
+}
+
+func failBinding(w http.ResponseWriter, doing string, err error) {
 	if errors.Is(err, coreRepositories.ErrBindingNotFound) {
 		response.Fail(w, response.APIError{Status: http.StatusNotFound, Code: "binding_not_found", Message: "Binding not found"})
 		return
 	}
-	if err != nil {
-		log.Printf("binding lookup: %v", err)
-		response.Fail(w, response.ErrInternalServer)
+	log.Printf("binding %s: %v", doing, err)
+	response.Fail(w, response.ErrInternalServer)
+}
+
+// DeleteBinding handles DELETE /bindings/{id}. What was deployed stays, and so
+// does the webhook secret, for when the project is bound again.
+func (h *Handler) DeleteBinding(w http.ResponseWriter, r *http.Request) {
+	id, ok := projectID(w, r)
+	if !ok {
+		return
+	}
+	b, ok := h.binding(w, r, id)
+	if !ok {
+		return
+	}
+	if err := h.Bindings.DeleteBinding(r.Context(), id); err != nil {
+		failBinding(w, "delete", err)
 		return
 	}
 	response.OK(w, bindingBody{Provider: b.Provider, Owner: b.Owner, Name: b.Name})

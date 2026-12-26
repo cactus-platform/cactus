@@ -225,6 +225,45 @@ func (c *ClickHouse) Stats(ctx context.Context, f Filter, step time.Duration) ([
 	return query[Stat](ctx, c, "SELECT "+outer+" FROM ("+inner+")", p)
 }
 
+// Link sums up the calls that one function made to another.
+type Link struct {
+	FromProject     string  `json:"from_project"`
+	FromEnvironment string  `json:"from_environment"`
+	FromFunction    string  `json:"from_function"`
+	Project         string  `json:"project"`
+	Environment     string  `json:"environment"`
+	Function        string  `json:"function"`
+	Calls           uint64  `json:"calls"`
+	Errors          uint64  `json:"errors"`
+	P95             float64 `json:"p95_us"`
+}
+
+// longestCaller is how long before a call the one that made it may have begun.
+const longestCaller = time.Hour
+
+// Links returns who called whom, as far as f's project is on either side. Calls
+// whose caller was not kept are left out. Links go through other projects: the
+// caller decides which of them may be shown.
+func (c *ClickHouse) Links(ctx context.Context, f Filter) ([]Link, error) {
+	p := params{"project": f.Project, "since": micros(f.Since), "until": micros(f.Until), "before": micros(f.Since.Add(-longestCaller))}
+	mine := "project = {project:UUID}"
+	if f.Environment != "" {
+		mine, p["environment"] = mine+" AND environment = {environment:String}", f.Environment
+	}
+	calls := c.database() + ".calls"
+	until := " AND time < fromUnixTimestamp64Micro({until:Int64}, 'UTC') AND expires > now()"
+	during, before := "time >= fromUnixTimestamp64Micro({since:Int64}, 'UTC')"+until, "time >= fromUnixTimestamp64Micro({before:Int64}, 'UTC')"+until
+	called := "SELECT parent, project, environment, function, status, total_us FROM " + calls + " WHERE " + during + " AND parent != '' AND ((" + mine + ")" +
+		" OR parent IN (SELECT toString(invocation) FROM " + calls + " WHERE " + before + " AND " + mine + "))"
+	callers := "SELECT toString(invocation) AS id, project, environment, function FROM " + calls + " WHERE " + before +
+		" AND invocation IN (SELECT toUUIDOrZero(parent) FROM (" + called + "))"
+	return query[Link](ctx, c, "SELECT toString(a.project) AS from_project, a.environment AS from_environment, a.function AS from_function,"+
+		" toString(b.project) AS project, b.environment AS environment, b.function AS function,"+
+		" count() AS calls, countIf(b.status >= 500) AS errors, quantileTDigest(0.95)(b.total_us) AS p95_us"+
+		" FROM ("+called+") AS b INNER JOIN ("+callers+") AS a ON b.parent = a.id"+
+		" GROUP BY a.project, a.environment, a.function, b.project, b.environment, b.function ORDER BY calls DESC LIMIT 2000", p)
+}
+
 // Usage returns what the instances of a project used, newest first.
 func (c *ClickHouse) Usage(ctx context.Context, f Filter) ([]UsageRow, error) {
 	f.Level, f.Contains, f.Outcome = "", "", ""

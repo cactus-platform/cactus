@@ -84,6 +84,7 @@ All need `telemetry.read`, which the roles `logReader`, `deployer` and `owner` h
 | `GET /api/v1/telemetry/calls?project=` | calls, newest first; `environment`, `function`, `outcome` (`error`, `refused`, `slow`, `cold`), `since`, `until`, `limit` |
 | `GET /api/v1/telemetry/traces/{id}` | the steps of a trace, without those of projects you may not see |
 | `GET /api/v1/telemetry/stats?project=` | calls, errors, cold starts, p50, p95 and p99 per function; `step=5m` for a series |
+| `GET /api/v1/telemetry/map?project=` | which functions call each other, with calls, errors and p95; the last 15 minutes by default, 24 hours at most. Functions that you may not see have no name |
 | `GET /api/v1/telemetry/usage?project=` | CPU and memory of the instances, measured every `telemetry.usage_every` |
 | `GET /api/v1/telemetry/xray/{invocation}` | an X-ray; 202 while it may still be being written |
 | `GET /api/v1/logs/lines?project=&since=2h` | past output; also `level=error`, for lines that are JSON with a `level` |

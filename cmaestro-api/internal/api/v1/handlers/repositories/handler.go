@@ -8,7 +8,6 @@ import (
 
 	"github.com/cactus-platform/cactus/access"
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 )
 
 func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
@@ -49,8 +48,12 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 								Type:     "object",
 								Required: []string{"platform.cactus.repository.source", "platform.cactus.repository.id"},
 								Properties: map[string]docs.Schema{
-									"platform.cactus.repository.source": {Type: "string", Format: "binary"},
-									"platform.cactus.repository.id":     {Type: "string"},
+									"platform.cactus.repository.source":      {Type: "string", Format: "binary"},
+									"platform.cactus.repository.id":          {Type: "string"},
+									"platform.cactus.deployment.environment": {Type: "string"},
+									"platform.cactus.deployment.commit":      {Type: "string"},
+									"platform.cactus.deployment.ref":         {Type: "string"},
+									"platform.cactus.deployment.dirty":       {Type: "string"},
 								},
 							},
 						},
@@ -106,19 +109,14 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 		Responses: map[string]docs.Response{"200": {Description: "The environment"}, "404": {Description: "No such environment"}},
 	})
 
+	registerDeploymentDocs(basePath)
+
 	r.With(g.RequireScope(access.ProjectList)).Get("/", h.List)
 	r.With(g.RequireProject(access.ProjectGet, idParam)).Get("/{id}", h.Get)
 	r.With(g.RequireScope(access.ProjectDeploy, access.ProjectCreate)).Post("/", byContentType(p.CreateEmpty, h.Create)) // the handlers check the project
 	r.With(g.RequireProject(access.ProjectUpdate, idParam)).Patch("/{id}", p.Rename)
 	r.With(g.RequireProject(access.ProjectDelete, idParam)).Delete("/{id}", p.Delete)
-	r.With(g.RequireProject(access.EnvironmentList, idParam)).Get("/{id}/environments", p.Environments)
-	r.With(g.RequireOn(access.EnvironmentGet, func(r *http.Request) access.Resource {
-		id, err := uuid.Parse(idParam(r))
-		if err != nil {
-			return access.Resource{}
-		}
-		return access.Resource{Project: id.String(), Environment: environmentParam(r)}
-	})).Get("/{id}/environments/{environment}", p.Environment)
+	p.environmentRoutes(r, g)
 }
 
 var nameSchema = docs.Schema{Type: "object", Required: []string{"name"}, Properties: map[string]docs.Schema{"name": {Type: "string"}}}

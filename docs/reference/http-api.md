@@ -48,8 +48,16 @@ curl -H "Authorization: Bearer $CACTUS_TOKEN" \
   "$CACTUS_API/api/v1/repositories/"
 ```
 
-To deploy to a project that exists, give `platform.cactus.repository.id` as well. The build goes on after the answer: read `GET /api/v1/repositories/{id}`
-until the status is `ready` or `failed`.
+To deploy to a project that exists, give `platform.cactus.repository.id` as well. The build goes on after the answer, which has the id of the
+`deployment`: read `GET /api/v1/repositories/{id}/deployments/{deployment}` until its status is no longer `building`. It then has the reason of a failure.
+
+More fields are optional:
+
+| Field | About |
+|---|---|
+| `platform.cactus.deployment.environment` | an environment that `cactus.yaml` declares, instead of the main one |
+| `platform.cactus.deployment.commit`, `.ref` | the full id of the commit, and its branch, to show in the history |
+| `platform.cactus.deployment.dirty` | `true` when there were changes that are not in the commit |
 
 ## Routes
 
@@ -64,12 +72,16 @@ until the status is `ready` or `failed`.
 | `DELETE /api/v1/repositories/{id}` | Delete a project and everything it owns | `force` |  |
 | `GET /api/v1/repositories/{id}/environments` | List the environments of a project and their functions |  |  |
 | `GET /api/v1/repositories/{id}/environments/{environment}` | Get one environment, tag or preview and its functions |  |  |
+| `POST /api/v1/repositories/{id}/environments/{environment}/rollback` | Serve an earlier deployment of an environment again, without building |  | `deployment` |
+| `POST /api/v1/repositories/{id}/environments/{environment}/promote` | Serve in an environment what the stage before it serves, without building |  | `from`, `deployment` |
+| `GET /api/v1/repositories/{id}/deployments` | List the deployments of a project, newest first | `environment`, `limit`, `before` |  |
+| `GET /api/v1/repositories/{id}/deployments/{deployment}` | Get a deployment, with its diagnostics and the end of the output of a failed build |  |  |
 
 ### Functions
 
 | Route | About | Query | JSON body |
 |---|---|---|---|
-| `GET /api/v1/functions` | List the functions that you may see or call | `project`, `environment`, `attribute` |  |
+| `GET /api/v1/functions` | List the functions that you may see or call | `project`, `environment`, `attribute`, `details` |  |
 | `GET /api/v1/functions/{project}/{environment}/{function}` | Get a function with its settings |  |  |
 
 ### Variables and environments
@@ -88,6 +100,7 @@ until the status is `ready` or `failed`.
 |---|---|---|---|
 | `GET /api/v1/bindings/{id}` | Get the git repository that deploys a project |  |  |
 | `PUT /api/v1/bindings/{id}` | Bind a project to a git repository, so that pushes deploy it |  | `name`, `owner`, `provider` |
+| `DELETE /api/v1/bindings/{id}` | Unbind a project, so that pushes no longer deploy it |  |  |
 | `POST /api/v1/hooks/{provider}` | Receive a signed webhook of a git provider |  |  |
 
 ### Logs
@@ -102,6 +115,7 @@ until the status is `ready` or `failed`.
 | Route | About | Query | JSON body |
 |---|---|---|---|
 | `GET /api/v1/telemetry/calls` | List past calls, refused ones included | `project`, `environment`, `function`, `since`, `until`, `outcome`, `invocation`, `trace`, `limit` |  |
+| `GET /api/v1/telemetry/map` | Read which functions call each other | `project`, `environment`, `since` |  |
 | `GET /api/v1/telemetry/stats` | Sum up calls per function: errors, cold starts, p50, p95 and p99 | `project`, `environment`, `function`, `since`, `until`, `step` |  |
 | `GET /api/v1/telemetry/traces/{trace}` | Read a trace, as far as you may see it |  |  |
 | `GET /api/v1/telemetry/usage` | Read the CPU and memory of instances | `project`, `environment`, `function`, `since`, `until`, `limit` |  |
@@ -114,6 +128,12 @@ until the status is `ready` or `failed`.
 | `GET /api/v1/settings` | List the settings of the platform or of a project | `project` |  |
 | `PUT /api/v1/settings/{key}` | Change a setting; the next call has it | `project`, `max` | `value` |
 | `DELETE /api/v1/settings/{key}` | Go back to the value a setting has without this one | `project`, `max` |  |
+
+### Platform
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/stack` | Read the state of the services that Cactus runs on |  |  |
 
 ### You
 

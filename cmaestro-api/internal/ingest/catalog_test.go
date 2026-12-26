@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"cmaestro-api/internal/deployments"
 	"context"
 	"encoding/json"
 	"errors"
@@ -184,7 +185,7 @@ func TestRunnerPublishes(t *testing.T) {
 	pub := &recPublisher{}
 	log := &statusLog{}
 	r := &Runner{Processor: fakeProcessor{out: out}, Status: log, Catalog: pub}
-	r.Start(&models.Repository{ID: uuid.New(), Name: "shop"}, zipBytes(t))
+	r.Start(&models.Repository{ID: uuid.New(), Name: "shop"}, zipBytes(t), Target{})
 	r.Wait()
 	if len(pub.builds) != 1 || pub.builds[0].ContentHash != "h" || pub.alias != "dev" {
 		t.Fatalf("published %+v alias=%q", pub.builds, pub.alias)
@@ -196,7 +197,7 @@ func TestRunnerPublishes(t *testing.T) {
 	failing := &recPublisher{err: errors.New("db down")}
 	log = &statusLog{}
 	r = &Runner{Processor: fakeProcessor{out: out}, Status: log, Catalog: failing}
-	r.Start(&models.Repository{ID: uuid.New()}, zipBytes(t))
+	r.Start(&models.Repository{ID: uuid.New()}, zipBytes(t), Target{})
 	r.Wait()
 	if got := log.s[len(log.s)-1]; got != StatusFailed || failing.alias != "" {
 		t.Fatalf("publish failure must fail ingest without moving alias: %s %q", got, failing.alias)
@@ -211,7 +212,7 @@ func TestOnlyEnvironmentsAreReportedLive(t *testing.T) {
 	}}
 	repo := &models.Repository{ID: uuid.New()}
 	for _, target := range []Target{{}, {Alias: "v1", Kind: catalog.AliasTag}, {Alias: "acme/shop/1", Kind: catalog.AliasPreview}} {
-		if err := r.publish(context.Background(), repo, pipeline.Outcome{}, target); err != nil {
+		if err := r.publish(context.Background(), repo, pipeline.Outcome{}, target, &deployments.Deployment{ProjectID: repo.ID}); err != nil {
 			t.Fatal(err)
 		}
 	}

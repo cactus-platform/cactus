@@ -16,6 +16,13 @@ type Config struct {
 	// Multipart field containing an optional existing repository ID
 	RepositoryIDFieldName string `json:"repositoryIDFieldName"`
 
+	// Multipart fields that say, optionally, where to deploy and what the
+	// uploaded directory is in Git
+	EnvironmentFieldName string `json:"environmentFieldName"`
+	CommitFieldName      string `json:"commitFieldName"`
+	RefFieldName         string `json:"refFieldName"`
+	DirtyFieldName       string `json:"dirtyFieldName"`
+
 	MaxUploadSize int64 `json:"maxUploadSize"`
 
 	Errors *Errors
@@ -36,6 +43,10 @@ func Load() *Config {
 		FileFieldName:           fileField,
 		RepositoryNameFieldName: repositoryNameField,
 		RepositoryIDFieldName:   repositoryIDField,
+		EnvironmentFieldName:    "platform.cactus.deployment.environment",
+		CommitFieldName:         "platform.cactus.deployment.commit",
+		RefFieldName:            "platform.cactus.deployment.ref",
+		DirtyFieldName:          "platform.cactus.deployment.dirty",
 		MaxUploadSize:           10 << 20,
 
 		Errors: &Errors{

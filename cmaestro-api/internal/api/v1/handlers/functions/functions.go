@@ -44,6 +44,7 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, base string) {
 		Query: []docs.Query{
 			{Name: "project", Description: "id of a project; every project by default"},
 			{Name: "environment", Description: "environment, tag or preview; prod by default"},
+			{Name: "details", Description: "true for the settings of the functions that you may get, as GetFunction returns them"},
 			{Name: "attribute", Description: "only functions that have this attribute, such as example.v1.enabled, and not set to false"},
 		},
 		Responses: map[string]docs.Response{"200": {Description: "Functions"}},
@@ -108,6 +109,17 @@ type settings struct {
 	Resources  lookup.Resources `json:"resources"`
 	File       string           `json:"file"`
 	Line       int              `json:"line"`
+	Isolation  string           `json:"isolation,omitempty"`
+	Stateful   bool             `json:"stateful,omitempty"`
+	Return     string           `json:"return,omitempty"`
+	// Entries, Auth, Middlewares and MiddlewareGroups are what a call goes through.
+	// Groups are the Middlewares that run at the same time.
+	Entries          []lookup.Binding `json:"entries"`
+	Auth             string           `json:"auth,omitempty"`
+	Middlewares      []string         `json:"middlewares"`
+	MiddlewareGroups [][]string       `json:"middleware_groups,omitempty"`
+	Cache            string           `json:"cache,omitempty"`
+	Vary             []string         `json:"vary,omitempty"`
 }
 
 func toView(p *models.Repository, environment string, f invoke.Served) view {
@@ -120,6 +132,20 @@ func toView(p *models.Repository, environment string, f invoke.Served) view {
 		v.Raw = v.Raw || e.Params[endpoint.ParamRequest] == endpoint.RequestRaw
 	}
 	return v
+}
+
+func settingsOf(f invoke.Served) *settings {
+	s := f.Target.Spec
+	out := &settings{
+		Version: f.Target.Version.String(), Visibility: s.Visibility, Scopes: append([]string{}, s.Scopes...),
+		Network: s.Network, Warm: s.Warm, Resources: s.Resources, File: s.File, Line: s.Line,
+		Isolation: s.Isolation, Stateful: s.Stateful, Return: s.Return, Entries: append([]lookup.Binding{}, s.Entries...),
+		Auth: s.Auth, Middlewares: append([]string{}, s.Middlewares...), MiddlewareGroups: s.MiddlewareGroups, Cache: s.Cache, Vary: s.Vary,
+	}
+	if len(out.Visibility) == 0 {
+		out.Visibility = []string{"public"}
+	}
+	return out
 }
 
 // List handles GET /functions. It shows what the caller may list, and what they
@@ -153,7 +179,11 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			if a := q.Get("attribute"); a != "" && !has(f.Target.Spec.Attributes, a) {
 				continue
 			}
-			out = append(out, toView(project, environment, f))
+			v := toView(project, environment, f)
+			if q.Get("details") == "true" && p.May(access.FunctionGet, on).Allowed {
+				v.settings = settingsOf(f)
+			}
+			out = append(out, v)
 		}
 	}
 	response.OK(w, out)
@@ -204,13 +234,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		for _, f := range served {
 			if s := f.Target.Spec; s.Name == on.Function && on.Project != "" {
 				v := toView(p, on.Environment, f)
-				v.settings = &settings{
-					Version: f.Target.Version.String(), Visibility: s.Visibility, Scopes: append([]string{}, s.Scopes...),
-					Network: s.Network, Warm: s.Warm, Resources: s.Resources, File: s.File, Line: s.Line,
-				}
-				if len(v.Visibility) == 0 {
-					v.Visibility = []string{"public"}
-				}
+				v.settings = settingsOf(f)
 				response.OK(w, v)
 				return
 			}
