@@ -1,5 +1,4 @@
 $schema: https://api.gitbook.com/gitbook-docs.yaml
-# Which directories GitBook publishes. A space is recognized by its key: never change one.
 site:
   title: Cactus
   structure:
