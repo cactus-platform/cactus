@@ -6,6 +6,9 @@ import (
 	"cmaestro-api/internal/api/transport/http/response"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
+	repositoriesConfig "cmaestro-api/internal/config/platform.cmaestro/repositories"
+	"cmaestro-api/internal/deployments"
+	"cmaestro-api/internal/ingest"
 	"errors"
 	"fmt"
 	"io"
@@ -13,8 +16,11 @@ import (
 	"mime/multipart"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cmaestro-core/models"
@@ -32,6 +38,8 @@ type Handler struct {
 type createResponse struct {
 	Status     models.IngestStatus `json:"status"`
 	Repository *models.Repository  `json:"repository"`
+	// Deployment is the id of the record to follow.
+	Deployment *uuid.UUID `json:"deployment,omitempty"`
 }
 
 func NewHandler(app *bootstrap.App) *Handler {
@@ -138,11 +146,20 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	action := access.ProjectDeploy
+	target, err := uploadTarget(r, cfg)
+	if err != nil {
+		response.Fail(w, response.APIError{Status: http.StatusBadRequest, Code: "invalid_deployment", Message: err.Error()})
+		return
+	}
+	target.By = caller(r)
+
+	action, on := access.ProjectDeploy, auth.ProjectResource(repository.ID)
 	if repository.ID == uuid.Nil {
 		action = access.ProjectCreate
+	} else {
+		on.Environment = target.Env // empty when cactus.yaml decides: then the right is on the project
 	}
-	if d := auth.From(r.Context()).May(action, auth.ProjectResource(repository.ID)); !d.Allowed {
+	if d := auth.From(r.Context()).May(action, on); !d.Allowed {
 		log.Printf("refused to deploy: %s", d.Reason)
 		response.Fail(w, response.APIError{Status: http.StatusForbidden, Code: "forbidden", Message: "This token cannot deploy that project"})
 		return
@@ -310,15 +327,40 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The build runs in the background; clients follow it through the ingest status.
-	h.App.Services.Ingestor.Start(repository, archive.Bytes())
+	answer := createResponse{Status: models.IngestStatusPending, Repository: repository}
+	if id := h.App.Services.Ingestor.Start(repository, archive.Bytes(), target); id != uuid.Nil {
+		answer.Deployment = &id
+	}
+	response.Created(w, answer)
+}
 
-	response.Created(
-		w,
-		createResponse{
-			Status:     models.IngestStatusPending,
-			Repository: repository,
-		},
-	)
+var commitID = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// uploadTarget reads where an upload goes, and what the client says about its
+// Git state. Nothing proves the latter: it is only shown.
+func uploadTarget(r *http.Request, cfg *repositoriesConfig.Config) (ingest.Target, error) {
+	t := ingest.Target{
+		Source: deployments.Upload,
+		Env:    strings.TrimSpace(r.FormValue(cfg.EnvironmentFieldName)),
+		Commit: strings.TrimSpace(r.FormValue(cfg.CommitFieldName)),
+		Ref:    strings.TrimSpace(r.FormValue(cfg.RefFieldName)),
+	}
+	plain := func(s string) bool {
+		return len(s) <= 255 && utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
+	}
+	switch dirty := r.FormValue(cfg.DirtyFieldName); {
+	case t.Commit != "" && !commitID.MatchString(t.Commit):
+		return t, errors.New("the commit must be a full commit id")
+	case !plain(t.Ref):
+		return t, errors.New("the ref is not valid")
+	case !plain(t.Env):
+		return t, errors.New("the environment is not valid")
+	case dirty != "" && dirty != "true" && dirty != "false":
+		return t, errors.New("dirty must be true or false")
+	default:
+		t.Dirty = dirty == "true"
+	}
+	return t, nil
 }
 
 var errMissingArtifactMetadata = errors.New("missing artifact metadata")

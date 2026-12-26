@@ -1038,6 +1038,18 @@
                   {
                     "type": "object",
                     "properties": {
+                      "platform.cactus.deployment.commit": {
+                        "type": "string"
+                      },
+                      "platform.cactus.deployment.dirty": {
+                        "type": "string"
+                      },
+                      "platform.cactus.deployment.environment": {
+                        "type": "string"
+                      },
+                      "platform.cactus.deployment.ref": {
+                        "type": "string"
+                      },
                       "platform.cactus.repository.id": {
                         "type": "string"
                       },
@@ -1170,6 +1182,89 @@
         }
       }
     },
+    "/api/v1/repositories/{id}/deployments": {
+      "get": {
+        "operationId": "ListDeployments",
+        "summary": "List the deployments of a project, newest first",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "description": "only of this environment, tag or preview",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "20 by default and 200 at most",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "only those with a lower number, for the next page",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deployments"
+          },
+          "404": {
+            "description": "Repository not found"
+          }
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/deployments/{deployment}": {
+      "get": {
+        "operationId": "GetDeployment",
+        "summary": "Get a deployment, with its diagnostics and the end of the output of a failed build",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deployment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The deployment. The output also needs cactus.v1.log.read"
+          },
+          "404": {
+            "description": "No such deployment"
+          }
+        }
+      }
+    },
     "/api/v1/repositories/{id}/environments": {
       "get": {
         "operationId": "ListEnvironments",
@@ -1222,6 +1317,119 @@
           },
           "404": {
             "description": "No such environment"
+          }
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/environments/{environment}/promote": {
+      "post": {
+        "operationId": "Promote",
+        "summary": "Serve in an environment what the stage before it serves, without building",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "deployment": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "deployment"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new deployment"
+          },
+          "403": {
+            "description": "Not allowed"
+          },
+          "404": {
+            "description": "No such environment or deployment"
+          },
+          "409": {
+            "description": "Not possible now, or like this: the code and the message say why"
+          }
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/environments/{environment}/rollback": {
+      "post": {
+        "operationId": "RollBack",
+        "summary": "Serve an earlier deployment of an environment again, without building",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "deployment": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new deployment"
+          },
+          "403": {
+            "description": "Not allowed"
+          },
+          "404": {
+            "description": "No such environment or deployment"
+          },
+          "409": {
+            "description": "Not possible now, or like this: the code and the message say why"
           }
         }
       }

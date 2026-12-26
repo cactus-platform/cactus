@@ -123,7 +123,7 @@ func statuses(t *testing.T, p Processor, archive []byte) string {
 	t.Helper()
 	log := &statusLog{}
 	r := &Runner{Processor: p, Status: log, Timeout: time.Second}
-	r.Start(&models.Repository{ID: uuid.New(), Name: "shop"}, archive)
+	r.Start(&models.Repository{ID: uuid.New(), Name: "shop"}, archive, Target{})
 	r.Wait()
 	var parts []string
 	for _, s := range log.s {

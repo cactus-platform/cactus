@@ -2,6 +2,7 @@ package collection
 
 import (
 	"cmaestro-api/internal/config"
+	"cmaestro-api/internal/deployments"
 	"cmaestro-api/internal/people"
 	"cmaestro-api/internal/settings"
 	"cmaestro-api/internal/store"
@@ -117,6 +118,7 @@ func initSQL(cfg config.SQLRuntimeConfig) (*sql.Client, error) {
 
 	err = client.AutoMigrate(append(people.Models(),
 		&settings.Row{},
+		&deployments.Deployment{},
 		&models.Repository{},
 		&models.Artifact{},
 		&models.Change{},

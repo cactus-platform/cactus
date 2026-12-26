@@ -180,6 +180,11 @@ func (c Catalog) MoveAlias(ctx context.Context, project crn.CRN, name string, ki
 	return a, c.Store.SaveAlias(ctx, a)
 }
 
+// Release returns a release by its id.
+func (c Catalog) Release(ctx context.Context, id crn.CRN) (Release, error) {
+	return c.Store.Release(ctx, id)
+}
+
 // Resolve returns the release an alias currently serves.
 func (c Catalog) Resolve(ctx context.Context, project crn.CRN, name string) (Release, error) {
 	_, r, err := c.Lookup(ctx, project, name)

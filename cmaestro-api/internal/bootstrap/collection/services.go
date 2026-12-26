@@ -4,6 +4,7 @@ import (
 	"cmaestro-api/internal/api/gateway"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/config"
+	"cmaestro-api/internal/deployments"
 	"cmaestro-api/internal/history"
 	"cmaestro-api/internal/hooks"
 	"cmaestro-api/internal/ingest"
@@ -209,6 +210,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Secrets:   secrets,
 		Live:      invoker.KeepWarm,
 		Settings:  numbers.SetFile,
+		Records:   deployments.SQL{DB: conns.SQL},
 	}
 
 	guard, err := newGuard(repos)
