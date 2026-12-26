@@ -19,7 +19,7 @@ An admin allows each kind of data by giving it a time to live. A project cannot 
 cactus settings set telemetry.calls_keep 168h --max         # projects may ask for up to 7 days
 cactus settings set telemetry.calls_keep 24h --project shop # or turn it on for one
 cactus settings set telemetry.logs_keep 24h --project shop
-cactus settings set telemetry.traces_sample 10 --project shop
+cactus settings set telemetry.traces_sample 10% --project shop
 cactus settings set telemetry.debug_keep 15m --project shop
 ```
 
