@@ -129,6 +129,12 @@ func TestListsShowWhatTheCallerMaySee(t *testing.T) {
 	if list := get(viewer, "/", 200); strings.Contains(list, "scopes") || !strings.Contains(list, `"raw":true`) {
 		t.Fatal(list)
 	}
+	if list := get(viewer, "/?details=true", 200); !strings.Contains(list, `"auth":"check_token"`) || !strings.Contains(list, `"version"`) {
+		t.Fatal(list)
+	}
+	if list := get(invoker, "/?details=true", 200); strings.Contains(list, "check_token") {
+		t.Fatalf("details are for those who may get the function: %s", list)
+	}
 	get(viewer, "/"+tools.String()+"/me%2Ftools%2F7/count", 200)
 	get(viewer, "/"+tools.String()+"/prod/nothing", 404)
 	get(viewer, "/"+hidden.String()+"/prod/count", 403)

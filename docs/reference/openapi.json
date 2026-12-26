@@ -415,6 +415,15 @@
             }
           },
           {
+            "name": "details",
+            "in": "query",
+            "required": false,
+            "description": "true for the settings of the functions that you may get, as GetFunction returns them",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "attribute",
             "in": "query",
             "required": false,

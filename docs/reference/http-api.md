@@ -81,7 +81,7 @@ More fields are optional:
 
 | Route | About | Query | JSON body |
 |---|---|---|---|
-| `GET /api/v1/functions` | List the functions that you may see or call | `project`, `environment`, `attribute` |  |
+| `GET /api/v1/functions` | List the functions that you may see or call | `project`, `environment`, `attribute`, `details` |  |
 | `GET /api/v1/functions/{project}/{environment}/{function}` | Get a function with its settings |  |  |
 
 ### Variables and environments
