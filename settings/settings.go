@@ -31,6 +31,8 @@ type Key struct {
 	Default, Min, Max int64
 	// Platform keys are about the whole platform: a project cannot have its own.
 	Platform bool
+	// Locked keys keep their default in cactus.yaml until an admin sets a maximum.
+	Locked bool
 	About    string
 }
 
@@ -68,6 +70,14 @@ var (
 	SessionProjectShare = Key{Name: "session.project_share", Kind: Percent, Default: 50, Min: 0, Max: 100, About: "how much of the store the sessions of a project may fill before its new connections are refused"}
 	SessionRefuseAbove  = Key{Name: "session.refuse_above", Kind: Percent, Default: 80, Min: 0, Max: 100, Platform: true, About: "how full of sessions the store may be before every new connection is refused"}
 
+	// Telemetry is off until an admin allows it, and a project or the admin asks for it.
+	TelemetryCallsKeep    = Key{Name: "telemetry.calls_keep", Kind: Duration, Default: 0, Min: 0, Max: 365 * 24 * hour, Locked: true, About: "how long the history of calls and their traces is kept; 0s keeps none"}
+	TelemetryLogsKeep     = Key{Name: "telemetry.logs_keep", Kind: Duration, Default: 0, Min: 0, Max: 365 * 24 * hour, Locked: true, About: "how long the output of functions is kept; 0s keeps only the last lines, in memory"}
+	TelemetryTracesSample = Key{Name: "telemetry.traces_sample", Kind: Percent, Default: 0, Min: 0, Max: 100, Locked: true, About: "how many traces are kept, besides failed and slow calls; 0% keeps none at all"}
+	TelemetryDebugKeep    = Key{Name: "telemetry.debug_keep", Kind: Duration, Default: 0, Min: 0, Max: hour, Locked: true, About: "how long the X-ray of a debug call is kept; 0s refuses debug calls"}
+	TelemetrySlow         = Key{Name: "telemetry.slow", Kind: Duration, Default: second, Min: int64(time.Millisecond), Max: 24 * hour, About: "calls that take longer count as slow, and keep their trace"}
+	TelemetryUsageEvery   = Key{Name: "telemetry.usage_every", Kind: Duration, Default: 0, Min: 0, Max: hour, Platform: true, About: "how often the CPU and memory of instances are measured; 0s never does"}
+
 	EnvRefresh = Key{Name: "env.refresh", Kind: Duration, Default: 30 * second, Min: second, Max: hour, Platform: true, About: "how soon a rotated secret reaches new instances"}
 )
 
@@ -79,6 +89,7 @@ var Keys = []Key{
 	StreamMaxOpen, StreamHeartbeat,
 	WebSocketMaxStateful, WebSocketMaxMessage,
 	SessionMaxSize, SessionProjectShare, SessionRefuseAbove,
+	TelemetryCallsKeep, TelemetryLogsKeep, TelemetryTracesSample, TelemetryDebugKeep, TelemetrySlow, TelemetryUsageEvery,
 	EnvRefresh,
 }
 

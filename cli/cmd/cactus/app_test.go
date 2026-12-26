@@ -19,6 +19,7 @@ type fixture struct {
 	srv      *httptest.Server
 	uploads  []string // "name|id"
 	statuses int
+	xrays    int
 	tokenReq map[string]any
 	revoked  string
 	envSet   []string
@@ -63,8 +64,21 @@ func newFixture(t *testing.T) *fixture {
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/api/v1/env/p-1/"):
 			f.envSet = append(f.envSet, "deleted "+strings.TrimPrefix(r.URL.Path, "/api/v1/env/p-1/"))
 			w.WriteHeader(204)
+		case r.URL.Path == "/api/v1/telemetry/xray/inv-9":
+			if f.xrays++; f.xrays == 1 {
+				w.WriteHeader(202)
+				fmt.Fprint(w, `{"error":{"code":"not_yet"}}`)
+				return
+			}
+			env(map[string]any{"invocation": "inv-9", "function": "hello", "start": "cold", "why": "first", "total_us": 1500, "steps": []map[string]any{{"stage": "handler", "took_us": 900}},
+				"calls": []map[string]any{{"invocation": "inv-10", "function": "nested"}}})
+		case r.URL.Path == "/api/v1/logs/lines":
+			env([]map[string]any{{"function": "hello", "message": "since " + r.URL.Query().Get("since")}})
 		case strings.HasPrefix(r.URL.Path, "/run/"):
 			w.Header().Set("X-Cactus-Invocation-Id", "inv-9")
+			if r.Header.Get("X-Cactus-Debug") != "" && !strings.Contains(r.URL.Path, "/prod/") {
+				w.Header().Set("X-Cactus-Xray", "/x")
+			}
 			if strings.Contains(r.URL.Path, "boom") {
 				w.WriteHeader(500)
 				fmt.Fprint(w, `{"error":{"code":"handler_error"}}`)
@@ -229,5 +243,21 @@ func TestEnvCommands(t *testing.T) {
 		if code, _, _ := f.run(t, "", bad...); code != 2 {
 			t.Errorf("%v: %d", bad, code)
 		}
+	}
+}
+
+func TestDebugShowsTheXray(t *testing.T) {
+	f := newFixture(t)
+	code, _, errb := f.run(t, "", "invoke", "--project", "p-1", "--debug", "dev", "hello")
+	for _, want := range []string{"cold (first)", "handler", "900µs", "    nested in"} {
+		if code != 0 || !strings.Contains(errb, want) {
+			t.Errorf("%d %q is missing in %s", code, want, errb)
+		}
+	}
+	if _, _, errb = f.run(t, "", "invoke", "--project", "p-1", "--debug", "prod", "hello"); !strings.Contains(errb, "not a debug call") {
+		t.Error(errb)
+	}
+	if code, out, _ := f.run(t, "", "logs", "--project", "p-1", "--since", "2h"); code != 0 || !strings.Contains(out, "since 2h") {
+		t.Errorf("%d %s", code, out)
 	}
 }

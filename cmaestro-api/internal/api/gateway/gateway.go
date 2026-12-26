@@ -226,6 +226,9 @@ func headersOf(r *http.Request) map[string]string {
 // answer writes a reply that is complete.
 func (h *Handler) answer(w http.ResponseWriter, r *http.Request, req invoke.Request, resp invoke.Response) {
 	res := resp.Result
+	if resp.Seen != nil {
+		explain(w.Header(), resp.Seen)
+	}
 	if resp.Cached != nil {
 		writeCached(w, r, res.ID, resp.Cached)
 		return

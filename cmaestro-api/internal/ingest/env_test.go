@@ -287,3 +287,24 @@ func TestDeclaredGitHubConnectorMapsToTheBuiltInOne(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+func TestRestrictedEnvironments(t *testing.T) {
+	cfg := &projectconfig.Config{
+		Environments: map[string]projectconfig.Environment{"prod": {}, "staging": {}, "live": {Restricted: true}},
+		Env:          map[string]projectconfig.EnvVars{"staging": {}, "Production": {}},
+	}
+	manifests := Manifests("p", cfg)
+	manifests["me/shop/1"], manifests["me/shop/2"] = manifests["live"], manifests["staging"] // as previews get theirs
+	raw, err := EncodeManifests(manifests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"prod": true, "PROD": true, "production": true, "Production": true, "live": true, "staging": false, "me/shop/1": true, "me/shop/2": false} {
+		if got := RestrictedAlias(catalog.Alias{Name: name, Kind: catalog.AliasEnv}, catalog.Release{Env: raw}); got != want {
+			t.Errorf("%s: %t", name, got)
+		}
+	}
+	if !RestrictedAlias(catalog.Alias{Name: "v1", Kind: catalog.AliasTag}, catalog.Release{}) {
+		t.Error("a tag is not restricted")
+	}
+}

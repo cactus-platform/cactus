@@ -37,7 +37,8 @@ Functions are public by default. `visibility: project`, `private` or a list of c
 `scopes` say what a function may do on Cactus. Users, groups and roles say what people may do. See
 [access control](docs/access.md).
 
-Replies can be [cached](docs/cache.md), and functions can send [event streams and serve
+What calls did can be [watched](docs/observability.md): logs, traces, metrics, and the X-ray of one
+call. Replies can be [cached](docs/cache.md), and functions can send [event streams and serve
 WebSockets](docs/realtime.md). Timeouts, sizes and limits are [settings](docs/settings.md), for the
 platform or one project.
 

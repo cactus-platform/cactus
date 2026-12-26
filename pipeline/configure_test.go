@@ -174,7 +174,7 @@ func TestAScopeBeyondTheLimitIsAWarning(t *testing.T) {
 	for scopes, want := range map[string]string{
 		"[cactus.role.owner, cactus.v1.function.invoke@*]": "",
 		"cactus.v1.project.get@shop":                       "asks for cactus.v1.project.get@shop, which",
-		"cactus.role.owner@*":                              "and 14 more",
+		"cactus.role.owner@*":                              "and 15 more",
 	} {
 		out, err := p.Process(context.Background(), project, "shop", zipOf(t, map[string]string{
 			"cactus.yaml": "source: { root: src }\nfunctions: { plain: { scopes: " + yamlList(scopes) + " } }\n", "src/app.py": access1}))

@@ -4,12 +4,14 @@ import (
 	"cmaestro-api/internal/api/gateway"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/config"
+	"cmaestro-api/internal/history"
 	"cmaestro-api/internal/hooks"
 	"cmaestro-api/internal/ingest"
 	"cmaestro-api/internal/people"
 	"cmaestro-api/internal/replies"
 	"cmaestro-api/internal/sessions"
 	"cmaestro-api/internal/settings"
+	"cmaestro-api/internal/xray"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -73,6 +75,10 @@ type Services struct {
 	People people.People
 	// Settings are the numbers that can change while Cactus runs.
 	Settings *settings.Settings
+	// History keeps past calls, traces, logs and usage. Nil when none is configured.
+	History *history.ClickHouse
+	// Reports keeps the X-rays of debug calls.
+	Reports xray.Reports
 	// ProjectID finds a project by its name or id.
 	ProjectID func(ctx context.Context, name string) (string, error)
 
@@ -183,8 +189,8 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Settings: numbers.For,
 		// CMAESTRO_ENV_REFRESH, when set, wins over the setting env.refresh.
 		EnvRefresh: envRefresh(),
-		// Debug output is allowed everywhere except prod (prod needs an audited session).
-		AllowDebug: func(alias string) bool { return alias != "prod" },
+		// Environments that serve real users refuse debug calls.
+		Restricted: ingest.RestrictedAlias,
 		Record: func(r invoke.Record) {
 			log.Printf("invoke %s fn=%s alias=%s start=%s status=%d err=%q took=%s",
 				r.InvocationID, r.Function, r.Alias, r.Start, r.Status, r.ErrorCode, r.Duration)
@@ -213,6 +219,12 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		guard.Auth.Passes, guard.Auth.Functions, guard.Auth.TokenByID, guard.Auth.People = passes, invoker, tokenByID(conns.SQL), who
 	}
 
+	watch, err := newInsight(runtimeConfig.Insight, conns.Store, numbers, logs, pool, store)
+	if err != nil {
+		return nil, err
+	}
+	invoker.Observe = watch.collector.Observe
+
 	warmCtx, stop := context.WithCancel(context.Background())
 	go numbers.Maintain(warmCtx)
 	go func() {
@@ -224,10 +236,13 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		close: func() {
 			stop()
 			pool.Close()
+			watch.close()
 		},
 		Guard:      guard,
 		People:     who,
 		Settings:   numbers,
+		History:    watch.history,
+		Reports:    watch.reports,
 		ProjectID:  projectID(repos.Repository),
 		Catalog:    catalog.Catalog{Store: store},
 		Secrets:    secrets,

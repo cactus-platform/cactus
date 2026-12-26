@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/settings"
 )
@@ -14,6 +15,14 @@ type idle struct {
 	inst  Instance
 	since time.Time
 }
+
+// Reasons for a cold start.
+const (
+	WhyFirst   = "first call of this version, or since Cactus started"
+	WhyBusy    = "every instance was serving a call"
+	WhyExpired = "the idle instances had expired (pool.idle_ttl)"
+	WhyDied    = "the last instance had ended"
+)
 
 // Pool keeps idle instances per key (a function version) so repeat calls are
 // warm. Instances are never shared between concurrent invocations.
@@ -28,7 +37,9 @@ type Pool struct {
 	idle   map[string][]idle // oldest first
 	busy   map[string]int    // instances serving a call
 	warm   map[string]*warm
-	keep   map[string]Keep // from the last LaunchSpec of a key
+	keep   map[string]Keep   // from the last LaunchSpec of a key
+	past   map[string]string // why a key lost its last instance
+	live   sync.Map          // instance name -> Owner
 	closed bool
 	fills  sync.WaitGroup
 }
@@ -147,6 +158,9 @@ func (p *Pool) Acquire(ctx context.Context, key string, spec LaunchSpec) (Instan
 	p.mu.Lock()
 	p.remember(key, spec)
 	gone := p.sweep(key)
+	if spec.Seen != nil {
+		spec.Seen.Why = p.why(key, gone)
+	}
 	var inst Instance
 	if list := p.idle[key]; len(list) > 0 {
 		inst = list[len(list)-1].inst
@@ -156,10 +170,13 @@ func (p *Pool) Acquire(ctx context.Context, key string, spec LaunchSpec) (Instan
 	p.mu.Unlock()
 	closeAll(gone)
 	if inst != nil {
+		if spec.Seen != nil {
+			spec.Seen.Why = ""
+		}
 		return inst, StartWarm, nil
 	}
 
-	inst, err := p.Provider.Launch(ctx, spec)
+	inst, err := p.launch(ctx, spec)
 	if err != nil {
 		p.mu.Lock()
 		p.serving(key, -1)
@@ -167,6 +184,79 @@ func (p *Pool) Acquire(ctx context.Context, key string, spec LaunchSpec) (Instan
 		return nil, "", err
 	}
 	return inst, StartCold, nil
+}
+
+// launch starts an instance, and knows whose it is until it ends.
+func (p *Pool) launch(ctx context.Context, spec LaunchSpec) (Instance, error) {
+	name := spec.Instance
+	if name != "" {
+		cleanup := spec.Cleanup
+		spec.Cleanup = func() {
+			p.live.Delete(name)
+			if cleanup != nil {
+				cleanup()
+			}
+		}
+	}
+	inst, err := p.Provider.Launch(ctx, spec)
+	if err == nil && name != "" {
+		p.live.Store(name, spec.Owner)
+	}
+	return inst, err
+}
+
+// Live returns the containers or pods that run, by name.
+func (p *Pool) Live() map[string]Owner {
+	out := map[string]Owner{}
+	p.live.Range(func(k, v any) bool { out[k.(string)] = v.(Owner); return true })
+	return out
+}
+
+// Stats counts the instances that are idle, that serve a call, and that are asked
+// to be kept warm.
+func (p *Pool) Stats() (idle, busy, warm int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, l := range p.idle {
+		idle += len(l)
+	}
+	for _, n := range p.busy {
+		busy += n
+	}
+	for _, w := range p.warm {
+		warm += w.n
+	}
+	return idle, busy, warm
+}
+
+// why tells what a cold start of key is due to. gone are the instances that were
+// just swept. Callers hold mu.
+func (p *Pool) why(key string, gone []Instance) string {
+	for _, i := range gone {
+		if !i.Dead() {
+			return WhyExpired
+		}
+	}
+	switch {
+	case len(gone) > 0:
+		return WhyDied
+	case p.busy[key] > 0:
+		return WhyBusy
+	case p.past[key] != "":
+		return p.past[key]
+	}
+	return WhyFirst
+}
+
+// mostPast bounds how many keys past remembers.
+const mostPast = 4096
+
+// left notes why key has no idle instance any more. Callers hold mu.
+func (p *Pool) left(key, why string) {
+	if p.past == nil || len(p.past) >= mostPast {
+		p.past = map[string]string{}
+	}
+	p.past[key] = why
 }
 
 // Release returns an instance to the pool, or closes it when it is dead or the
@@ -179,7 +269,15 @@ func (p *Pool) Release(key string, inst Instance) {
 	// otherwise keep their idle instances forever: sweep every key.
 	var gone []Instance
 	for k := range p.idle {
-		gone = append(gone, p.sweep(k)...)
+		if old := p.sweep(k); len(old) > 0 {
+			gone = append(gone, old...)
+			if len(p.idle[k]) == 0 {
+				p.left(k, WhyExpired)
+			}
+		}
+	}
+	if dead {
+		p.left(key, WhyDied)
 	}
 	if dead || !p.add(key, inst) {
 		gone = append(gone, inst)
@@ -267,7 +365,7 @@ func (p *Pool) launchOne(key string, w *warm) bool {
 	p.mu.Unlock()
 
 	spec := newSpec()
-	inst, err := p.Provider.Launch(context.Background(), spec) // bounded by the provider's ready timeout
+	inst, err := p.launch(context.Background(), spec) // bounded by the provider's ready timeout
 
 	p.mu.Lock()
 	p.remember(key, spec)
@@ -294,10 +392,17 @@ func (p *Pool) launchOne(key string, w *warm) bool {
 
 // Invoke runs ev on a pooled instance and reports whether the start was cold.
 func (p *Pool) Invoke(ctx context.Context, key string, spec LaunchSpec, ev endpoint.Event) (endpoint.Result, StartKind, error) {
+	o := ev.Seen
+	o.Enter(telemetry.StageInstance)
+	spec.Seen = o
 	inst, kind, err := p.Acquire(ctx, key, spec)
 	if err != nil {
 		return endpoint.Result{}, "", err
 	}
+	if o != nil {
+		o.Age, o.Instance = time.Since(inst.Since()), inst.ID()
+	}
+	o.Enter(telemetry.StageHandler)
 	res, err := inst.Invoke(ctx, ev)
 	p.Release(key, inst)
 	return res, kind, err

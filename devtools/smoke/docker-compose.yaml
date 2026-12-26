@@ -27,6 +27,10 @@ services:
     # the docker daemon pushes here and only allows plain HTTP on localhost
     labels:
       portless.enable: "false"
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    environment: { CLICKHOUSE_USER: smoke, CLICKHOUSE_PASSWORD: smoke }
+    ports: ["18124:8123"]
   openbao:
     image: openbao/openbao:latest
     command: server -dev -dev-root-token-id=smoke -dev-listen-address=0.0.0.0:8200

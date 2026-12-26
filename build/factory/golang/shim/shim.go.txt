@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"runtime/debug"
+	"syscall"
 	"time"
 )
 
@@ -22,15 +24,15 @@ type request struct {
 	Params  map[string]string `json:"params"`
 	// Identity is the pass of the call: the proof of which function calls Cactus.
 	Identity string `json:"identity"`
-	Debug   bool              `json:"debug"`
-	Ping    bool              `json:"ping"`
+	Debug    bool   `json:"debug"`
+	Ping     bool   `json:"ping"`
 	// MaxResponse limits a response that is not streamed. Zero is the default.
 	MaxResponse int `json:"max_response"`
 	// Stream says that the response may be sent in parts, with these lines before
 	// the usual one: {"id", "stream": {"status", "header"}}, then any number of
 	// {"id", "chunk": "text"} or {"id", "chunk64": "..."}.
-	Stream  bool              `json:"stream"`
-	HTTP    *httpRequest      `json:"http"`
+	Stream bool         `json:"stream"`
+	HTTP   *httpRequest `json:"http"`
 	// Entry is "websocket" for a function that serves one. Message and Close are
 	// lines for the call of a stateful function.
 	Entry   string   `json:"entry"`
@@ -82,12 +84,32 @@ type failure struct {
 	Stack   string `json:"stack,omitempty"`
 }
 
+// usage is the processor time of a call, and the most memory that the process ever
+// had, in bytes.
+type usage struct {
+	CPUMS  float64 `json:"cpu_ms"`
+	Memory int64   `json:"memory"`
+}
+
+func used() usage {
+	var r syscall.Rusage
+	if syscall.Getrusage(syscall.RUSAGE_SELF, &r) != nil {
+		return usage{}
+	}
+	memory := int64(r.Maxrss)
+	if runtime.GOOS != "darwin" {
+		memory *= 1024
+	}
+	return usage{CPUMS: float64(r.Utime.Nano()+r.Stime.Nano()) / 1e6, Memory: memory}
+}
+
 type response struct {
 	ID        string          `json:"id"`
 	Status    int             `json:"status"`
 	Payload   json.RawMessage `json:"payload"`
 	Error     *failure        `json:"error"`
 	HandlerMS float64         `json:"handler_ms"`
+	Usage     usage           `json:"usage"`
 	HTTP      *httpResponse   `json:"http,omitempty"`
 	Session   json.RawMessage `json:"session,omitempty"`
 	Data      *[]byte         `json:"data,omitempty"` // of a binary message, instead of a payload
@@ -265,9 +287,11 @@ func main() {
 		if req.Message != nil || req.Close != nil {
 			continue // for a connection whose call is over
 		}
-		start := time.Now()
+		start, before := time.Now(), used()
 		res := handle(req, forceDebug)
 		res.HandlerMS = float64(time.Since(start).Microseconds()) / 1000
+		res.Usage = used()
+		res.Usage.CPUMS -= before.CPUMS
 		// Marks the end of this invocation's log lines.
 		fmt.Fprintf(os.Stderr, "\x1fcactus-done %s\n", req.ID)
 		send(res)

@@ -48,7 +48,7 @@ func (a *Authenticator) byPass(ctx context.Context, secret string) (*Principal, 
 	if err != nil {
 		return nil, err
 	}
-	out := &Principal{Name: id.String(), Subject: access.Subject{Function: fn}}
+	out := &Principal{Name: id.String(), Subject: access.Subject{Function: fn}, Pass: p}
 	if p.User == "" {
 		return out, nil
 	}
@@ -142,5 +142,5 @@ func (p *Principal) Caller() invoke.Caller {
 	if p == nil {
 		return invoke.Caller{}
 	}
-	return invoke.Caller{Subject: p.Subject, User: p.User}
+	return invoke.Caller{Subject: p.Subject, User: p.User, Invocation: p.Pass.Invocation, Trace: p.Pass.Trace, Debug: p.Pass.Debug}
 }

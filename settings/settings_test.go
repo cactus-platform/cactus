@@ -51,6 +51,28 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestLockedKeysNeedAnAdmin(t *testing.T) {
+	platform, project := Rows{}, Rows{}
+	project.Set(File, "telemetry.calls_keep", "24h")
+	if got := Resolve(platform, project).Get(TelemetryCallsKeep); got != 0 {
+		t.Fatalf("a project turned it on by itself: %d", got)
+	}
+	if problems, _ := CheckFile(map[string]string{"telemetry.calls_keep": "24h"}, platform, project); len(problems) != 1 {
+		t.Fatalf("the deploy says nothing: %v", problems)
+	}
+	platform.Set(Maximum, "telemetry.calls_keep", "12h")
+	if got := Resolve(platform, project).Duration(TelemetryCallsKeep); got != 12*time.Hour {
+		t.Fatalf("%s", got)
+	}
+	project.Set(File, "telemetry.calls_keep", "1h")
+	if problems, _ := CheckFile(map[string]string{"telemetry.calls_keep": "1h"}, platform, project); len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	if got := Resolve(platform, project).Duration(TelemetryCallsKeep); got != time.Hour {
+		t.Fatalf("%s", got)
+	}
+}
+
 func TestLayers(t *testing.T) {
 	platform, project := Rows{}, Rows{}
 	is := func(want int, from Layer) {

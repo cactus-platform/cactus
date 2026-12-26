@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 )
 
@@ -19,11 +20,15 @@ const (
 
 // LaunchSpec describes the instance to start.
 type LaunchSpec struct {
-	Name string   // for logs and metrics
-	Cmd  []string // process providers: command line
-	Dir  string
-	Env  []string
-	Logs io.Writer // receives stderr line by line, as it is produced
+	Name string // for logs and metrics
+	// Instance names the container or pod. Empty for a plain process.
+	Instance string
+	// Owner is whose instance it is, to tell what each uses.
+	Owner Owner
+	Cmd   []string // process providers: command line
+	Dir   string
+	Env   []string
+	Logs  io.Writer // receives stderr line by line, as it is produced
 	// EnvFunc, when set, returns extra KEY=VALUE variables for the process. It is
 	// called only when an instance is actually started (never for a warm reuse),
 	// and its values go into the process environment, not the command line.
@@ -44,7 +49,14 @@ type LaunchSpec struct {
 	// Cleanup runs once after the instance is closed or killed, for resources
 	// the process cannot release itself (e.g. a container left by a killed client).
 	Cleanup func()
+	// Exit, when set, tells why the instance ended by itself. It runs before Cleanup.
+	Exit func() string
+	// Seen, when set, takes how long the parts of the launch took.
+	Seen *telemetry.Observation
 }
+
+// Owner is the function that an instance runs.
+type Owner struct{ Project, Environment, Function string }
 
 // Keep are the limits of the idle instances of one key.
 type Keep struct {
@@ -60,6 +72,10 @@ type Instance interface {
 	Invoke(ctx context.Context, ev endpoint.Event) (endpoint.Result, error)
 	// InitTime is how long the function took to load.
 	InitTime() time.Duration
+	// Since is when the instance was started.
+	Since() time.Time
+	// ID names the container or pod, empty for a plain process.
+	ID() string
 	Dead() bool
 	Close() error
 }

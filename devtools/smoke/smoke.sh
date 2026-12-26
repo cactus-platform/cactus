@@ -15,6 +15,8 @@ API="$(portless get api.cactus-smoke)"
 S3="$(portless get seaweedfs.cactus-smoke)"
 BAO="$(portless get openbao.cactus-smoke)"
 GITHUB="$(portless get github.cactus-smoke)"
+HISTORY="$(portless get clickhouse.cactus-smoke)"
+METRICS="$(portless get metrics.cactus-smoke)"
 compose() { portless compose -f "$HERE/docker-compose.yaml" "$@"; }
 # another smoke test may hold the name: stop here rather than test against it
 if portless list 2>/dev/null | grep -qF "$API "; then
@@ -33,6 +35,7 @@ fail() { printf '\nSMOKE FAILED: %s\n' "$*" >&2; [ -f "$WORK/api.log" ] && { ech
 cleanup() {
   if [ -n "$GH_PID" ]; then kill "$GH_PID" 2>/dev/null || true; fi
   if [ -n "$API_PID" ]; then kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; fi
+  portless alias --remove metrics.cactus-smoke >/dev/null 2>&1 || true
   if [ "$KEEP" = 0 ]; then
     compose down -v >/dev/null 2>&1 || true
     # only the functions built for this test: a dev server may run others
@@ -58,6 +61,7 @@ wait_for store compose exec -T store redis-cli ping
 wait_for seaweedfs curl -sf -o /dev/null "$S3/"
 wait_for registry curl -sf "http://127.0.0.1:15000/v2/"
 wait_for openbao curl -sf "$BAO/v1/sys/health"
+wait_for clickhouse curl -sf "$HISTORY/ping"
 SECRET_VALUE="sk_smoke_$$_topsecret"
 # the secret is set through the API once the project exists (cactus env set)
 
@@ -74,6 +78,7 @@ log "building and starting the API"
   export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=15432 CMAESTRO_SQL_USER=smoke CMAESTRO_SQL_PASSWD=smoke
   export CMAESTRO_KEYVAL_ENDPOINT=127.0.0.1:16379 CMAESTRO_KEYVAL_USERNAME=smoke CMAESTRO_KEYVAL_PASSWORD=smoke
   export CMAESTRO_STORE_ENDPOINT=127.0.0.1:16380
+  export CMAESTRO_CLICKHOUSE_URL="$HISTORY" CMAESTRO_CLICKHOUSE_USER=smoke CMAESTRO_CLICKHOUSE_PASSWORD=smoke CMAESTRO_METRICS_ADDR=127.0.0.1:19090
   export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000
   export CMAESTRO_OPENBAO_ADDR="$BAO" CMAESTRO_ADMIN_TOKEN="$ADMIN" CMAESTRO_GITHUB_API="$GITHUB" CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
   export CMAESTRO_PASS_KEY="smoke-pass-key-$$-0123456789abcdef0123456789"
@@ -265,6 +270,53 @@ answer "{\"ok\":\"$K\"}" -H "X-Cactus-Token: $ONLY" "$ASKER/read?id=$KID"
 answer '{"refused":403}' -H "X-Cactus-Token: $ADMIN" "$ASKER/read?id=$TID" # not even for an admin
 if grep -qE 'cactp_|cact_[A-Za-z0-9_-]{20}' "$WORK/api.log"; then fail "a token or a pass is in the API's log"; fi
 echo "visibility, scopes, passes and acting for someone work"
+
+log "calls, traces, X-rays and metrics"
+# a project of its own with an environment that is not restricted, as prod is
+mkdir "$WORK/lab" && cp "$HERE/app/app.py" "$WORK/lab/"
+printf 'version: 1\nproject: lab\nenvironments:\n  dev: { branch: main }\n' >"$WORK/lab/cactus.yaml"
+LAB="$("$WORK/cactus" --api "$API" project create "smoke-lab-$$" 2>/dev/null)" || fail "project create"
+"$WORK/cactus" --api "$API" deploy "$WORK/lab" --project "$LAB" >"$WORK/lab.out" 2>&1 || { cat "$WORK/lab.out"; fail "deploy of the lab"; }
+debug_in() { curl -s -o /dev/null -D - -H "$AUTHH" -H 'X-Cactus-Debug: 1' "$API/run/$1/$2/hello?name=debug"; }
+TELEMETRY="$API/api/v1/telemetry"
+history() { curl -s -H "$AUTHH" "$TELEMETRY/$1"; }
+debug() { debug_in "$LAB" "$1"; }
+has() { grep -i "^$1:" >/dev/null; } # reads everything: with -q curl would fail, and pipefail with it
+[ "$(code "$API/run/$LAB/dev/hello")" = 200 ] || fail "the lab does not answer"
+# everything is off until someone asks: nothing was kept about the calls above
+[ "$(history "calls?project=$LAB")" = '{"data":[]}' ] || fail "calls were kept without being asked: $(history "calls?project=$LAB")"
+if debug dev | has x-cactus-xray; then fail "debug must be off by default"; fi
+for S in "telemetry.calls_keep 1h" "telemetry.logs_keep 1h" "telemetry.traces_sample 100" "telemetry.debug_keep 5m"; do
+  # shellcheck disable=SC2086 # a key and a value
+  "$WORK/cactus" --api "$API" settings set $S --project "$LAB" >/dev/null || fail "settings set $S"
+done
+HEADERS="$(debug dev)"
+for H in x-cactus-xray x-cactus-trace-id x-cactus-start server-timing; do
+  printf '%s' "$HEADERS" | has "$H" || fail "a debug call must have $H: $HEADERS"
+done
+"$WORK/cactus" --api "$API" settings set telemetry.debug_keep 5m --project "$REPO" >/dev/null || fail "settings set"
+if debug_in "$REPO" prod | has x-cactus-xray; then fail "prod is restricted and must refuse debug"; fi
+curl -s -o /dev/null -D "$WORK/anonymous" -H 'X-Cactus-Debug: 1' "$API/run/$LAB/dev/hello"
+if has x-cactus-xray <"$WORK/anonymous"; then fail "debug needs the right to read logs"; fi
+XRAY="$("$WORK/cactus" --api "$API" invoke --project "$LAB" --debug dev 'hello?name=xray' 2>&1)" || fail "cactus invoke --debug: $XRAY"
+printf '%s' "$XRAY" | grep -q 'handler' || fail "the X-ray has no steps: $XRAY"
+printf '%s\n' "$XRAY"
+CALL="$(printf '%s' "$HEADERS" | tr -d '\r' | awk 'tolower($1)=="x-cactus-invocation-id:"{print $2}')"
+for _ in $(seq 1 15); do history "calls?project=$LAB&invocation=$CALL" | grep -q "$CALL" && break; sleep 1; done
+history "calls?project=$LAB&invocation=$CALL" | grep -q '"function":"hello"' || fail "the call is not in the history"
+history "calls?project=$LAB&invocation=$CALL" | grep -q '"memory":[1-9]' || fail "the shim did not tell what the call used"
+"$WORK/cactus" --api "$API" settings set telemetry.usage_every 1s >/dev/null || fail "settings set telemetry.usage_every"
+for _ in $(seq 1 30); do history "usage?project=$LAB" | grep -q '"cpu_percent"' && break; sleep 1; done
+history "usage?project=$LAB" | grep -q '"cpu_percent"' || fail "no usage of the instances: $(history "usage?project=$LAB")"
+"$WORK/cactus" --api "$API" settings reset telemetry.usage_every >/dev/null
+"$WORK/cactus" --api "$API" logs --project "$LAB" --since 1h | grep 'saying hello' >/dev/null || fail "no past logs"
+history "traces/$CALL" | grep -q '"name":"handler"' || fail "the trace has no handler: $(history "traces/$CALL")"
+history "stats?project=$LAB" | grep -q '"function":"hello"' || fail "no sums: $(history "stats?project=$LAB")"
+[ "$(code "$TELEMETRY/calls?project=$LAB")" = 401 ] || fail "the history needs a token"
+if curl -sf "$HISTORY/" -H 'X-ClickHouse-User: smoke' -H 'X-ClickHouse-Key: smoke' --data-binary "SELECT * FROM cactus.calls FORMAT JSONEachRow" | grep 'name=debug' >/dev/null; then fail "a query string was stored"; fi
+portless alias metrics.cactus-smoke 19090 --force >/dev/null
+curl -sf "$METRICS/metrics" | grep 'cactus_calls_total{.*function="hello"' >/dev/null || fail "no metrics"
+echo "telemetry: off by default; then calls, traces, sums, X-rays and metrics; refused in prod and without a token"
 
 log "users, groups, roles and limits"
 cact() { "$WORK/cactus" --api "$API" "$@"; }

@@ -40,3 +40,23 @@ func TestStoreIsOptional(t *testing.T) {
 		t.Fatal("a timeout that cannot be read must stop the API")
 	}
 }
+
+func TestInsightIsOptional(t *testing.T) {
+	setRequired(t)
+	if rc, err := Load().ResolveRuntime(); err != nil || rc.Insight != (InsightRuntimeConfig{}) {
+		t.Fatalf("%+v %v", rc, err)
+	}
+	t.Setenv("CMAESTRO_CLICKHOUSE_URL", "http://clickhouse:8123")
+	if rc, err := Load().ResolveRuntime(); err != nil || rc.Insight.ClickHouse != "http://clickhouse:8123" {
+		t.Fatalf("%+v %v", rc, err)
+	}
+	t.Setenv("CMAESTRO_CLICKHOUSE_DATABASE", "a; DROP")
+	if _, err := Load().ResolveRuntime(); err == nil {
+		t.Fatal("the name of the database is part of the queries")
+	}
+	t.Setenv("CMAESTRO_CLICKHOUSE_DATABASE", "")
+	t.Setenv("CMAESTRO_OTLP_ENDPOINT", "collector:4318")
+	if _, err := Load().ResolveRuntime(); err == nil {
+		t.Fatal("an address needs a scheme")
+	}
+}

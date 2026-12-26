@@ -131,6 +131,7 @@ func (d *dialog) serve(w http.ResponseWriter, r *http.Request, set settings.Set)
 func (d *dialog) call(ctx context.Context, r *http.Request, in endpoint.SocketInput) (invoke.Response, error) {
 	in.Connection = d.ID
 	req := d.req
+	req.Connection = d.ID
 	req.Event = socketEvent(r, in)
 	d.numbers = d.Invoker.ReadSettings(ctx, req.Project)
 	req.Settings = d.numbers
@@ -296,6 +297,7 @@ func (h *Handler) serveStateful(w http.ResponseWriter, r *http.Request, req invo
 	defer cancel()
 	s := &held{Socket: c, open: func() error { return h.Sockets.accept(w, r, c, set) }}
 	req.Event = socketEvent(r, endpoint.SocketInput{Type: endpoint.SocketConnect, Connection: c.ID})
+	req.Connection = c.ID
 	req.Event.Socket = &leaving{held: s, grace: set.Duration(settings.CallTimeout), cancel: cancel}
 	resp, err := h.Invoker.Invoke(ctx, req)
 	if err != nil {

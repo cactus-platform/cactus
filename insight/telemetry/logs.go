@@ -2,7 +2,9 @@
 package telemetry
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -19,6 +21,7 @@ type LogLine struct {
 	Function    string    `json:"function"`
 	Version     crn.CRN   `json:"version"`
 	Invocation  string    `json:"invocation,omitempty"`
+	Level       string    `json:"level,omitempty"` // of a line that is JSON and has one
 	Message     string    `json:"message"`
 }
 
@@ -29,6 +32,9 @@ type Filter struct {
 	Function    string
 	Invocation  string
 	Contains    string
+	Level       string
+	Since       time.Time
+	Until       time.Time
 }
 
 // Match reports whether l passes the filter.
@@ -45,6 +51,9 @@ func (f Filter) Match(l LogLine) bool {
 	if f.Invocation != "" && f.Invocation != l.Invocation {
 		return false
 	}
+	if f.Level != "" && f.Level != l.Level || !f.Since.IsZero() && l.Time.Before(f.Since) || !f.Until.IsZero() && !l.Time.Before(f.Until) {
+		return false
+	}
 	return f.Contains == "" || strings.Contains(l.Message, f.Contains)
 }
 
@@ -56,6 +65,25 @@ type Subscription struct {
 	After uint64
 	// Backlog is how many recent matching lines to replay when After is zero.
 	Backlog int
+}
+
+// LevelOf reads the level of a structured line, such as {"level": "error", ...}.
+func LevelOf(message string) string {
+	if !strings.HasPrefix(message, "{") {
+		return ""
+	}
+	var l struct {
+		Level    string `json:"level"`
+		Severity string `json:"severity"`
+	}
+	if json.Unmarshal([]byte(message), &l) != nil {
+		return ""
+	}
+	level := strings.ToLower(cmp.Or(l.Level, l.Severity))
+	if level == "warn" {
+		level = "warning"
+	}
+	return level[:min(len(level), 16)]
 }
 
 // Bus distributes log lines. The in-memory Bus serves one process; a Kafka

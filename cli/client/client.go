@@ -183,6 +183,7 @@ func (c *Client) Bind(ctx context.Context, id, provider, owner, name string) err
 type Reply struct {
 	Status       int
 	InvocationID string
+	Xray         bool // a debug call whose X-ray can be read
 }
 
 // Invoke calls a function through the gateway. alias may be "prod", a tag, or
@@ -209,7 +210,7 @@ func (c *Client) Invoke(ctx context.Context, project, alias, method, path string
 		return Reply{}, err
 	}
 	defer resp.Body.Close()
-	r := Reply{Status: resp.StatusCode, InvocationID: resp.Header.Get("X-Cactus-Invocation-Id")}
+	r := Reply{Status: resp.StatusCode, InvocationID: resp.Header.Get("X-Cactus-Invocation-Id"), Xray: resp.Header.Get("X-Cactus-Xray") != ""}
 	if _, err := io.Copy(out, resp.Body); err != nil {
 		return r, fmt.Errorf("the reply is not complete: %w", err)
 	}
@@ -218,24 +219,26 @@ func (c *Client) Invoke(ctx context.Context, project, alias, method, path string
 
 // LogLine is one line of function output.
 type LogLine struct {
-	Seq        uint64    `json:"seq"`
-	Time       time.Time `json:"time"`
-	Project    string    `json:"project"`
-	Function   string    `json:"function"`
-	Version    string    `json:"version"`
-	Invocation string    `json:"invocation"`
-	Message    string    `json:"message"`
+	Seq         uint64    `json:"seq"`
+	Time        time.Time `json:"time"`
+	Project     string    `json:"project"`
+	Environment string    `json:"environment"`
+	Function    string    `json:"function"`
+	Version     string    `json:"version"`
+	Invocation  string    `json:"invocation"`
+	Level       string    `json:"level,omitempty"`
+	Message     string    `json:"message"`
 }
 
 // LogFilter selects log lines.
 type LogFilter struct {
-	Project, Function, Invocation, Contains string
-	Backlog                                 int
+	Project, Environment, Function, Invocation, Contains, Level string
+	Backlog                                                     int
 }
 
 func (f LogFilter) query() string {
 	q := url.Values{}
-	for k, v := range map[string]string{"project": f.Project, "function": f.Function, "invocation": f.Invocation, "contains": f.Contains} {
+	for k, v := range map[string]string{"project": f.Project, "environment": f.Environment, "level": f.Level, "function": f.Function, "invocation": f.Invocation, "contains": f.Contains} {
 		if v != "" {
 			q.Set(k, v)
 		}

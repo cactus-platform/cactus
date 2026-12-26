@@ -169,3 +169,34 @@ func TestCancelClosesChannelAndUnsubscribes(t *testing.T) {
 		t.Fatalf("subscribers = %d", n)
 	}
 }
+
+func TestProjectsDoNotPushOutEachOther(t *testing.T) {
+	m := &Memory{History: 3, Projects: 2}
+	quiet, loud, third := crn.New(crn.ServiceProject, "", crn.Nil, crn.TypeProject), crn.New(crn.ServiceProject, "", crn.Nil, crn.TypeProject), crn.New(crn.ServiceProject, "", crn.Nil, crn.TypeProject)
+	read := func(p crn.CRN) (out string) {
+		lines, _ := m.Recent(context.Background(), Filter{Project: p}, 10)
+		for _, l := range lines {
+			out += l.Message
+		}
+		return out
+	}
+	m.Publish(LogLine{Project: quiet, Message: "q"})
+	for _, s := range []string{"1", "2", "3", "4", "5"} {
+		m.Publish(LogLine{Project: loud, Message: s})
+	}
+	if read(quiet) != "q" || read(loud) != "345" || read(crn.CRN{}) != "q345" {
+		t.Fatalf("%q %q %q", read(quiet), read(loud), read(crn.CRN{}))
+	}
+	m.Publish(LogLine{Project: third, Message: "t"})
+	if read(quiet) != "" || read(loud) != "345" || read(third) != "t" {
+		t.Fatal("the project that was silent for longest has to go")
+	}
+}
+
+func TestLevelOf(t *testing.T) {
+	for line, want := range map[string]string{`{"level":"ERROR","message":"x"}`: "error", `{"severity":"warn"}`: "warning", `{"a":1}`: "", `{oops`: "", `level=error`: ""} {
+		if got := LevelOf(line); got != want {
+			t.Errorf("%s: %q", line, got)
+		}
+	}
+}

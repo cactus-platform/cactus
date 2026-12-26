@@ -35,7 +35,11 @@ type Pass struct {
 	Function    string `json:"f"`
 	User        string `json:"u,omitempty"` // whom the call is made for, as the API refers to them
 	Invocation  string `json:"i"`
-	Expires     int64  `json:"x"` // Unix seconds
+	// Trace is the first invocation of the calls that led to this one, without
+	// dashes. It is empty when that is Invocation itself.
+	Trace   string `json:"t,omitempty"`
+	Debug   bool   `json:"d,omitempty"` // calls made with it get an X-ray too
+	Expires int64  `json:"x"`           // Unix seconds
 }
 
 // Keys sign and check passes. Previous stays valid for checking only, so that

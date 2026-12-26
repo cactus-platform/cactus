@@ -374,6 +374,7 @@ function crash(error) {
 
 async function answer(declared, event) {
   const start = performance.now();
+  const cpu = process.cpuUsage();
   globalThis[PASS] = event.identity;
   let reply;
   let broken = false;
@@ -389,12 +390,12 @@ async function answer(declared, event) {
       ? serveSocket(declared, event, call.context)
       : call.run().then((result) => encode(result, declared.raw === true, event));
     const fields = await Promise.race([work, failure]);
-    reply = `${JSON.stringify({ id: event.id, ...fields, error: null, handler_ms: elapsed(start) })}\n`;
+    reply = `${JSON.stringify({ id: event.id, ...fields, error: null, handler_ms: elapsed(start), usage: usage(cpu) })}\n`;
   } catch (e) {
     let error = { code: "handler_error", message: "function raised an exception" };
     if (DEBUG || event.debug) error = { ...error, message: String(e?.message ?? e), stack: inspect(e) };
     log(e);
-    reply = `${JSON.stringify({ id: event.id, status: 500, payload: null, error, handler_ms: elapsed(start) })}\n`;
+    reply = `${JSON.stringify({ id: event.id, status: 500, payload: null, error, handler_ms: elapsed(start), usage: usage(cpu) })}\n`;
   }
   crashed = null;
   globalThis[PASS] = undefined;
@@ -404,6 +405,13 @@ async function answer(declared, event) {
   write(OUT, reply);
   // After an error nothing was waiting for, the state of the process is unknown.
   if (broken) process.exit(1);
+}
+
+// usage is the processor time since a call began, and the most memory that the
+// process ever had, in bytes.
+function usage(since) {
+  const { user, system } = process.cpuUsage(since);
+  return { cpu_ms: (user + system) / 1000, memory: process.resourceUsage().maxRSS * 1024 };
 }
 
 const elapsed = (since) => Math.round((performance.now() - since) * 1000) / 1000;

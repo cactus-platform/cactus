@@ -1,0 +1,101 @@
+{{- if .Values.clickhouse.enabled }}
+{{- $fn := include "cactus.fullname" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-clickhouse
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "clickhouse") | nindent 4 }}
+spec:
+  selector:
+    {{- include "cactus.selector" (dict "root" . "component" "clickhouse") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8123
+      targetPort: http
+---
+# It holds the output of functions: only the API may reach it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fn }}-clickhouse
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "clickhouse") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "clickhouse") | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              cactus.dev/clickhouse-client: "true"
+      ports:
+        - port: 8123
+          protocol: TCP
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fn }}-clickhouse
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "clickhouse") | nindent 4 }}
+spec:
+  serviceName: {{ $fn }}-clickhouse
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "clickhouse") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cactus.selector" (dict "root" . "component" "clickhouse") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: clickhouse
+          image: {{ .Values.clickhouse.image }}
+          env:
+            - name: CLICKHOUSE_USER
+              value: cactus
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ include "cactus.credentials" . }}, key: clickhouse-password }
+          ports:
+            - name: http
+              containerPort: 8123
+          readinessProbe:
+            httpGet: { path: /ping, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /ping, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.clickhouse.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/clickhouse
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- include "cactus.storageClass" . | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ .Values.clickhouse.persistence.size }}
+{{- end }}

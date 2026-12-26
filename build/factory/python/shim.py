@@ -5,7 +5,10 @@ redirected to stderr so print() shows up as logs):
   in : {"id": "...", "payload": {...}, "headers": {...}, "params": {...}, "debug": false}
        params are the path parameters of the route; they are passed to the function
        as arguments and win over a payload key of the same name.
-  out: {"id": "...", "status": 200, "payload": ..., "error": null, "handler_ms": 1.2}
+  out: {"id": "...", "status": 200, "payload": ..., "error": null, "handler_ms": 1.2,
+        "usage": {"cpu_ms": 0.9, "memory": 23068672}}
+       usage is the processor time of the call, and the most memory that the process
+       ever had, in bytes.
 A first line {"ready": true, "init_ms": 12.3} is written once the function is loaded.
 HTTP events also carry "http": {"method", "path", "query", ...}. When "raw" is
 set, the function's parameter annotated Request receives a cactuskit.Request.
@@ -34,6 +37,7 @@ import importlib
 import inspect
 import json
 import os
+import resource
 import sys
 import threading
 import time
@@ -41,6 +45,7 @@ import traceback
 
 # Made once: json.dumps with options makes an encoder for every call.
 encode_reply = json.JSONEncoder(default=str).encode
+RSS_UNIT = 1 if sys.platform == "darwin" else 1024  # what ru_maxrss counts in
 DEBUG = os.environ.get("CACTUS_DEBUG") == "1"
 # Tells cactuskit what this shim runs: it refuses to load a function whose
 # middlewares would be skipped.
@@ -678,7 +683,7 @@ def main():
         if "message" in ev or "close" in ev:
             continue  # for a connection whose call is over
         hand_over(ev.get("identity"))
-        start = time.perf_counter()
+        start, cpu = time.perf_counter(), time.process_time()
         try:
             fields = sockets.invoke(ev) if sockets is not None else answer(fn, chain, ev, out)
             res = fields
@@ -691,6 +696,7 @@ def main():
                 traceback.print_exc(file=sys.stderr)
             res = {"id": ev.get("id"), "status": 500, "payload": None, "error": err}
         res["handler_ms"] = round((time.perf_counter() - start) * 1000, 3)
+        res["usage"] = {"cpu_ms": round((time.process_time() - cpu) * 1000, 3), "memory": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * RSS_UNIT}
         hand_over(None)
         # Marks the end of this invocation's log lines, so the platform can
         # attribute every line before the result is read (stdout and stderr are

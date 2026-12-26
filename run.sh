@@ -3,6 +3,7 @@
 # https://api.cactus.localhost (portless).
 #
 #   ./run.sh          start everything and run the API (Ctrl-C stops the API)
+#   ./run.sh --history  the same, with ClickHouse to keep past calls and logs
 #   ./run.sh down     stop the backing services, keeping their data
 #   ./run.sh reset    stop them and DELETE their data
 #
@@ -26,9 +27,10 @@ wait_for() { # name, command...
 
 case "${1:-up}" in
   up) ;;
-  down) compose down; exit 0 ;;
-  reset) compose down -v; rm -rf "$STATE"; exit 0 ;;
-  help | -h | --help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  --history) COMPOSE_PROFILES=history; export COMPOSE_PROFILES ;;
+  down) compose --profile history down; exit 0 ;;
+  reset) compose --profile history down -v; rm -rf "$STATE"; exit 0 ;;
+  help | -h | --help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) die "unknown command '$1' (try ./run.sh help)" ;;
 esac
 
@@ -55,6 +57,7 @@ published() { compose port "$1" "$2" | awk -F: '{print $NF}'; }
 unalias() {
   portless alias --remove seaweedfs.cactus >/dev/null 2>&1 || true
   portless alias --remove openbao.cactus >/dev/null 2>&1 || true
+  [ -z "${COMPOSE_PROFILES:-}" ] || portless alias --remove clickhouse.cactus >/dev/null 2>&1 || true
 }
 trap unalias EXIT
 portless alias seaweedfs.cactus "$(published seaweedfs 8333)" --force >/dev/null
@@ -66,6 +69,13 @@ wait_for store compose exec -T store redis-cli ping
 wait_for seaweedfs curl -sf -o /dev/null "http://127.0.0.1:$(published seaweedfs 8333)/healthz"
 wait_for registry curl -sf "http://127.0.0.1:5001/v2/"
 wait_for openbao curl -sf "$BAO/v1/sys/health" # reached through portless: fails if its proxy is down
+
+if [ -n "${COMPOSE_PROFILES:-}" ]; then
+  HISTORY="$(portless get clickhouse.cactus)"
+  portless alias clickhouse.cactus "$(published clickhouse 8123)" --force >/dev/null
+  wait_for clickhouse curl -sf "$HISTORY/ping"
+  export CMAESTRO_CLICKHOUSE_URL="$HISTORY" CMAESTRO_CLICKHOUSE_USER=cactus CMAESTRO_CLICKHOUSE_PASSWORD=cactus
+fi
 
 log "publishing the runtime base image"
 docker build -q -t "$BASE_IMAGE" "$ROOT/cmaestro-registry/dockerfiles/python3.12/base" >/dev/null

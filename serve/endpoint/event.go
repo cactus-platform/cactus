@@ -6,6 +6,8 @@ package endpoint
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/cactus-platform/cactus/insight/telemetry"
 )
 
 // Entry kinds.
@@ -41,6 +43,9 @@ type Event struct {
 	Stream Stream `json:"-"`
 	// Socket, when set, is the connection that the call serves.
 	Socket Socket `json:"-"`
+	// Seen, when set, takes the measurements of the call. Only the goroutine that
+	// runs the call writes to it.
+	Seen *telemetry.Observation `json:"-"`
 }
 
 // Stream receives a reply while a function writes it. An error ends the call.

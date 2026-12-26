@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
@@ -36,7 +37,46 @@ func Manifests(project string, cfg *projectconfig.Config) map[string]envconn.Man
 		}
 		out[env] = m
 	}
+	for env := range cfg.Environments {
+		if Restricted(env) || cfg.Environments[env].Restricted {
+			m, ok := out[env]
+			if !ok {
+				m = envconn.Manifest{Project: project, Env: env}
+			}
+			m.Restricted = true
+			out[env] = m
+		}
+	}
+	for env, m := range out { // one that has variables, and is not declared otherwise
+		if Restricted(env) {
+			m.Restricted = true
+			out[env] = m
+		}
+	}
 	return out
+}
+
+// Restricted reports whether the name alone says that an environment serves real
+// users.
+func Restricted(environment string) bool {
+	return strings.EqualFold(environment, "prod") || strings.EqualFold(environment, "production")
+}
+
+// RestrictedAlias reports whether debug calls are refused for what alias serves.
+// Tags always are: they keep serving what production once did. Previews are when
+// they run with the variables of a restricted environment.
+func RestrictedAlias(alias catalog.Alias, release catalog.Release) bool {
+	if Restricted(alias.Name) || alias.Kind == catalog.AliasTag {
+		return true
+	}
+	if len(release.Env) == 0 {
+		return false
+	}
+	var all map[string]envconn.Manifest
+	if err := json.Unmarshal(release.Env, &all); err != nil {
+		return true // when in doubt
+	}
+	return all[alias.Name].Restricted || Restricted(all[alias.Name].Env)
 }
 
 // EncodeManifests serializes manifests for storage on a release.

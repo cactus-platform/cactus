@@ -84,7 +84,7 @@ func PodRun(image string, o PodOptions) LaunchSpec {
 		return nil
 	}
 	return LaunchSpec{
-		Name: image,
+		Name: image, Instance: name,
 		Cmd:  kubectl("attach", "-i", "-q", "-c", "fn", "pod/"+name),
 		Ping: true,
 		Before: func(ctx context.Context, env []string) error {
@@ -105,6 +105,16 @@ func PodRun(image string, o PodOptions) LaunchSpec {
 				return err
 			}
 			return run(ctx, nil, "wait", "--for=condition=Ready", "pod/"+name, fmt.Sprintf("--timeout=%ds", int(o.ReadyTimeout.Seconds())))
+		},
+		Exit: func() string {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			argv := kubectl("get", "pod/"+name, "-o", "jsonpath={.status.containerStatuses[0].state.terminated.reason} ({.status.containerStatuses[0].state.terminated.exitCode})")
+			out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
+			if reason := strings.TrimSpace(string(out)); err == nil && reason != "()" {
+				return reason // such as OOMKilled (137)
+			}
+			return ""
 		},
 		Cleanup: func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

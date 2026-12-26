@@ -9,12 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/build/lookup"
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/sandbox"
+	"github.com/cactus-platform/cactus/settings"
 )
 
 type fakeAliases map[string]catalog.Release
@@ -103,6 +105,17 @@ type fixture struct {
 	versions *fakeVersions
 	records  []Record
 	project  crn.CRN
+	caller   Caller
+}
+
+// allowDebug makes a debug call possible: the environment is not restricted, the
+// setting is on, and the caller may read logs.
+func allowDebug(f *fixture) {
+	f.inv.Restricted = func(catalog.Alias, catalog.Release) bool { return false }
+	f.inv.Settings = func(context.Context, string) (settings.Set, error) {
+		return settings.Set{}.With(settings.TelemetryDebugKeep, int64(time.Minute)), nil
+	}
+	f.caller.Subject.Person = &access.Person{Name: "ada", Grants: []access.Grant{{Actions: access.NewActions(access.LogRead), On: access.Anywhere}}}
 }
 
 func newFixture(targets ...endpoint.Target) *fixture {
@@ -123,7 +136,7 @@ func newFixture(targets ...endpoint.Target) *fixture {
 }
 
 func (f *fixture) do(method, path string, ev endpoint.Event) Response {
-	r, err := f.inv.Invoke(context.Background(), Request{Project: f.project, Alias: "prod", Method: method, Path: path, Event: ev})
+	r, err := f.inv.Invoke(context.Background(), Request{Project: f.project, Alias: "prod", Method: method, Path: path, Event: ev, Caller: f.caller})
 	if err != nil {
 		panic(err)
 	}
@@ -194,7 +207,7 @@ func TestDebugOnlyWhenPolicyAllows(t *testing.T) {
 	if f.runner.events[0].Debug || r.Result.Error.Stack != "" {
 		t.Fatalf("debug must be refused by default: %+v %+v", f.runner.events[0], r.Result.Error)
 	}
-	f.inv.AllowDebug = func(alias string) bool { return alias == "prod" }
+	allowDebug(f)
 	f.runner.result = endpoint.Result{Status: 500, Error: &endpoint.Error{Code: "handler_error", Message: "m", Stack: "trace"}}
 	r = f.do("GET", "/a", endpoint.Event{Debug: true})
 	if !f.runner.events[1].Debug || r.Result.Error.Stack != "trace" {
@@ -322,7 +335,7 @@ func TestEnvIsResolvedOncePerInstanceAndSecretsAreRedacted(t *testing.T) {
 	f := newFixture(target("A.x", "a", "GET", "/", lookup.Resources{}))
 	env := &fakeEnv{names: []string{"DB_URL"}, vars: Vars{Env: map[string]string{"DB_URL": "postgres://u:hunter2@h"}, Secrets: []string{"postgres://u:hunter2@h"}}}
 	f.inv.Env = env
-	f.inv.AllowDebug = func(string) bool { return true }
+	allowDebug(f)
 	bus := &telemetry.Memory{}
 	f.inv.Logs = bus
 	f.runner.startEnv = true

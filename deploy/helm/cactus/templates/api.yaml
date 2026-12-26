@@ -28,6 +28,7 @@ spec:
         cactus.dev/builder-client: "true"
         cactus.dev/platform-client: "true"
         cactus.dev/store-client: "true"
+        cactus.dev/clickhouse-client: "true"
     spec:
       serviceAccountName: {{ $fn }}-api
       {{- with .Values.api.imagePullSecrets }}
@@ -47,6 +48,10 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            {{- if .Values.telemetry.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.telemetry.metrics.port }}
+            {{- end }}
           envFrom:
             {{- if or .Values.openbao.enabled .Values.openbao.external.existingSecret }}
             # With the bundled OpenBao this Secret appears when the bootstrap Job has initialized it:
@@ -103,6 +108,40 @@ spec:
             - name: CMAESTRO_STORE_PASSWORD
               valueFrom:
                 secretKeyRef: { name: {{ .Values.store.external.existingSecret }}, key: {{ .Values.store.external.passwordKey }} }
+            {{- end }}
+            {{- with include "cactus.clickhouse.url" . }}
+            - name: CMAESTRO_CLICKHOUSE_URL
+              value: {{ . | quote }}
+            - name: CMAESTRO_CLICKHOUSE_DATABASE
+              value: {{ $.Values.clickhouse.database | quote }}
+            {{- if $.Values.clickhouse.enabled }}
+            - name: CMAESTRO_CLICKHOUSE_USER
+              value: cactus
+            - name: CMAESTRO_CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ $cred }}, key: clickhouse-password }
+            {{- else }}
+            - name: CMAESTRO_CLICKHOUSE_USER
+              value: {{ $.Values.clickhouse.external.user | quote }}
+            {{- with $.Values.clickhouse.external.existingSecret }}
+            - name: CMAESTRO_CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ . }}, key: {{ $.Values.clickhouse.external.passwordKey }} }
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.telemetry.metrics.enabled }}
+            - name: CMAESTRO_METRICS_ADDR
+              value: ":{{ .Values.telemetry.metrics.port }}"
+            {{- end }}
+            {{- with .Values.telemetry.otlp.endpoint }}
+            - name: CMAESTRO_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.telemetry.otlp.existingSecret }}
+            - name: CMAESTRO_OTLP_HEADERS
+              valueFrom:
+                secretKeyRef: { name: {{ . }}, key: headers }
             {{- end }}
             - name: CMAESTRO_ARTIFACT_ENDPOINT
               value: {{ include "cactus.s3.endpoint" . | quote }}

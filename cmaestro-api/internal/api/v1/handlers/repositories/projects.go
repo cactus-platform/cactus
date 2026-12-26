@@ -54,13 +54,17 @@ type Projects struct {
 	}
 	Instances interface{ RetireProject(project crn.CRN) }
 	People    people.People
-	Settings  interface {
-		Forget(ctx context.Context, project string) error
-	}
+	Settings  forgetter
+	// History is what is kept about calls. Optional.
+	History forgetter
+}
+
+type forgetter interface {
+	Forget(ctx context.Context, project string) error
 }
 
 func newProjects(app *bootstrap.App) *Projects {
-	return &Projects{
+	p := &Projects{
 		Repositories: app.Services.Repository,
 		Records:      app.Repositories.Project,
 		Ingest:       app.Services.Ingest,
@@ -71,6 +75,10 @@ func newProjects(app *bootstrap.App) *Projects {
 		People:       app.Services.People,
 		Settings:     app.Services.Settings,
 	}
+	if app.Services.History != nil {
+		p.History = app.Services.History
+	}
+	return p
 }
 
 func fail(w http.ResponseWriter, status int, code, msg string) {
@@ -244,6 +252,11 @@ func (h *Projects) Delete(w http.ResponseWriter, r *http.Request) {
 	if h.Settings != nil {
 		if err := h.Settings.Forget(r.Context(), id.String()); err != nil {
 			log.Printf("projects: %s: forgetting its settings: %v", id, err)
+		}
+	}
+	if h.History != nil {
+		if err := h.History.Forget(r.Context(), id.String()); err != nil {
+			log.Printf("projects: %s: forgetting its calls and logs, which expire by themselves: %v", id, err)
 		}
 	}
 	if h.People.Store != nil {

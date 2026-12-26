@@ -1,0 +1,32 @@
+{{- if .Values.telemetry.metrics.enabled }}
+{{- $fn := include "cactus.fullname" . }}
+# A Service of its own, so that exposing the API never exposes the metrics.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-metrics
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "metrics") | nindent 4 }}
+spec:
+  selector:
+    {{- include "cactus.selector" (dict "root" . "component" "api") | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.telemetry.metrics.port }}
+      targetPort: metrics
+{{- if .Values.telemetry.metrics.serviceMonitor }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $fn }}
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "metrics") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "metrics") | nindent 6 }}
+  endpoints:
+    - port: metrics
+{{- end }}
+{{- end }}
