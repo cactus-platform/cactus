@@ -106,8 +106,10 @@ func TestSpansFormATree(t *testing.T) {
 func TestObservingNeverWaits(t *testing.T) {
 	block := make(chan struct{})
 	c := &Collector{
-		Switches: func(context.Context, string) (Switches, error) { return Switches{Calls: time.Hour, Logs: time.Hour}, nil },
-		History:  func(context.Context, Batch) error { <-block; return errors.New("down") },
+		Switches: func(context.Context, string) (Switches, error) {
+			return Switches{Calls: time.Hour, Logs: time.Hour}, nil
+		},
+		History: func(context.Context, Batch) error { <-block; return errors.New("down") },
 	}
 	c.Start()
 	o := observation(project(), Switches{Calls: time.Hour})
