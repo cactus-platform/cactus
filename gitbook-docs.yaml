@@ -1,0 +1,24 @@
+$schema: https://api.gitbook.com/gitbook-docs.yaml
+version: 1
+site:
+  title: Cactus
+  structure:
+    - type: space
+      key: space-guides
+      title: Guides
+      path: guides
+      default: true
+      content:
+        directory: ./docs
+    - type: space
+      key: space-self-hosting
+      title: Self-hosting
+      path: self-hosting
+      content:
+        directory: ./deploy/helm/cactus
+    - type: space
+      key: space-demos
+      title: Demo projects
+      path: demos
+      content:
+        directory: ./sandbox/demo
