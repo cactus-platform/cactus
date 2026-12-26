@@ -65,7 +65,7 @@ spec:
         - name: redis
           image: {{ .Values.store.image }}
           # The password comes through standard input, so it is in no command line. volatile-lru
-          # evicts cached replies only: nothing else has an expiry.
+          # evicts cached replies and X-rays only: nothing else has an expiry.
           command: ["/bin/sh", "-c"]
           args:
             - |

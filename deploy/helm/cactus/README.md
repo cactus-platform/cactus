@@ -65,10 +65,20 @@ postgres: { enabled: false, external: { host: db.example.com, existingSecret: pg
 redis:    { enabled: false, external: { endpoint: redis.example.com:6379 } }
 store:    { enabled: false, external: { endpoint: store.example.com:6379, existingSecret: my-store } }
 seaweedfs: { enabled: false, external: { endpoint: https://s3.example.com, existingSecret: s3 } } # keys accessKey, secretKey
+clickhouse: { external: { url: "http://clickhouse.example.com:8123", user: cactus, existingSecret: ch } } # optional, as is the bundled one
 openbao:  { enabled: false, external: { existingSecret: bao } }   # CMAESTRO_OPENBAO_ADDR / _TOKEN / _MOUNT
 registry: { enabled: false, external: { endpoint: localhost:30500 } }
 builder:  { enabled: false, external: { dockerHost: "tcp://builder:2375" } }
 ```
+
+## Watching calls
+
+`clickhouse.enabled=true` installs ClickHouse, which keeps past calls, traces, logs and usage.
+`telemetry.metrics.enabled=true` serves metrics for Prometheus on a Service of their own.
+`telemetry.otlp.endpoint` also sends traces to an OpenTelemetry collector. All are off by default, and
+nothing about a call is kept before an admin turns on the telemetry settings: see
+[docs/observability.md](../../../docs/observability.md). `telemetry.usage_every` needs the cluster's
+metrics-server.
 
 ## Credentials
 

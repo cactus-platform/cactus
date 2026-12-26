@@ -32,6 +32,13 @@ jobs:
         with:
           repository: qerdinger/cactuskit
           path: .cactuskit
+      # The tests of the history need a real ClickHouse, and are skipped without it.
+      - if: matrix.module == 'cmaestro-api'
+        run: |
+          docker run -d -p 127.0.0.1:8123:8123 -e CLICKHOUSE_PASSWORD=test clickhouse/clickhouse-server:25.8
+          for _ in $(seq 1 60); do curl -sf http://127.0.0.1:8123/ping && break; sleep 1; done
+          echo "CACTUS_TEST_CLICKHOUSE=http://127.0.0.1:8123" >>"$GITHUB_ENV"
+          echo "CACTUS_TEST_CLICKHOUSE_PASSWORD=test" >>"$GITHUB_ENV"
       - run: go vet ./... && go test ./...
         working-directory: ${{ matrix.module }}
         env:

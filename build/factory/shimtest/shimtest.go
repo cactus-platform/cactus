@@ -81,6 +81,16 @@ func (s *session) read() map[string]any {
 	return line
 }
 
+// usage checks that a reply tells what the call cost.
+func (s *session) usage(reply map[string]any) {
+	s.t.Helper()
+	u, _ := reply["usage"].(map[string]any)
+	cpu, ok := u["cpu_ms"].(float64)
+	if memory, _ := u["memory"].(float64); !ok || cpu < 0 || memory < 1<<20 || memory > 1<<32 {
+		s.t.Errorf("usage: %v", reply["usage"])
+	}
+}
+
 func (s *session) send(event string) map[string]any {
 	s.t.Helper()
 	if _, err := io.WriteString(s.in, event+"\n"); err != nil {
@@ -123,7 +133,9 @@ func want(t *testing.T, res map[string]any, id string, status int, payload strin
 func Run(t *testing.T, command Command) {
 	t.Run("input", func(t *testing.T) {
 		s := start(t, command(t, "greet"))
-		want(t, s.send(`{"id":"1","payload":{"name":"ada"}}`), "1", 200, `{"hello":"ada"}`)
+		first := s.send(`{"id":"1","payload":{"name":"ada"}}`)
+		want(t, first, "1", 200, `{"hello":"ada"}`)
+		s.usage(first)
 		want(t, s.send(`{"id":"2","payload":{"name":"body"},"params":{"name":"path"}}`), "2", 200, `{"hello":"path"}`)
 		want(t, s.send(`{"id":"3","payload":{"name":"é😀"},"future_field":{"a":1}}`), "3", 200, `{"hello":"é😀"}`)
 		// U+2028 ends a line for some readers, but not in this protocol.

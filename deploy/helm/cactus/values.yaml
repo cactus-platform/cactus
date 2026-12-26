@@ -13,7 +13,7 @@ publicUrl: ""
 
 # Credentials are generated on first install and kept across upgrades. To bring your own,
 # create a Secret with the keys admin-token, pass-key, postgres-password, store-password,
-# s3-access-key and s3-secret-key, and name it here.
+# clickhouse-password (when clickhouse.enabled), s3-access-key and s3-secret-key, and name it here.
 credentials:
   existingSecret: ""
 
@@ -86,6 +86,31 @@ store: # a second Redis: cached replies, WebSocket sessions and a copy of the se
     endpoint: "" # host:port
     existingSecret: "" # Secret holding the password, if there is one
     passwordKey: password
+
+# Keeps past calls, traces, logs and usage. Off by default; and even with it, nothing is
+# kept before an admin turns on the telemetry settings (docs/observability.md).
+clickhouse:
+  enabled: false
+  image: clickhouse/clickhouse-server:25.8
+  database: cactus
+  persistence: { size: 50Gi }
+  resources:
+    requests: { cpu: 250m, memory: 1Gi }
+    limits: { memory: 4Gi } # ClickHouse uses at most 90% of it
+  external: # used when enabled: false and url is set
+    url: "" # http(s)://host:8123
+    user: ""
+    existingSecret: "" # Secret holding the password, if there is one
+    passwordKey: password
+
+telemetry:
+  metrics: # for Prometheus, on a port of its own, which has no authentication
+    enabled: false
+    port: 9090
+    serviceMonitor: false # needs the Prometheus operator
+  otlp: # sends traces to any OpenTelemetry collector as well
+    endpoint: "" # http(s)://host:4318
+    existingSecret: "" # Secret with the key "headers": name=value,name=value
 
 seaweedfs: # S3 storage for source archives and for the registry
   enabled: true

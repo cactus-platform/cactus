@@ -304,6 +304,12 @@ printf '%s\n' "$XRAY"
 CALL="$(printf '%s' "$HEADERS" | tr -d '\r' | awk 'tolower($1)=="x-cactus-invocation-id:"{print $2}')"
 for _ in $(seq 1 15); do history "calls?project=$LAB&invocation=$CALL" | grep -q "$CALL" && break; sleep 1; done
 history "calls?project=$LAB&invocation=$CALL" | grep -q '"function":"hello"' || fail "the call is not in the history"
+history "calls?project=$LAB&invocation=$CALL" | grep -q '"memory":[1-9]' || fail "the shim did not tell what the call used"
+"$WORK/cactus" --api "$API" settings set telemetry.usage_every 1s >/dev/null || fail "settings set telemetry.usage_every"
+for _ in $(seq 1 30); do history "usage?project=$LAB" | grep -q '"cpu_percent"' && break; sleep 1; done
+history "usage?project=$LAB" | grep -q '"cpu_percent"' || fail "no usage of the instances: $(history "usage?project=$LAB")"
+"$WORK/cactus" --api "$API" settings reset telemetry.usage_every >/dev/null
+"$WORK/cactus" --api "$API" logs --project "$LAB" --since 1h | grep 'saying hello' >/dev/null || fail "no past logs"
 history "traces/$CALL" | grep -q '"name":"handler"' || fail "the trace has no handler: $(history "traces/$CALL")"
 history "stats?project=$LAB" | grep -q '"function":"hello"' || fail "no sums: $(history "stats?project=$LAB")"
 [ "$(code "$TELEMETRY/calls?project=$LAB")" = 401 ] || fail "the history needs a token"

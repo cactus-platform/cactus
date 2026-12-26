@@ -61,6 +61,12 @@ helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version | replace 
 {{- else -}}{{ required "store.external.endpoint is required when store.enabled=false" .Values.store.external.endpoint }}{{- end -}}
 {{- end -}}
 
+{{/* empty when no history is kept */}}
+{{- define "cactus.clickhouse.url" -}}
+{{- if .Values.clickhouse.enabled -}}http://{{ include "cactus.fullname" . }}-clickhouse:8123
+{{- else -}}{{ .Values.clickhouse.external.url }}{{- end -}}
+{{- end -}}
+
 {{- define "cactus.s3.endpoint" -}}
 {{- if .Values.seaweedfs.enabled -}}http://{{ include "cactus.fullname" . }}-seaweedfs-s3:8333
 {{- else -}}{{ required "seaweedfs.external.endpoint is required when seaweedfs.enabled=false" .Values.seaweedfs.external.endpoint }}{{- end -}}

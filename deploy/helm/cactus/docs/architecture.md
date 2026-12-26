@@ -189,6 +189,8 @@ forwards to the registry Service.
 |---|---|
 | `credentials.yaml` | Secret `<release>-credentials` (skipped with `credentials.existingSecret`) |
 | `api.yaml` | ServiceAccount, Deployment (1 replica, `Recreate`), Service, Ingress (optional) |
+| `clickhouse.yaml` | only with `clickhouse.enabled`: Service, StatefulSet and NetworkPolicy: only the API may reach it |
+| `metrics.yaml` | only with `telemetry.metrics.enabled`: a Service for Prometheus, and a ServiceMonitor if asked |
 | `store.yaml` | Service, Deployment without a volume and NetworkPolicy: only the API may reach it |
 | `postgres.yaml` `redis.yaml` `seaweedfs.yaml` | Service + StatefulSet with a volume claim template each (Redis also a ConfigMap) |
 | `openbao.yaml` | ConfigMap (config + policy), Service, NetworkPolicy, StatefulSet with the unsealer sidecar |
@@ -216,6 +218,9 @@ if it does not contain "cactus"). Selector labels are `app.kubernetes.io/{name,i
 | `postgres.external.*` | | `host`, `port`, `existingSecret`, `passwordKey` |
 | `redis.external.endpoint` | | `host:port` |
 | `store.memory` / `.timeout` | `512mb` / `250ms` | size of the store of cached replies, sessions and settings; how long one operation may take |
+| `clickhouse.enabled` / `.external.url` | `false` / | ClickHouse for past calls, traces and logs: the bundled one, or your own |
+| `telemetry.metrics.enabled` / `.port` | `false` / `9090` | metrics for Prometheus, on a port without authentication |
+| `telemetry.otlp.endpoint` | | an OpenTelemetry collector that gets the traces as well |
 | `store.external.endpoint` / `.existingSecret` | | `host:port` of a Redis with `maxmemory-policy volatile-lru`, and its password |
 | `seaweedfs.external.*` | | `endpoint`, `existingSecret`, `accessKeyKey`, `secretKeyKey` |
 | `openbao.autoUnseal` | `true` | keep the unseal key in a Secret and unseal on restart |

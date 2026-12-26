@@ -44,6 +44,28 @@
         "timeout": { "type": "string", "pattern": "^[0-9]+(ms|s)$" }
       }
     },
+    "clickhouse": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "database": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "external": { "type": "object", "properties": { "url": { "type": "string", "pattern": "^(https?://.+)?$" } } }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "properties": {
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+            "serviceMonitor": { "type": "boolean" }
+          }
+        },
+        "otlp": { "type": "object", "properties": { "endpoint": { "type": "string", "pattern": "^(https?://.+)?$" } } }
+      }
+    },
     "registry": {
       "type": "object",
       "properties": {
