@@ -141,6 +141,7 @@ type procInstance struct {
 	lines   chan []byte
 	init    time.Duration
 	since   time.Time
+	id      string
 	exit    func() string
 
 	current atomic.Value // string: id of the running invocation
@@ -211,7 +212,7 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 		return nil, fmt.Errorf("sandbox: start %s: %w", spec.Name, err)
 	}
 
-	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan []byte, 16), done: make(chan string, 16), onClean: spec.Cleanup, since: time.Now(), exit: spec.Exit}
+	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan []byte, 16), done: make(chan string, 16), onClean: spec.Cleanup, since: time.Now(), id: spec.Instance, exit: spec.Exit}
 	inst.current.Store("")
 	go func() { // real-time logs: forward stderr line by line
 		sc := bufio.NewScanner(stderr)
@@ -285,6 +286,8 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 func (i *procInstance) InitTime() time.Duration { return i.init }
 
 func (i *procInstance) Since() time.Time { return i.since }
+
+func (i *procInstance) ID() string { return i.id }
 
 // reapGrace is how long a process that closed its output may take to exit.
 const reapGrace = 500 * time.Millisecond

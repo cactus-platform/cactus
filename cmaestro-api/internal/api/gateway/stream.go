@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cactus-platform/cactus/insight/telemetry"
 )
 
 // stream sends a reply while a function writes it.
@@ -55,6 +57,9 @@ func (s *stream) Open(ctx context.Context, status int, header map[string][]strin
 	}
 	return nil
 }
+
+// Explain implements invoke.Explainer.
+func (s *stream) Explain(o *telemetry.Observation) { explain(s.w.Header(), o) }
 
 // Write implements endpoint.Stream.
 func (s *stream) Write(part []byte, more bool) error {

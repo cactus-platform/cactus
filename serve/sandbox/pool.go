@@ -39,6 +39,7 @@ type Pool struct {
 	warm   map[string]*warm
 	keep   map[string]Keep   // from the last LaunchSpec of a key
 	past   map[string]string // why a key lost its last instance
+	live   sync.Map          // instance name -> Owner
 	closed bool
 	fills  sync.WaitGroup
 }
@@ -175,7 +176,7 @@ func (p *Pool) Acquire(ctx context.Context, key string, spec LaunchSpec) (Instan
 		return inst, StartWarm, nil
 	}
 
-	inst, err := p.Provider.Launch(ctx, spec)
+	inst, err := p.launch(ctx, spec)
 	if err != nil {
 		p.mu.Lock()
 		p.serving(key, -1)
@@ -183,6 +184,49 @@ func (p *Pool) Acquire(ctx context.Context, key string, spec LaunchSpec) (Instan
 		return nil, "", err
 	}
 	return inst, StartCold, nil
+}
+
+// launch starts an instance, and knows whose it is until it ends.
+func (p *Pool) launch(ctx context.Context, spec LaunchSpec) (Instance, error) {
+	name := spec.Instance
+	if name != "" {
+		cleanup := spec.Cleanup
+		spec.Cleanup = func() {
+			p.live.Delete(name)
+			if cleanup != nil {
+				cleanup()
+			}
+		}
+	}
+	inst, err := p.Provider.Launch(ctx, spec)
+	if err == nil && name != "" {
+		p.live.Store(name, spec.Owner)
+	}
+	return inst, err
+}
+
+// Live returns the containers or pods that run, by name.
+func (p *Pool) Live() map[string]Owner {
+	out := map[string]Owner{}
+	p.live.Range(func(k, v any) bool { out[k.(string)] = v.(Owner); return true })
+	return out
+}
+
+// Stats counts the instances that are idle, that serve a call, and that are asked
+// to be kept warm.
+func (p *Pool) Stats() (idle, busy, warm int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, l := range p.idle {
+		idle += len(l)
+	}
+	for _, n := range p.busy {
+		busy += n
+	}
+	for _, w := range p.warm {
+		warm += w.n
+	}
+	return idle, busy, warm
 }
 
 // why tells what a cold start of key is due to. gone are the instances that were
@@ -321,7 +365,7 @@ func (p *Pool) launchOne(key string, w *warm) bool {
 	p.mu.Unlock()
 
 	spec := newSpec()
-	inst, err := p.Provider.Launch(context.Background(), spec) // bounded by the provider's ready timeout
+	inst, err := p.launch(context.Background(), spec) // bounded by the provider's ready timeout
 
 	p.mu.Lock()
 	p.remember(key, spec)
@@ -356,7 +400,7 @@ func (p *Pool) Invoke(ctx context.Context, key string, spec LaunchSpec, ev endpo
 		return endpoint.Result{}, "", err
 	}
 	if o != nil {
-		o.Age = time.Since(inst.Since())
+		o.Age, o.Instance = time.Since(inst.Since()), inst.ID()
 	}
 	o.Enter(telemetry.StageHandler)
 	res, err := inst.Invoke(ctx, ev)

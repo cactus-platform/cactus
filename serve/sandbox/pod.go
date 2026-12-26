@@ -84,7 +84,7 @@ func PodRun(image string, o PodOptions) LaunchSpec {
 		return nil
 	}
 	return LaunchSpec{
-		Name: image,
+		Name: image, Instance: name,
 		Cmd:  kubectl("attach", "-i", "-q", "-c", "fn", "pod/"+name),
 		Ping: true,
 		Before: func(ctx context.Context, env []string) error {

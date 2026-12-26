@@ -35,6 +35,7 @@ const (
 	FunctionGet       Action = "cactus.v1.function.get"
 	FunctionInvoke    Action = "cactus.v1.function.invoke"
 	LogRead           Action = "cactus.v1.log.read"
+	TelemetryRead     Action = "cactus.v1.telemetry.read"
 )
 
 // PlatformAdmin covers users, groups, tokens, role assignments and limits. It is
@@ -48,7 +49,7 @@ var (
 	}
 	deploying = []Action{ProjectUpdate, ProjectDeploy, VariableSet, VariableDelete}
 	owning    = []Action{ProjectDelete, BindingSet, EnvironmentRetire}
-	scopable  = slices.Concat(reading, deploying, owning, []Action{ProjectCreate, FunctionInvoke, LogRead})
+	scopable  = slices.Concat(reading, deploying, owning, []Action{ProjectCreate, FunctionInvoke, LogRead, TelemetryRead})
 )
 
 // partial are the actions on a project that access to a part of it is enough
@@ -70,7 +71,7 @@ func NewActions(list ...Action) Actions {
 // Changes reports whether a does more than read or invoke. A Function may only
 // do such an action for a person.
 func (a Action) Changes() bool {
-	return !slices.Contains(reading, a) && a != FunctionInvoke && a != LogRead
+	return !slices.Contains(reading, a) && a != FunctionInvoke && a != LogRead && a != TelemetryRead
 }
 
 const (
@@ -82,9 +83,9 @@ const (
 var roles = map[string]Actions{
 	"viewer":    NewActions(reading...),
 	"invoker":   NewActions(FunctionInvoke),
-	"logReader": NewActions(LogRead),
-	"deployer":  NewActions(slices.Concat(reading, deploying, []Action{FunctionInvoke, LogRead})...),
-	"owner":     NewActions(slices.Concat(reading, deploying, owning, []Action{FunctionInvoke, LogRead})...),
+	"logReader": NewActions(LogRead, TelemetryRead),
+	"deployer":  NewActions(slices.Concat(reading, deploying, []Action{FunctionInvoke, LogRead, TelemetryRead})...),
+	"owner":     NewActions(slices.Concat(reading, deploying, owning, []Action{FunctionInvoke, LogRead, TelemetryRead})...),
 }
 
 // Role returns the actions of a built-in role such as "viewer".

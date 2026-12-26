@@ -145,7 +145,7 @@ var tables = []string{
 		invocation UUID, trace String, parent String, connection String,
 		time DateTime64(6, 'UTC'), project UUID, environment LowCardinality(String), function LowCardinality(String),
 		version String, release String, method LowCardinality(String), route LowCardinality(String), caller LowCardinality(String),
-		start LowCardinality(String), why LowCardinality(String), failed LowCardinality(String),
+		start LowCardinality(String), why LowCardinality(String), container String, failed LowCardinality(String),
 		status UInt16, error_code LowCardinality(String), exit String,
 		total_us Int64, instance_us Int64, handler_us Int64, first_byte_us Int64, bytes_in Int64, bytes_out Int64, cpu_us Int64, memory Int64,
 		expires DateTime('UTC'),

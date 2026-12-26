@@ -31,7 +31,8 @@ type Call struct {
 	Caller      string    `json:"caller"`
 	Start       string    `json:"start"`
 	Why         string    `json:"why"`
-	Failed      string    `json:"failed"` // the stage where a call ended that reached no function
+	Container   string    `json:"container"` // or pod
+	Failed      string    `json:"failed"`    // the stage where a call ended that reached no function
 	Status      int       `json:"status"`
 	ErrorCode   string    `json:"error_code"`
 	Exit        string    `json:"exit"`
@@ -400,7 +401,7 @@ func (o *Observation) call() Call {
 	out := Call{
 		Invocation: o.Invocation, Trace: o.Trace, Parent: o.Parent, Connection: o.Connection, Time: o.Started.UTC(),
 		Project: o.Project.ID.String(), Environment: o.Environment, Function: o.Function, Version: id(o.Version), Release: id(o.Release),
-		Method: o.Method, Route: o.Route, Caller: o.Caller, Start: o.Start, Why: o.Why, Status: o.Status, ErrorCode: o.ErrorCode, Exit: o.Exit,
+		Method: o.Method, Route: o.Route, Caller: o.Caller, Start: o.Start, Why: o.Why, Container: o.Instance, Status: o.Status, ErrorCode: o.ErrorCode, Exit: o.Exit,
 		Total: o.Total.Microseconds(), Instance: o.Steps[StageInstance].Took.Microseconds(), Handler: o.Steps[StageHandler].Took.Microseconds(),
 		FirstByte: o.FirstByte.Microseconds(), BytesIn: o.BytesIn, BytesOut: o.BytesOut, CPU: o.CPU.Microseconds(), Memory: o.Memory,
 	}

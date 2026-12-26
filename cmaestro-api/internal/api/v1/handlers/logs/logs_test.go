@@ -2,6 +2,7 @@ package logs
 
 import (
 	"bufio"
+	"cmaestro-api/internal/history"
 	"cmaestro-api/internal/ingest"
 	"context"
 	"encoding/json"
@@ -206,5 +207,32 @@ func TestRightsAreAskedOnWhatTheFilterSelects(t *testing.T) {
 		if got := resource(httptest.NewRequest("GET", "/"+query, nil)).String(); got != want {
 			t.Errorf("%s: %s", query, got)
 		}
+	}
+}
+
+type kept []history.Line
+
+func (k kept) Lines(context.Context, history.Filter) ([]history.Line, error) { return k, nil }
+
+// The history and the bus share the lines that were just written.
+func TestLinesAreNotRepeated(t *testing.T) {
+	bus := &telemetry.Memory{}
+	project := uuid.New()
+	now := time.Now()
+	bus.Publish(telemetry.LogLine{Time: now, Project: ingest.ProjectCRN(project), Message: "both"})
+	bus.Publish(telemetry.LogLine{Time: now.Add(time.Second), Project: ingest.ProjectCRN(project), Message: "new"})
+	h := &Handler{Bus: bus, History: kept{{Seq: 1, Time: now.Add(-time.Hour), Message: "before a restart"}, {Seq: 1, Time: now.Truncate(time.Microsecond), Message: "both"}}}
+	w := httptest.NewRecorder()
+	h.Lines(w, httptest.NewRequest("GET", "/?since=2h&project="+project.String(), nil))
+	var out struct{ Data []telemetry.LogLine }
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range out.Data {
+		got = append(got, l.Message)
+	}
+	if strings.Join(got, ",") != "before a restart,both,new" {
+		t.Errorf("%v", got)
 	}
 }

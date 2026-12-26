@@ -144,7 +144,7 @@ func near(invocation string, p params) (string, error) {
 	return "time >= fromUnixTimestamp64Micro({from:Int64}, 'UTC') AND time < fromUnixTimestamp64Micro({to:Int64}, 'UTC')", nil
 }
 
-const callColumns = "toString(invocation) AS invocation, trace, parent, connection, time, toString(project) AS project, environment, function, version, release, method, route, caller, start, why, failed, status, error_code, exit, total_us, instance_us, handler_us, first_byte_us, bytes_in, bytes_out, cpu_us, memory"
+const callColumns = "toString(invocation) AS invocation, trace, parent, connection, time, toString(project) AS project, environment, function, version, release, method, route, caller, start, why, container, failed, status, error_code, exit, total_us, instance_us, handler_us, first_byte_us, bytes_in, bytes_out, cpu_us, memory"
 
 // Calls returns the last calls that match, newest first.
 func (c *ClickHouse) Calls(ctx context.Context, f Filter) ([]telemetry.Call, error) {
@@ -230,4 +230,12 @@ func (c *ClickHouse) Usage(ctx context.Context, f Filter) ([]UsageRow, error) {
 	f.Level, f.Contains, f.Outcome = "", "", ""
 	where, p := f.where()
 	return query[UsageRow](ctx, c, "SELECT time, toString(project) AS project, environment, function, instance, cpu_percent, memory FROM (SELECT * FROM "+c.database()+".usage WHERE "+where+" ORDER BY time DESC LIMIT "+strconv.Itoa(f.Limit)+") ORDER BY time DESC", p)
+}
+
+// When reads a time, or how long ago it was.
+func When(s string, now time.Time) (time.Time, error) {
+	if d, err := time.ParseDuration(s); err == nil && d >= 0 {
+		return now.Add(-d), nil
+	}
+	return time.Parse(time.RFC3339, s)
 }

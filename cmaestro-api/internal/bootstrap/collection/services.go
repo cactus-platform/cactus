@@ -4,12 +4,14 @@ import (
 	"cmaestro-api/internal/api/gateway"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/config"
+	"cmaestro-api/internal/history"
 	"cmaestro-api/internal/hooks"
 	"cmaestro-api/internal/ingest"
 	"cmaestro-api/internal/people"
 	"cmaestro-api/internal/replies"
 	"cmaestro-api/internal/sessions"
 	"cmaestro-api/internal/settings"
+	"cmaestro-api/internal/xray"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -73,6 +75,10 @@ type Services struct {
 	People people.People
 	// Settings are the numbers that can change while Cactus runs.
 	Settings *settings.Settings
+	// History keeps past calls, traces, logs and usage. Nil when none is configured.
+	History *history.ClickHouse
+	// Reports keeps the X-rays of debug calls.
+	Reports xray.Reports
 	// ProjectID finds a project by its name or id.
 	ProjectID func(ctx context.Context, name string) (string, error)
 
@@ -213,6 +219,12 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		guard.Auth.Passes, guard.Auth.Functions, guard.Auth.TokenByID, guard.Auth.People = passes, invoker, tokenByID(conns.SQL), who
 	}
 
+	watch, err := newInsight(runtimeConfig.Insight, conns.Store, numbers, logs, pool, store)
+	if err != nil {
+		return nil, err
+	}
+	invoker.Observe = watch.collector.Observe
+
 	warmCtx, stop := context.WithCancel(context.Background())
 	go numbers.Maintain(warmCtx)
 	go func() {
@@ -224,10 +236,13 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		close: func() {
 			stop()
 			pool.Close()
+			watch.close()
 		},
 		Guard:      guard,
 		People:     who,
 		Settings:   numbers,
+		History:    watch.history,
+		Reports:    watch.reports,
 		ProjectID:  projectID(repos.Repository),
 		Catalog:    catalog.Catalog{Store: store},
 		Secrets:    secrets,

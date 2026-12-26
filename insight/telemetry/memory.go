@@ -24,6 +24,8 @@ type Memory struct {
 	// Buffer is each subscriber's channel size (default 256).
 	Buffer int
 	Now    func() time.Time
+	// Tap gets every line, with its number and time. It must not wait. Optional.
+	Tap func(LogLine)
 
 	mu      sync.Mutex
 	seq     uint64
@@ -118,6 +120,9 @@ func (m *Memory) Publish(l LogLine) {
 		}
 	}
 	m.retain(l)
+	if m.Tap != nil {
+		m.Tap(l)
+	}
 	for s := range m.subs {
 		if !s.filter.Match(l) {
 			continue

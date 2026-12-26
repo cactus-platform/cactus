@@ -3,7 +3,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +16,51 @@ type RuntimeConfig struct {
 	SQL      SQLRuntimeConfig
 	KeyVal   KeyValRuntimeConfig
 	Store    StoreRuntimeConfig
+	Insight  InsightRuntimeConfig
 }
+
+// InsightRuntimeConfig is where telemetry goes. Every part is optional, and being
+// here does not turn anything on: that is what the telemetry settings are for.
+type InsightRuntimeConfig struct {
+	// ClickHouse keeps the history of calls, traces, logs and usage.
+	ClickHouse     string // http(s)://host:8123
+	Database       string
+	Writer, Reader InsightUser
+	// OTLP receives traces: the address of a collector, without /v1/traces.
+	OTLP        string
+	OTLPHeaders string // name=value,name=value
+	// Metrics is the address on which Prometheus reads metrics, such as :9090. It
+	// has no authentication, so it is not the port of the API.
+	Metrics string
+}
+
+// InsightUser is an account of ClickHouse.
+type InsightUser struct{ Name, Password string }
+
+func insight() (InsightRuntimeConfig, error) {
+	env := func(name string) string { return strings.TrimSpace(os.Getenv(name)) }
+	c := InsightRuntimeConfig{
+		ClickHouse: env("CMAESTRO_CLICKHOUSE_URL"), Database: env("CMAESTRO_CLICKHOUSE_DATABASE"),
+		Writer: InsightUser{env("CMAESTRO_CLICKHOUSE_USER"), os.Getenv("CMAESTRO_CLICKHOUSE_PASSWORD")},
+		Reader: InsightUser{env("CMAESTRO_CLICKHOUSE_READER"), os.Getenv("CMAESTRO_CLICKHOUSE_READER_PASSWORD")},
+		OTLP:   env("CMAESTRO_OTLP_ENDPOINT"), OTLPHeaders: env("CMAESTRO_OTLP_HEADERS"), Metrics: env("CMAESTRO_METRICS_ADDR"),
+	}
+	for name, v := range map[string]string{"CMAESTRO_CLICKHOUSE_URL": c.ClickHouse, "CMAESTRO_OTLP_ENDPOINT": c.OTLP} {
+		if v == "" {
+			continue
+		}
+		if u, err := url.Parse(v); err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
+			return c, fmt.Errorf("%s must be an address such as http://host:port", name)
+		}
+	}
+	if c.Database != "" && !databaseNames.MatchString(c.Database) {
+		return c, fmt.Errorf("CMAESTRO_CLICKHOUSE_DATABASE %q may only have letters, digits and _", c.Database)
+	}
+	return c, nil
+}
+
+// databaseNames are those that need no quotes: the name is part of the queries.
+var databaseNames = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // StoreRuntimeConfig is the Redis of cached replies, sessions and settings. It is
 // optional: without it nothing is cached, settings are read from the database,
@@ -121,8 +167,14 @@ func (c *StaticConfig) ResolveRuntime() (*RuntimeConfig, error) {
 		}
 	}
 
+	telemetry, err := insight()
+	if err != nil {
+		return nil, err
+	}
+
 	return &RuntimeConfig{
-		Store: store,
+		Store:   store,
+		Insight: telemetry,
 		Artifact: ArtifactRuntimeConfig{
 			Endpoint:   artifactEndpoint,
 			AccessKey:  artifactAccessKey,

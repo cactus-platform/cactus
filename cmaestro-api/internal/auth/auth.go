@@ -44,7 +44,7 @@ var scopeActions = map[Scope]access.Actions{
 		access.VariableList, access.VariableGet, access.VariableSet, access.VariableDelete,
 		access.FunctionList, access.FunctionGet,
 	),
-	ScopeLogs:   access.NewActions(access.LogRead),
+	ScopeLogs:   access.NewActions(access.LogRead, access.TelemetryRead),
 	ScopeInvoke: access.NewActions(access.FunctionInvoke),
 }
 

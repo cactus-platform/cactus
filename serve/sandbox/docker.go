@@ -59,7 +59,7 @@ func DockerRun(image string, o DockerOptions) LaunchSpec {
 	}
 	args = append(args, image)
 	return LaunchSpec{
-		Name:    image,
+		Name: image, Instance: name,
 		Cmd:     append([]string{bin}, args...),
 		Cleanup: func() { _ = exec.Command(bin, "rm", "-f", name).Run() },
 	}

@@ -32,6 +32,7 @@ func (f *fakeInstance) Invoke(context.Context, endpoint.Event) (endpoint.Result,
 }
 func (f *fakeInstance) InitTime() time.Duration { return 0 }
 func (f *fakeInstance) Since() time.Time        { return time.Time{} }
+func (f *fakeInstance) ID() string              { return "" }
 func (f *fakeInstance) Dead() bool              { f.mu.Lock(); defer f.mu.Unlock(); return f.dead }
 func (f *fakeInstance) die()                    { f.mu.Lock(); defer f.mu.Unlock(); f.dead = true }
 func (f *fakeInstance) Close() error {

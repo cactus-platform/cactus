@@ -219,6 +219,9 @@ func (i *Invoker) serve(ctx context.Context, req Request, o *telemetry.Observati
 	d, err := i.decide(ctx, req, alias, target)
 	if o != nil {
 		o.Decision = d.Reason
+		if p := req.Caller.Subject.Person; o.Debug && p != nil && p.Name != "" {
+			o.Decision = strings.ReplaceAll(d.Reason, p.Name, "the caller") // an X-ray does not tell who called
+		}
 	}
 	switch {
 	case err != nil:
@@ -456,6 +459,7 @@ func (i *Invoker) instance(ctx context.Context, project crn.CRN, alias string, t
 		if taken.Swap(true) {
 			_, spec = i.Launch(target, envNames)
 		}
+		spec.Owner = sandbox.Owner{Project: project.ID.String(), Environment: alias, Function: target.Spec.Name}
 		spec.Keep = &sandbox.Keep{MaxIdle: set.Int(settings.PoolMaxIdle), IdleTTL: set.Duration(settings.PoolIdleTTL)}
 		if i.Env != nil {
 			spec.EnvFunc = func(ctx context.Context) ([]string, error) {

@@ -278,7 +278,8 @@ address they get in `CACTUS_API`.
 | `function.list` | x | | | x | x | `GET /functions` |
 | `function.get` | x | | | x | x | `GET /functions/{project}/{env}/{function}` |
 | `function.invoke` | | x | | x | x | `/run/...` and `/call/...` |
-| `log.read` | | | x | x | x | `GET /logs`, and `GET /logs/lines` without a stream |
+| `log.read` | | | x | x | x | `GET /logs`, `GET /logs/lines` without a stream, debug calls and `GET /telemetry/xray` |
+| `telemetry.read` | | | x | x | x | the calls, traces, sums and usage under `GET /telemetry` |
 
 - `project.create` is for the whole platform: the role `creator` gives it. A user who creates a project
   becomes its owner. To let a function create projects, name the action in its scopes and in the limit
@@ -296,7 +297,7 @@ They keep their exact behaviour, through roles that cannot be assigned to anyone
 |---|---|
 | `admin` | everything |
 | `deploy` | all project, binding, environment and variable actions above, except `project.delete` |
-| `logs` | `log.read` |
+| `logs` | `log.read`, `telemetry.read` |
 | `invoke` | `function.invoke`. It does nothing today, so tokens that already have it gain access to protected functions. |
 
 A project-restricted token stays restricted, and still cannot list projects. An unrestricted one sees
