@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cactus-platform/cactus/build/lookup"
+	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/sandbox"
 )
@@ -33,5 +34,32 @@ func BenchmarkInvoke(b *testing.B) {
 		if r, err := inv.Invoke(context.Background(), req); err != nil || r.Result.Status != 200 {
 			b.Fatal(r, err)
 		}
+	}
+}
+
+// BenchmarkInvokeObserved is the same with telemetry wired but every switch off,
+// which is how Cactus runs by default.
+func BenchmarkInvokeObserved(b *testing.B) {
+	inv, req := benchCall()
+	inv.Observe = func(o *telemetry.Observation) {
+		if !o.Switches.Off() {
+			b.Fatal("a switch is on")
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if r, err := inv.Invoke(context.Background(), req); err != nil || r.Result.Status != 200 {
+			b.Fatal(r, err)
+		}
+	}
+}
+
+func TestObservingAllocatesNothing(t *testing.T) {
+	inv, req := benchCall()
+	run := func() { _, _ = inv.Invoke(context.Background(), req) }
+	plain := testing.AllocsPerRun(2000, run)
+	inv.Observe = func(*telemetry.Observation) {}
+	if with := testing.AllocsPerRun(2000, run); with > plain {
+		t.Errorf("observing a call takes %v allocations, without it %v", with, plain)
 	}
 }

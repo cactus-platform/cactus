@@ -103,7 +103,7 @@ func TestCacheKeepsRequestsApart(t *testing.T) {
 	calls(1, "payload", func() { f.get(endpoint.Event{Payload: json.RawMessage(`{"a":1}`)}) })
 	calls(1, "HEAD", func() { f.do("HEAD", "/f", lang("fr")) })
 	calls(2, "POST", func() { f.do("POST", "/f", lang("fr")); f.do("POST", "/f", lang("fr")) })
-	f.inv.AllowDebug = func(string) bool { return true }
+	allowDebug(f)
 	calls(1, "debug", func() { ev := lang("fr"); ev.Debug = true; f.get(ev) })
 
 	ev := f.runner.events[0]

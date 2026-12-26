@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 )
 
@@ -44,6 +45,10 @@ type LaunchSpec struct {
 	// Cleanup runs once after the instance is closed or killed, for resources
 	// the process cannot release itself (e.g. a container left by a killed client).
 	Cleanup func()
+	// Exit, when set, tells why the instance ended by itself. It runs before Cleanup.
+	Exit func() string
+	// Seen, when set, takes how long the parts of the launch took.
+	Seen *telemetry.Observation
 }
 
 // Keep are the limits of the idle instances of one key.
@@ -60,6 +65,8 @@ type Instance interface {
 	Invoke(ctx context.Context, ev endpoint.Event) (endpoint.Result, error)
 	// InitTime is how long the function took to load.
 	InitTime() time.Duration
+	// Since is when the instance was started.
+	Since() time.Time
 	Dead() bool
 	Close() error
 }

@@ -183,8 +183,8 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Settings: numbers.For,
 		// CMAESTRO_ENV_REFRESH, when set, wins over the setting env.refresh.
 		EnvRefresh: envRefresh(),
-		// Debug output is allowed everywhere except prod (prod needs an audited session).
-		AllowDebug: func(alias string) bool { return alias != "prod" },
+		// Environments that serve real users refuse debug calls.
+		Restricted: ingest.RestrictedAlias,
 		Record: func(r invoke.Record) {
 			log.Printf("invoke %s fn=%s alias=%s start=%s status=%d err=%q took=%s",
 				r.InvocationID, r.Function, r.Alias, r.Start, r.Status, r.ErrorCode, r.Duration)

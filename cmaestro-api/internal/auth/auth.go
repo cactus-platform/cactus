@@ -108,6 +108,8 @@ type Principal struct {
 	// them. Zero for API tokens.
 	UserID    uuid.UUID
 	ExpiresAt *time.Time // of the personal token
+	// Pass is what a function showed. Zero for everyone else.
+	Pass pass.Pass
 }
 
 func person(name string, grants ...access.Grant) access.Subject {

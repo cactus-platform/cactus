@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cactus-platform/cactus/id/crn"
+	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/sandbox"
 	"github.com/cactus-platform/cactus/settings"
@@ -117,6 +118,7 @@ type flight struct {
 	reply Reply
 	fit   fitness
 	err   error
+	seen  *telemetry.Observation // of the call that runs, until done
 }
 
 type fitness int
@@ -139,7 +141,15 @@ func (i *Invoker) throughCache(ctx context.Context, c *call, ttl time.Duration, 
 	}
 	key := c.cacheKey()
 	start := time.Now()
+	o := c.ev.Seen
+	o.Enter(telemetry.StageCache)
+	hit := func() {
+		if o != nil {
+			o.Reached, o.Start = true, string(StartCache)
+		}
+	}
 	if r, ok := i.Cache.Get(ctx, key, known); ok {
+		hit()
 		i.record(c, StartCache, endpoint.Result{Status: r.Status}, time.Since(start))
 		return answer(r), nil
 	}
@@ -152,14 +162,22 @@ func (i *Invoker) throughCache(ctx context.Context, c *call, ttl time.Duration, 
 		}
 		f = &flight{done: make(chan struct{})}
 		i.flights[key] = f
+		flying := *c
+		if o != nil { // the flight may outlast this call, so it measures on its own
+			own := *o
+			f.seen, flying.ev.Seen = &own, &own
+		}
 		// The others still want the reply when the one who asked first leaves.
-		go i.fly(context.WithoutCancel(ctx), c, key, f, ttl)
+		go i.fly(context.WithoutCancel(ctx), &flying, key, f, ttl)
 	}
 	i.mu.Unlock()
 	select {
 	case <-f.done:
 	case <-ctx.Done():
 		return fail(499, "canceled", "the client left"), nil
+	}
+	if !waiting && o != nil {
+		*o = *f.seen
 	}
 	switch {
 	case waiting && f.fit == personal:
@@ -169,6 +187,7 @@ func (i *Invoker) throughCache(ctx context.Context, c *call, ttl time.Duration, 
 		return Response{Result: f.res}, f.err
 	}
 	if waiting {
+		hit()
 		i.record(c, StartCache, endpoint.Result{Status: f.reply.Status}, time.Since(start))
 	}
 	out := answer(f.reply)

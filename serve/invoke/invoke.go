@@ -104,9 +104,13 @@ type Invoker struct {
 	Limit func(ctx context.Context, project string) ([]access.Grant, error)
 	// Now is the clock (default time.Now).
 	Now func() time.Time
-	// AllowDebug decides whether a caller's debug request is honored for an
-	// alias. Nil means never (the safe default).
-	AllowDebug func(alias string) bool
+	// Restricted reports whether what an alias serves refuses debug calls. Nil
+	// means that everything does (the safe default). Elsewhere a debug call needs
+	// the setting telemetry.debug_keep, and the right to read the function's logs.
+	Restricted func(alias catalog.Alias, release catalog.Release) bool
+	// Observe, when set, receives what was measured about every call that found its
+	// environment. It must copy what it keeps, and never wait.
+	Observe func(*telemetry.Observation)
 	// Logs, when set, receives every line a function writes, tagged with the
 	// project, function version and invocation that produced it.
 	Logs telemetry.Bus
@@ -147,6 +151,8 @@ type Request struct {
 	// Payload, when set, replaces the one of Event. It is read as late as possible,
 	// so that loading it can go on in the meantime.
 	Payload func() (json.RawMessage, error)
+	// Connection is the WebSocket that the call belongs to.
+	Connection string
 }
 
 // Response is the outcome of Invoke.
@@ -155,6 +161,8 @@ type Response struct {
 	Allowed []string // set with Status 405
 	// Cached, when set, is the reply to send instead of Result.
 	Cached *Cached
+	// Seen is set for debug calls: what their X-ray is made of.
+	Seen *telemetry.Observation
 }
 
 func fail(status int, code, msg string) Response {
@@ -167,6 +175,17 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	if req.Settings == nil {
 		req.Settings = i.ReadSettings(ctx, req.Project)
 	}
+	if req.Event.ID == "" {
+		req.Event.ID = crn.NewUUID().String()
+	}
+	if i.Observe == nil && !req.Event.Debug {
+		return i.serve(ctx, req, nil)
+	}
+	return i.observed(ctx, req)
+}
+
+func (i *Invoker) serve(ctx context.Context, req Request, o *telemetry.Observation) (Response, error) {
+	o.Enter(telemetry.StageResolve)
 	alias, release, err := i.Aliases.Lookup(ctx, req.Project, req.Alias)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, catalog.ErrAliasExpired):
@@ -185,11 +204,23 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	} else {
 		m = table.Match(req.Method, req.Path)
 	}
+	if o != nil {
+		o.Release = release.ID
+		if m.Route != nil {
+			o.Function, o.Version, o.Method, o.Route = m.Route.Target.Spec.Name, m.Route.Target.Version, m.Route.Method, m.Route.Pattern
+		}
+		o.Debug = (req.Event.Debug || req.Caller.Debug) && i.mayDebug(req, alias, release, o)
+	}
 	if m.Route == nil {
 		return i.wrongMethod(ctx, req, alias, m), nil
 	}
+	o.Enter(telemetry.StageAccess)
 	target := m.Route.Target
-	switch d, err := i.decide(ctx, req, alias, target); {
+	d, err := i.decide(ctx, req, alias, target)
+	if o != nil {
+		o.Decision = d.Reason
+	}
+	switch {
 	case err != nil:
 		log.Printf("access: %s/%s/%s: %v", req.Project.ID, req.Alias, target.Spec.Name, err)
 		return fail(503, "unavailable", "access cannot be checked"), nil
@@ -209,9 +240,7 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 	}
 
 	ev := req.Event
-	if ev.ID == "" {
-		ev.ID = crn.NewUUID().String()
-	}
+	ev.Seen = o
 	ev.Entry, ev.Alias, ev.Params = endpoint.EntryHTTP, req.Alias, m.Params
 	if m.Route.Method == endpoint.MethodWebSocket {
 		ev.Entry = endpoint.EntryWebSocket
@@ -233,17 +262,22 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 		line.Header, line.Body = nil, nil
 	}
 	ev.HTTP = &line
-	ev.Debug = ev.Debug && i.AllowDebug != nil && i.AllowDebug(req.Alias)
+	ev.Debug = ev.Debug && o != nil && o.Debug
 
+	o.Enter(telemetry.StageSettings)
 	set, err := req.Settings()
 	if err != nil {
 		log.Printf("settings: %s: %v", req.Project.ID, err)
 		return fail(503, "unavailable", "the settings cannot be read"), nil
 	}
+	if o != nil {
+		o.Switches, o.Known = SwitchesOf(set), true
+	}
 	if set.Has(settings.CallMaxResponse) {
 		ev.MaxResponse = set.Int(settings.CallMaxResponse)
 	}
 
+	o.Enter(telemetry.StageEnv)
 	key, newSpec, err := i.instance(ctx, req.Project, req.Alias, target, set)
 	if err != nil {
 		return fail(502, "unavailable", "environment cannot be resolved"), nil
@@ -298,7 +332,7 @@ func (i *Invoker) run(ctx context.Context, c *call) (endpoint.Result, error) {
 		var err error
 		ev.Identity, err = i.Passes.Sign(pass.Pass{
 			Project: req.Project.ID.String(), Environment: req.Alias, Function: target.Spec.Name,
-			User: req.Caller.User, Invocation: ev.ID, Expires: i.now().Add(timeout + passGrace).Unix(),
+			User: req.Caller.User, Invocation: ev.ID, Trace: req.trace(), Debug: ev.Seen != nil && ev.Seen.Debug, Expires: i.now().Add(timeout + passGrace).Unix(),
 		})
 		if err != nil {
 			return endpoint.Result{}, err
@@ -309,9 +343,12 @@ func (i *Invoker) run(ctx context.Context, c *call) (endpoint.Result, error) {
 
 	var open *openStream
 	if ev.Stream != nil && ev.Socket == nil {
-		open = &openStream{Stream: ev.Stream, invoker: i, key: c.key, max: set.Int(settings.StreamMaxOpen)}
+		open = &openStream{Stream: ev.Stream, invoker: i, key: c.key, max: set.Int(settings.StreamMaxOpen), seen: ev.Seen}
 		ev.Stream = open
 		defer open.done()
+	}
+	if ev.Seen != nil {
+		ev.Seen.Reached, ev.Seen.Timeout = true, timeout
 	}
 	start := time.Now()
 	res, kind, err := i.Runner.Invoke(cctx, c.key, c.newSpec(), ev)
@@ -322,6 +359,9 @@ func (i *Invoker) run(ctx context.Context, c *call) (endpoint.Result, error) {
 	case res.Streamed && ctx.Err() != nil && (err != nil || res.Error != nil):
 		res = endpoint.Result{ID: ev.ID, Status: 499, Streamed: true, Error: &endpoint.Error{Code: "canceled", Message: "the client left"}}
 	case err != nil:
+		if ev.Seen != nil && ev.Seen.Debug {
+			ev.Seen.ErrorText = redact(err.Error())
+		}
 		res = endpoint.Result{ID: ev.ID, Status: 502, Streamed: res.Streamed, Error: &endpoint.Error{Code: "unavailable", Message: "function is unavailable"}}
 		if ev.Debug {
 			res.Error.Message = err.Error()
@@ -334,10 +374,19 @@ func (i *Invoker) run(ctx context.Context, c *call) (endpoint.Result, error) {
 	if res.Error != nil {
 		e := *res.Error // copy: never mutate what the runner returned
 		e.Message, e.Stack = redact(e.Message), redact(e.Stack)
+		if o := ev.Seen; o != nil && o.Debug {
+			if o.ErrorText == "" {
+				o.ErrorText = e.Message
+			}
+			o.Stack = e.Stack
+		}
 		if !ev.Debug {
 			e.Stack = "" // defense in depth: stacks never leave without debug
 		}
 		res.Error = &e
+	}
+	if ev.Seen != nil {
+		ev.Seen.Start = string(kind)
 	}
 	i.record(c, kind, res, time.Since(start))
 	return res, nil
@@ -425,7 +474,7 @@ func (i *Invoker) instance(ctx context.Context, project crn.CRN, alias string, t
 		if i.Logs != nil {
 			name, version, redact := target.Spec.Name, target.Version, i.redactor(key)
 			spec.LogSink = func(invocation, line string) {
-				i.Logs.Publish(telemetry.LogLine{Project: project, Environment: alias, Function: name, Version: version, Invocation: invocation, Message: redact(line)})
+				i.Logs.Publish(telemetry.LogLine{Project: project, Environment: alias, Function: name, Version: version, Invocation: invocation, Level: telemetry.LevelOf(line), Message: redact(line)})
 			}
 		}
 		return spec

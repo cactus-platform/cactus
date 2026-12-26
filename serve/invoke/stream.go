@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 )
 
@@ -17,6 +18,13 @@ type openStream struct {
 	key     string
 	max     int
 	counted bool
+	seen    *telemetry.Observation
+}
+
+// Explainer is implemented by streams that can tell the client of a debug call
+// what is known when the reply begins.
+type Explainer interface {
+	Explain(*telemetry.Observation)
 }
 
 func (s *openStream) Open(ctx context.Context, status int, header map[string][]string) error {
@@ -24,6 +32,11 @@ func (s *openStream) Open(ctx context.Context, status int, header map[string][]s
 		return errTooManyStreams
 	}
 	s.counted = true
+	if s.seen != nil && s.seen.Debug {
+		if e, ok := s.Stream.(Explainer); ok {
+			e.Explain(s.seen)
+		}
+	}
 	return s.Stream.Open(ctx, status, header)
 }
 

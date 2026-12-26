@@ -25,6 +25,9 @@ type Caller struct {
 	Subject access.Subject
 	// User refers to the person in the passes of the functions that are called.
 	User string
+	// Invocation, Trace and Debug are those of the pass of a calling function.
+	Invocation, Trace string
+	Debug             bool
 }
 
 // ErrNoFunction is returned by Identity when the function no longer exists.

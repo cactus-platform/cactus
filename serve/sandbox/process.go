@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cactus-platform/cactus/insight/telemetry"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 )
 
@@ -52,6 +53,11 @@ type response struct {
 	Payload   json.RawMessage `json:"payload"`
 	Error     *endpoint.Error `json:"error"`
 	HandlerMS float64         `json:"handler_ms"`
+	// Usage is what the call cost. Older shims do not send it.
+	Usage *struct {
+		CPUMS  float64 `json:"cpu_ms"`
+		Memory int64   `json:"memory"` // peak of the process, in bytes
+	} `json:"usage"`
 
 	HTTP *endpoint.HTTPResponse `json:"http"`
 
@@ -134,6 +140,8 @@ type procInstance struct {
 	stdin   io.WriteCloser
 	lines   chan []byte
 	init    time.Duration
+	since   time.Time
+	exit    func() string
 
 	current atomic.Value // string: id of the running invocation
 	done    chan string  // invocation ids whose log lines have all been read
@@ -151,6 +159,15 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 	}
 	cmd := exec.Command(spec.Cmd[0], spec.Cmd[1:]...)
 	cmd.Dir, cmd.Env = spec.Dir, spec.Env
+	o, begun := spec.Seen, time.Now()
+	// step gives o what was done since the last step.
+	step := func(s telemetry.Stage) {
+		if o != nil {
+			now := time.Now()
+			o.Set(s, begun.Sub(o.Started), now.Sub(begun))
+			begun = now
+		}
+	}
 	if spec.EnvFunc != nil || spec.Before != nil {
 		var extra []string
 		if spec.EnvFunc != nil {
@@ -159,6 +176,7 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 				return nil, fmt.Errorf("sandbox: environment for %s: %w", spec.Name, err)
 			}
 		}
+		step(telemetry.StageSecrets)
 		if spec.Before != nil {
 			if err := spec.Before(ctx, extra); err != nil {
 				if spec.Cleanup != nil {
@@ -167,6 +185,7 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 				return nil, fmt.Errorf("sandbox: preparing %s: %w", spec.Name, err)
 			}
 		}
+		step(telemetry.StageCreate)
 		base := spec.Env
 		if base == nil {
 			base = os.Environ()
@@ -192,7 +211,7 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 		return nil, fmt.Errorf("sandbox: start %s: %w", spec.Name, err)
 	}
 
-	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan []byte, 16), done: make(chan string, 16), onClean: spec.Cleanup}
+	inst := &procInstance{cmd: cmd, stdin: stdin, lines: make(chan []byte, 16), done: make(chan string, 16), onClean: spec.Cleanup, since: time.Now(), exit: spec.Exit}
 	inst.current.Store("")
 	go func() { // real-time logs: forward stderr line by line
 		sc := bufio.NewScanner(stderr)
@@ -251,6 +270,7 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 			if r.InitMS > 0 {
 				inst.init = time.Duration(r.InitMS * float64(time.Millisecond))
 			}
+			step(telemetry.StageReady)
 		case <-timer.C:
 			inst.kill()
 			return nil, fmt.Errorf("sandbox: %s did not become ready within %s", spec.Name, wait)
@@ -263,6 +283,35 @@ func (p ProcessProvider) Launch(ctx context.Context, spec LaunchSpec) (Instance,
 }
 
 func (i *procInstance) InitTime() time.Duration { return i.init }
+
+func (i *procInstance) Since() time.Time { return i.since }
+
+// reapGrace is how long a process that closed its output may take to exit.
+const reapGrace = 500 * time.Millisecond
+
+// reap is kill for a process that is ending by itself. It tells why.
+func (i *procInstance) reap() string {
+	i.dead = true
+	done := make(chan struct{})
+	go func() { _ = i.cmd.Wait(); close(done) }()
+	byItself := true
+	select {
+	case <-done:
+	case <-time.After(reapGrace):
+		byItself = false
+		_ = i.cmd.Process.Kill()
+		<-done
+	}
+	i.clean()
+	switch state := i.cmd.ProcessState; {
+	case state == nil || !byItself:
+		return "closed its output"
+	case state.ExitCode() == 137: // docker reports a SIGKILL this way
+		return "killed (137), probably for using too much memory"
+	default:
+		return state.String()
+	}
+}
 
 // Dead also notices a process that ended by itself between calls (a crash in
 // background work, an out-of-memory kill), so the pool never hands it out.
@@ -329,11 +378,19 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 		return endpoint.Result{}, fmt.Errorf("sandbox: write: %w", err)
 	}
 	streaming := false
+	o, sent := ev.Seen, time.Now()
 	for {
 		select {
 		case line, ok := <-i.lines:
 			if !ok {
-				i.kill()
+				if o != nil && i.exit != nil && !o.Switches.Off() {
+					o.Exit = i.exit()
+				}
+				if o == nil {
+					i.kill()
+				} else if why := i.reap(); o.Exit == "" {
+					o.Exit = why
+				}
 				return endpoint.Result{Streamed: streaming}, errors.New("sandbox: instance exited")
 			}
 			var r response
@@ -352,11 +409,23 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 					// The next call must not get a message of this connection.
 					defer func() { stop(); <-fed }()
 				}
+				if !streaming && o != nil {
+					o.FirstByte = time.Since(o.Started)
+				}
 				streaming = true
 				continue
 			}
 			if r.Ready { // an answer to a late ping during startup
 				continue
+			}
+			if o != nil {
+				at, took := sent.Sub(o.Started), time.Duration(r.HandlerMS*float64(time.Millisecond))
+				o.Enter(telemetry.StageReply)
+				o.Set(telemetry.StageHandler, at, took)
+				o.Steps[telemetry.StageReply].At = at + took
+				if u := r.Usage; u != nil {
+					o.CPU, o.Memory = time.Duration(u.CPUMS*float64(time.Millisecond)), u.Memory
+				}
 			}
 			i.drainLogs(ev.ID)
 			return endpoint.Result{ID: r.ID, Status: r.Status, Payload: r.Payload, Error: r.Error, HTTP: r.HTTP, Session: r.Session, Data: r.Data, Close: r.Close, Streamed: streaming}, nil
