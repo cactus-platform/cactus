@@ -4,8 +4,8 @@ site:
   structure:
     - type: space
       key: space-guides
-      title: Guides
-      path: guides
+      title: Cactus
+      path: cactus
       default: true
       content:
         directory: ./docs
