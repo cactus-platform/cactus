@@ -85,6 +85,19 @@ _Avoid_: state, context
 A Function that serves each Connection with one call, in an Instance of its own.
 _Avoid_: persistent, long-running
 
+**Restricted environment**:
+An environment that serves real users, where debug calls are refused: `prod`, `production`, and those
+that `cactus.yaml` marks. Tags are restricted too.
+_Avoid_: production, protected, locked
+
+**Observation**:
+What Cactus measured about one call. Its history, trace and X-ray are made from it.
+_Avoid_: event, record
+
+**X-ray**:
+Everything Cactus knows about one debug call, in one report.
+_Avoid_: profile, debug dump
+
 **Role**:
 A named set of actions. A role assignment gives it to a user or a group, on a resource.
 

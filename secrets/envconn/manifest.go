@@ -24,6 +24,8 @@ type Manifest struct {
 	Project string
 	Env     string
 	Entries []Entry
+	// Restricted says that debug calls are refused in this environment.
+	Restricted bool `json:",omitempty"`
 }
 
 // FromConfig builds the manifest of environment env from cactus.yaml. An entry

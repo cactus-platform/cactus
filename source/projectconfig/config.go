@@ -61,12 +61,14 @@ type Routing struct {
 }
 
 type Environment struct {
-	Branch   string   `yaml:"branch"`
-	Domain   string   `yaml:"domain"`
-	Debug    bool     `yaml:"debug"`
-	Entries  string   `yaml:"entries"`
-	Optimize string   `yaml:"optimize"`
-	Routing  *Routing `yaml:"routing"`
+	Branch string `yaml:"branch"`
+	Domain string `yaml:"domain"`
+	Debug  bool   `yaml:"debug"`
+	// Restricted environments serve real users: debug calls are refused there.
+	Restricted bool     `yaml:"restricted"`
+	Entries    string   `yaml:"entries"`
+	Optimize   string   `yaml:"optimize"`
+	Routing    *Routing `yaml:"routing"`
 }
 
 type Previews struct {

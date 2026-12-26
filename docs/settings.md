@@ -52,9 +52,18 @@ maximum. It warns when an admin's value replaces one of the file.
 | `session.max_size` | 64KiB | largest session of one connection, as JSON |
 | `session.project_share` | 50% | how much of the store the sessions of a project may fill before its new connections are refused |
 | `session.refuse_above` | 80% | how full of sessions the store may be before every new connection is refused |
+| `telemetry.calls_keep` | 0s | how long the history of calls and their traces is kept; 0s keeps none |
+| `telemetry.logs_keep` | 0s | how long the output of functions is kept; 0s keeps only the last lines, in memory |
+| `telemetry.traces_sample` | 0% | how many traces are kept, besides failed and slow calls; 0% keeps none at all |
+| `telemetry.debug_keep` | 0s | how long the X-ray of a debug call is kept; 0s refuses debug calls |
+| `telemetry.slow` | 1s | calls that take longer count as slow, and keep their trace |
+| `telemetry.usage_every` | 0s | how often the CPU and memory of instances are measured; 0s never does |
 | `env.refresh` | 30s | how soon a rotated secret reaches new instances |
 
-`session.refuse_above` and `env.refresh` are about the whole platform, so a project cannot have its
+`telemetry.calls_keep`, `logs_keep`, `traces_sample` and `debug_keep` are locked: `cactus.yaml` cannot
+turn them on until an admin allows it with `--max`.
+
+`session.refuse_above`, `telemetry.usage_every` and `env.refresh` are about the whole platform, so a project cannot have its
 own. The variable `CMAESTRO_ENV_REFRESH` of the API, when set, wins over `env.refresh`.
 
 A function's own `timeout` wins over `call.timeout`. The resources of a function are not settings:

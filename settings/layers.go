@@ -58,7 +58,7 @@ func resolve(k Key, platform, project Rows) (int64, Layer, bool) {
 		}
 		if v, ok := try(project, File); ok {
 			// The maximum may have been lowered since the deploy.
-			if most, ok := try(platform, Maximum); ok && v > most {
+			if most, ok := k.most(platform); ok && v > most {
 				v = most
 			}
 			return v, File, true
@@ -68,6 +68,14 @@ func resolve(k Key, platform, project Rows) (int64, Layer, bool) {
 		return v, Platform, true
 	}
 	return k.Default, Default, false
+}
+
+// most is the largest value that cactus.yaml may ask for, if there is one.
+func (k Key) most(platform Rows) (int64, bool) {
+	if v, err := k.Parse(platform[Maximum][k.Name]); err == nil {
+		return v, true
+	}
+	return k.Default, k.Locked
 }
 
 // Effective is a key with the value that applies, for people.
@@ -89,7 +97,11 @@ func Explain(platform, project Rows) []Effective {
 			continue
 		}
 		v, from, _ := resolve(k, platform, project)
-		out = append(out, Effective{Key: k.Name, Value: k.Format(v), From: from, Default: k.Format(k.Default), Maximum: platform[Maximum][k.Name], About: k.About})
+		maximum := platform[Maximum][k.Name]
+		if most, ok := k.most(platform); ok && k.Locked {
+			maximum = k.Format(most)
+		}
+		out = append(out, Effective{Key: k.Name, Value: k.Format(v), From: from, Default: k.Format(k.Default), Maximum: maximum, About: k.About})
 	}
 	return out
 }
@@ -119,7 +131,7 @@ func CheckFile(file map[string]string, platform, project Rows) (problems map[str
 			problems[name] = err.Error()
 			continue
 		}
-		if most, err := k.Parse(platform[Maximum][name]); err == nil && v > most {
+		if most, ok := k.most(platform); ok && v > most {
 			problems[name] = fmt.Sprintf("%s: %s is more than the %s an admin allows", name, file[name], k.Format(most))
 			continue
 		}
