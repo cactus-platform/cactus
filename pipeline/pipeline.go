@@ -66,12 +66,18 @@ type Outcome struct {
 // ErrInvalid is returned when the Change has blocking diagnostics.
 var ErrInvalid = errors.New("pipeline: change has errors")
 
+// ErrPlatform marks failures that are not about the project, such as a store that
+// does not answer. Their text is for the log of the platform only.
+var ErrPlatform = errors.New("pipeline: the platform failed")
+
+func platform(err error) error { return fmt.Errorf("%w: %w", ErrPlatform, err) }
+
 // Process records src as a Change of project and builds every function in it.
 func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName string, src change.Source) (Outcome, error) {
 	var out Outcome
 	ch, err := p.Recorder.Record(ctx, project, src)
 	if err != nil {
-		return out, err
+		return out, platform(err)
 	}
 	out.Change = ch
 	fsys, _, err := src.Snapshot(ctx)
@@ -120,14 +126,14 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 	}}
 	if p.Limit != nil {
 		if set.limit, err = p.Limit(ctx, set.project); err != nil {
-			return out, err
+			return out, platform(err)
 		}
 	}
 	diags := set.configure(functions)
 	if len(cfg.Settings) > 0 && p.Settings != nil {
 		found, err := p.settings(ctx, set.project, cfg)
 		if err != nil {
-			return out, err
+			return out, platform(err)
 		}
 		diags = append(diags, found...)
 	}
