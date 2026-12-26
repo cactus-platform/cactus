@@ -1,7 +1,7 @@
 # Access control
 
-The decisions behind this are in [ADR 0006 to 0010](adr), and the terms are in the
-[glossary](../GLOSSARY.md).
+The decisions behind this are in [decision records](reference/decisions.md) 0006 to 0010, and the terms are in the
+[glossary](https://github.com/cactus-platform/cactus/blob/main/GLOSSARY.md).
 
 ## In practice
 

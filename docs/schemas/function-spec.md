@@ -1,0 +1,45 @@
+---
+description: The JSON that describes a function, whatever its language.
+---
+
+# Function specification
+
+Analyzers turn each declaration into this document. It is stored with the version, in `catalog_function_versions.spec`, and everything after the analyzer uses it
+instead of the code.
+
+```json
+{
+  "crn": "",
+  "name": "hello",
+  "controller": "",
+  "file": "app.ts",
+  "line": 3,
+  "args": [{ "name": "name", "type": "string", "required": false }],
+  "entries": [{ "kind": "http", "params": { "method": "GET", "path": "/" } }],
+  "isolation": "pod",
+  "network": "isolated",
+  "optimize": "suggest",
+  "resources": {}
+}
+```
+
+| Field | About |
+|---|---|
+| `name`, `controller`, `prefix` | the name, and the Python class it is in |
+| `file`, `line` | where it is declared |
+| `description` | from its documentation |
+| `args` | name, type and whether it is required |
+| `entries` | routes: `http` or `websocket`, with their `params` |
+| `resources` | `cpu`, `memory`, `timeout`, `max_concurrency` |
+| `warm` | instances kept alive |
+| `network` | `isolated`, `cactus` or `full` |
+| `cache`, `vary` | [caching](../cache.md) |
+| `stateful` | one instance per WebSocket |
+| `visibility`, `scopes` | [access](../access.md) |
+| `attributes` | information for other projects |
+| `auth`, `middlewares`, `middleware_groups` | names of functions that run around the handler |
+| `id`, `renamed_from` | keep the identity through a rename |
+
+`exits`, `on_error`, `pre`, `post`, `then`, `isolation` and `optimize` are reserved: they are recorded and have no effect yet.
+
+`GET /api/v1/functions/{project}/{environment}/{function}` returns a function with its settings.

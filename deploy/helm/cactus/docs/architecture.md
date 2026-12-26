@@ -1,11 +1,10 @@
 # Cactus on Kubernetes: technical reference
 
 How the `cactus` chart is put together, what talks to what, and how to debug it.
-An interactive version of the first two diagrams is in [`../architecture.html`](../architecture.html).
+An interactive version of the first two diagrams is in [`architecture.html`](https://github.com/cactus-platform/cactus/blob/main/deploy/helm/cactus/architecture.html).
 
-Everything below comes from the chart's templates and from `cmaestro-setup/`. Flows that depend on
-API internals (what the API does on a deploy or a call) follow the top-level README and the
-manifests' comments; they are marked as such.
+Everything below comes from the chart's templates and from `cmaestro-setup/`. What the API itself does on a
+deploy or a call is in the [architecture pages](https://github.com/cactus-platform/cactus/blob/main/docs/architecture/overview.md) of the documentation.
 
 ## 1. Components
 
@@ -94,7 +93,7 @@ flowchart TD
   v["values: credentials.existingSecret"] -->|set| ex["your Secret"]
   v -->|empty| gen["chart renders &lt;release&gt;-credentials<br/>lookup keeps existing values,<br/>randAlphaNum for new ones<br/>helm.sh/resource-policy: keep"]
   ex --> use
-  gen --> use["admin-token, pass-key, postgres-password,<br/>s3-access-key, s3-secret-key"]
+  gen --> use["admin-token, pass-key, postgres-password,<br/>store-password, s3-access-key, s3-secret-key"]
   use --> api[API env]
   use --> pg[Postgres]
   use --> s3[SeaweedFS + registry]
@@ -106,7 +105,7 @@ flowchart TD
 
 | Secret | Created by | Keys | Used by |
 |---|---|---|---|
-| `<release>-credentials` | chart (`lookup`) or you | `admin-token`, `pass-key`, `postgres-password`, `s3-access-key`, `s3-secret-key` | API, Postgres, SeaweedFS, registry |
+| `<release>-credentials` | chart (`lookup`) or you | `admin-token`, `pass-key`, `postgres-password`, `store-password`, `s3-access-key`, `s3-secret-key`, `clickhouse-password` if used | API, Postgres, store, ClickHouse, SeaweedFS, registry |
 | `<release>-openbao-keys` | OpenBao Job | `unseal-key`, `root-token` | bootstrap Job (both), sidecar (unseal key only) |
 | `<release>-openbao-api` | OpenBao Job | `CMAESTRO_OPENBAO_ADDR`, `_TOKEN`, `_MOUNT` | API (`envFrom`, required) |
 
@@ -127,18 +126,19 @@ Enforced by NetworkPolicies, which need a CNI that implements them (k3s does).
 | builder | registry `:5000` | yes | `builder` |
 | builder | internet | yes, except `10/8`, `172.16/12`, `192.168/16`, `169.254/16` | `builder` |
 | builder | kube-dns `:53` | yes | `builder` |
-| function pods | anything | **no**, unless labelled `cactus.dev/network: full` | `default-deny`, `allow-internet-for-full` |
+| function pods | anything | **no**, except the two rows below | `default-deny` |
+| `network: cactus` and `full` function pods | API `:8080` and DNS | yes | `allow-cactus-api` |
 | `network: full` function pods | internet and DNS, never cluster ranges | yes | `allow-internet-for-full` |
 | nodes | registry, NodePort `registry.nodePort` | yes | none: restrict it at your firewall |
 
-Function pods receive no pod-network traffic at all: the API reaches them through `kubectl attach`, which goes
+No function pod accepts connections from the network: the API reaches them through `kubectl attach`, which goes
 through the kube-apiserver.
 
 ## 5. RBAC
 
 | Subject | Where | May |
 |---|---|---|
-| ServiceAccount `<release>-api` | `functions.namespace` (Role `cactus-function-runner`) | create, get, list, patch, delete `pods` and `secrets`; create, get `pods/attach` |
+| ServiceAccount `<release>-api` | `functions.namespace` (Role `cactus-function-runner`) | create, get, list, patch, delete `pods` and `secrets`; create, get `pods/attach`; get, list `pods` of `metrics.k8s.io` |
 | ServiceAccount `<release>-bootstrap` | release namespace | get, create, patch, update `secrets` |
 | builder, registry, OpenBao pods | | no service-account token mounted |
 
@@ -146,7 +146,7 @@ The API has no cluster-wide permissions.
 
 ## 6. Request flows
 
-These two follow the README's flow and the manifests; the exact calls are the API's.
+What these two mean for the cluster:
 
 ```mermaid
 sequenceDiagram

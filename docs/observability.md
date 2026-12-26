@@ -39,7 +39,7 @@ The API needs to know where data goes. Without these, calls are not kept and onl
 | `CMAESTRO_METRICS_ADDR` | such as `:9090`: serves `/metrics` there. It has no authentication: keep it private |
 
 `./run.sh --history` starts ClickHouse in the local stack. For Kubernetes see the
-[chart](../deploy/helm/cactus/README.md).
+[chart](https://github.com/cactus-platform/cactus/blob/main/deploy/helm/cactus/README.md#watching-calls).
 
 ## Debug calls and X-rays
 

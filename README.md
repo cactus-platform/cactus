@@ -1,6 +1,19 @@
-# cactus-maestro
+# Cactus
 
-Cactus On Kube - Maestro is a concept for turning decorated functions into Kubernetes-ready workloads. The goal is to ingest source files, validate function metadata, build an execution graph, package each function into its own container image, and expose selected functions through a scheduler-driven entrypoint.
+Cactus turns functions written in Python, Node.js or Go into container images, and serves them over HTTP
+on your own Docker or Kubernetes.
+
+## Documentation
+
+| | |
+| --- | --- |
+| [Get started](docs/get-started/run-locally.md) | run Cactus locally, write a function, deploy it |
+| [cactus.yaml](docs/build/cactus-yaml.md) | every field |
+| [Deploy](docs/deploy/helm.md) | Helm, Git, production, backups |
+| [Architecture](docs/architecture/overview.md) | how it works, [components](docs/components/README.md) and [schemas](docs/schemas/postgres.md) |
+| [Reference](docs/reference/cli.md) | CLI, [HTTP API](docs/reference/http-api.md), [errors](docs/reference/errors.md) |
+
+[docs/SUMMARY.md](docs/SUMMARY.md) lists every page. GitBook publishes `docs` as `gitbook-docs.yaml` says.
 
 ## Run it locally
 
@@ -49,7 +62,7 @@ The end-to-end test is `devtools/smoke/smoke.sh`; it can run next to `run.sh`.
 ## Run it on Kubernetes
 
 ```sh
-export GH_TOKEN=...            # reads github.com/cactus-platform/cmaestro-core (private)
+export GH_TOKEN=...            # reads github.com/cactus-platform/cmaestro-core
 ./deploy/quickstart.sh         # k3d cluster + the whole platform at https://api.cactus-k8s.localhost
 ./deploy/quickstart.sh down    # removes it
 ```
@@ -58,28 +71,20 @@ On any other cluster, install the Helm chart in `deploy/helm/cactus`; see its
 [README](deploy/helm/cactus/README.md) for the values, exposing the API and using your own
 Postgres, Redis, S3 or OpenBao.
 
-## Flow
+## How it works
 
-### 1. Ingest source code
+A deploy finds the functions in the source without running it, builds one image for each, and points an
+environment such as `prod` at the new release. A call finds the function, checks who may call it, and
+runs it in an instance: a container, or a pod on Kubernetes.
 
-The system starts by ingesting a project in Python, Node.js or Go. In Python:
+In Python:
 
 ```py
-from cactuskit import ApiMethod, ApiProtocol, HttpStatus, cactuize
+from cactuskit import ApiMethod, HttpStatus, cactuize
 
-@cactuize()
-def simple_entrypoint():
-    return f"Hello World from {simple_entrypoint}"
-
-@cactuize(
-    auth=authenticate,
-    protocol=ApiProtocol.HTTP,
-    method=ApiMethod.GET,
-)
-def entrypoint(name):
-    return HttpStatus.HTTP_CUSTOM(201), {
-        "content": f"Hello {name}",
-    }
+@cactuize(method=ApiMethod.POST)
+def greet(name: str):
+    return HttpStatus.HTTP_CUSTOM(201), {"content": f"Hello {name}"}
 ```
 
 In TypeScript, which needs no build step:
@@ -87,7 +92,7 @@ In TypeScript, which needs no build step:
 ```ts
 import { cactuize } from "cactuskit";
 
-export const entrypoint = cactuize({ method: "POST" }, ({ name }: { name: string }) =>
+export const greet = cactuize({ method: "POST" }, ({ name }: { name: string }) =>
   Response.json({ content: `Hello ${name}` }, { status: 201 }),
 );
 ```
@@ -95,76 +100,21 @@ export const entrypoint = cactuize({ method: "POST" }, ({ name }: { name: string
 And in Go:
 
 ```go
-//cactus:function
-func Entrypoint(ctx context.Context, in Input) (Output, error) { ... }
+//cactus:function method=POST
+func Greet(ctx context.Context, in Input) (Output, error) { ... }
 ```
 
 Each language has a guide in [cactuskit](https://github.com/qerdinger/cactuskit). The words used in
 this project are in the [glossary](GLOSSARY.md), and its decisions in [docs/adr](docs/adr).
-
-### 2. Validate configuration
-
-Validate each `cactuize` declaration before any further processing. If validation fails, stop immediately and return a structured error.
-
-Example response:
-
-```json
-{
-  "status": "error",
-  "message": "ln. 5: error [XXX]: why it does not work"
-}
-```
-
-### 3. Parse and build a graph
-
-Parse each function, determine how functions relate to one another, and build a dependency graph that includes:
-
-- direct dependencies
-- helpers
-- environment variables
-- other runtime inputs
-
-### 4. Encapsulate
-
-Build a dedicated Docker image for each function. The image should be created from the graph produced by the parser and then pushed to the local Docker registry.
-
-### 5. Expose as an entrypoint
-
-Only functions decorated with `@cactuize` are exposed.
-
-If `protocol` and `method` are not provided, the default configuration is:
-
-```json
-{
-  "protocol": "HTTP",
-  "protocol_cfg": {
-    "method": "GET"
-  }
-}
-```
-
-If `protocol` and `method` are provided, those values are used as-is.
-
-### 6. Schedule execution
-
-Once a decorated function is registered as an entrypoint, it becomes publicly reachable. A request to that entrypoint publishes an event containing details such as the path, function name, and arguments.
-
-Scheduler workers consume those events and handle execution:
-
-1. Verify that the function exists.
-2. Verify that the target node has enough resources.
-3. Launch the correct image as a pod on the cluster.
-4. Wait for the pod to finish.
-5. Return the output as the response body.
 
 ## Repositories
 
 | Repository | Role |
 | --- | --- |
 | **cactus** | This repository: API, build pipeline, deployment |
-| [core](https://github.com/cactus-platform/core) | Shared models, repositories, services and storage clients (`cmaestro-core`, private) |
+| [cmaestro-core](https://github.com/cactus-platform/cmaestro-core) | Shared models, repositories, services and storage clients |
 | [saguaro](https://github.com/cactus-platform/saguaro) | SDK of the API, the `cactus` command line, and later the TUI and the web platform |
-| [scheduler](https://github.com/cactus-platform/scheduler) | Consumes invocation events and runs functions as pods (early foundation) |
+| [cmaestro-scheduler](https://github.com/cactus-platform/cmaestro-scheduler) | Would run functions from events (early foundation, not used yet) |
 | [cactuskit](https://github.com/qerdinger/cactuskit) | Libraries for Python, Node.js and Go, their guides, and the contract they share |
 | [website](https://github.com/cactus-platform/website) | Marketing site (Next.js) |
 
@@ -175,8 +125,8 @@ This is a Go workspace (`go.work`), one module per directory.
 | Module | Purpose |
 | --- | --- |
 | `cmaestro-api` | HTTP API, auth and ingest hooks |
-| `cmaestro-ingest` | Parses source files and validates `cactuize` declarations |
-| `cmaestro-registry` | Image registry and per-language Dockerfiles |
+| `cmaestro-ingest` | An early parser, which the API does not use |
+| `cmaestro-registry` | Dockerfile of the Python base image |
 | `build` | Discovery, lookup and image building for each function |
 | `pipeline` | Orchestrates ingest to build |
 | `catalog` | Catalog of published functions |
@@ -197,9 +147,13 @@ go test ./...                 # run inside a module directory, e.g. cd serve
 devtools/smoke/smoke.sh       # end-to-end test (stop run.sh first)
 ```
 
-Copy `.env.template` to `.env` to configure the services. Modules depend on
-`github.com/cactus-platform/cmaestro-core`, which is private: set
-`GOPRIVATE=github.com/cactus-platform/*` and make sure Git can authenticate.
+`run.sh` sets every variable the API needs; they are
+[listed here](docs/reference/environment-variables.md). After changing a route of the API, update the
+committed OpenAPI document:
+
+```sh
+cd cmaestro-api && UPDATE_OPENAPI=1 go test ./internal/api/transport/http -run OpenAPIFile
+```
 
 ## License
 
