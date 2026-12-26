@@ -81,6 +81,28 @@
       }
     },
     "/api/v1/bindings/{id}": {
+      "delete": {
+        "operationId": "DeleteBinding",
+        "summary": "Unbind a project, so that pushes no longer deploy it",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The repository it was bound to"
+          },
+          "404": {
+            "description": "Not bound"
+          }
+        }
+      },
       "get": {
         "operationId": "GetBinding",
         "summary": "Get the git repository that deploys a project",
