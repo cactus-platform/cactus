@@ -23,3 +23,19 @@ func TestReservedAndUnroutableEnvironmentNames(t *testing.T) {
 		}
 	}
 }
+
+func TestStagesAreDeclaredEnvironments(t *testing.T) {
+	for stages, want := range map[string]string{"[dev, prod]": "", "[]": "", "[dev, qa]": "CFG112", "[dev, prod, dev]": "CFG113"} {
+		c, err := Parse([]byte("version: 1\nenvironments: { dev: {}, prod: {} }\nstages: " + stages + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, d := range c.Validate("cactus.yaml") {
+			got += d.Code
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", stages, got, want)
+		}
+	}
+}
