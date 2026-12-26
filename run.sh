@@ -109,7 +109,7 @@ cat <<INFO
 API:  $API
 In another terminal, to use the CLI against it:
   export CACTUS_API=$API CACTUS_TOKEN=\$(cat .cactus-dev/admin-token)
-  (cd cli && go run ./cmd/cactus help)
+  \$(devtools/cli.sh) help
 
 INFO
 # Containers do not know the .localhost names, so functions reach the API by its port.

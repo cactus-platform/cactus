@@ -76,7 +76,7 @@ cat <<INFO
 API:  $URL   (docs: $URL/docs)
 In another terminal, to use the CLI against it:
   export CACTUS_API=$URL CACTUS_TOKEN=\$(cat .cactus-k8s/admin-token)
-  (cd cli && go run ./cmd/cactus help)
+  \$(devtools/cli.sh) help
 
 Stop it with: ./deploy/quickstart.sh down
 INFO

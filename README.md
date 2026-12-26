@@ -10,11 +10,12 @@ portless proxy start   # once (https://portless.sh)
 ```
 
 `./run.sh down` stops the services and keeps their data; `./run.sh reset` deletes it.
-In another terminal, the CLI uses the admin token the script generated:
+In another terminal, the CLI, which lives in
+[saguaro](https://github.com/cactus-platform/saguaro), uses the admin token the script generated:
 
 ```sh
 export CACTUS_API=https://api.cactus.localhost CACTUS_TOKEN=$(cat .cactus-dev/admin-token)
-cd cli && go run ./cmd/cactus help
+$(devtools/cli.sh) help   # downloads it to bin/cactus
 ```
 
 Manage projects with `cactus project list|create|edit|delete` and see what one serves with
@@ -160,8 +161,9 @@ Scheduler workers consume those events and handle execution:
 
 | Repository | Role |
 | --- | --- |
-| **cactus** | This repository: API, CLI, build pipeline, deployment |
+| **cactus** | This repository: API, build pipeline, deployment |
 | [core](https://github.com/cactus-platform/core) | Shared models, repositories, services and storage clients (`cmaestro-core`, private) |
+| [saguaro](https://github.com/cactus-platform/saguaro) | SDK of the API, the `cactus` command line, and later the TUI and the web platform |
 | [scheduler](https://github.com/cactus-platform/scheduler) | Consumes invocation events and runs functions as pods (early foundation) |
 | [cactuskit](https://github.com/qerdinger/cactuskit) | Libraries for Python, Node.js and Go, their guides, and the contract they share |
 | [website](https://github.com/cactus-platform/website) | Marketing site (Next.js) |
@@ -173,7 +175,6 @@ This is a Go workspace (`go.work`), one module per directory.
 | Module | Purpose |
 | --- | --- |
 | `cmaestro-api` | HTTP API, auth and ingest hooks |
-| `cli` | The `cactus` command line |
 | `cmaestro-ingest` | Parses source files and validates `cactuize` declarations |
 | `cmaestro-registry` | Image registry and per-language Dockerfiles |
 | `build` | Discovery, lookup and image building for each function |
@@ -192,7 +193,7 @@ This is a Go workspace (`go.work`), one module per directory.
 ## Development
 
 ```sh
-go test ./...                 # run inside a module directory, e.g. cd cli
+go test ./...                 # run inside a module directory, e.g. cd serve
 devtools/smoke/smoke.sh       # end-to-end test (stop run.sh first)
 ```
 
