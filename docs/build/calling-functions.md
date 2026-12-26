@@ -31,6 +31,7 @@ the body is the input:
 
 ```sh
 curl -X POST "$CACTUS_API/call/text-tools/prod/count" -d '{"text": "to be or not"}'
+cactus invoke prod count --by-name --project text-tools --data '{"text": "to be or not"}'
 ```
 
 ## With a token
