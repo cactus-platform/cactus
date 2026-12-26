@@ -27,7 +27,9 @@ kubectl -n cactus get secret cactus-credentials -o jsonpath='{.data.admin-token}
 ```
 
 Technical reference with diagrams (components, install sequence, secrets, network matrix, RBAC,
-troubleshooting): [docs/architecture.md](docs/architecture.md). Picture version: `architecture.html`.
+troubleshooting): [docs/architecture.md](docs/architecture.md). Picture version: `architecture.html`. To install step by step, start with
+[Install with Helm](https://github.com/cactus-platform/cactus/blob/main/docs/deploy/helm.md) and the
+[production checklist](https://github.com/cactus-platform/cactus/blob/main/docs/deploy/production.md).
 
 ## What is installed where
 
@@ -53,7 +55,8 @@ function endpoints (`/run/...`) and the webhook on one port, so exposing it expo
 
 `CMAESTRO_PUBLIC_URL` defaults to `https://<ingress.host>`; set `publicUrl` otherwise. GitHub can
 only call the webhook if the API is reachable from the internet; locally that takes a tunnel.
-The API is protected by the admin token only: use TLS, and restrict it by source IP if you can.
+The admin API needs a token, and functions are public unless they say otherwise: use TLS, and restrict
+the API by source IP if you can.
 The registry NodePort (`registry.nodePort`) is for the nodes: never expose it.
 
 ## Using your own services
@@ -77,18 +80,18 @@ builder:  { enabled: false, external: { dockerHost: "tcp://builder:2375" } }
 `telemetry.metrics.enabled=true` serves metrics for Prometheus on a Service of their own.
 `telemetry.otlp.endpoint` also sends traces to an OpenTelemetry collector. All are off by default, and
 nothing about a call is kept before an admin turns on the telemetry settings: see
-[docs/observability.md](../../../docs/observability.md). `telemetry.usage_every` needs the cluster's
+[docs/observability.md](https://github.com/cactus-platform/cactus/blob/main/docs/observability.md). `telemetry.usage_every` needs the cluster's
 metrics-server.
 
 ## Credentials
 
-Generated at first install (`<release>-credentials`: admin token, Postgres password, S3 keys) and
+Generated at first install (`<release>-credentials`: admin token, pass key, passwords of Postgres, the store and ClickHouse, S3 keys) and
 reused on upgrade. The Secret is **kept on `helm uninstall`**, because the volumes that
 outlive the release hold data protected by those passwords: delete it, the PVCs and the
 namespaces together for a clean start. `helm template` and GitOps tools that cannot `lookup`
 the cluster would generate new values on every render: for those, create the Secret yourself and
-set `credentials.existingSecret` (keys `admin-token`, `pass-key` (32 characters or more), `postgres-password`, `s3-access-key`,
-`s3-secret-key`).
+set `credentials.existingSecret` (keys `admin-token`, `pass-key` (32 characters or more), `postgres-password`, `store-password`,
+`s3-access-key`, `s3-secret-key`, and `clickhouse-password` with `clickhouse.enabled`).
 
 ## OpenBao
 

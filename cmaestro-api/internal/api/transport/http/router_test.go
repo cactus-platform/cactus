@@ -1,12 +1,14 @@
 package httptransport
 
 import (
+	"bytes"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
 	"cmaestro-api/internal/bootstrap/collection"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -45,5 +47,42 @@ func TestEveryRouteIsDocumented(t *testing.T) {
 	})
 	if err != nil || len(ids) < 30 {
 		t.Fatal(err, len(ids))
+	}
+}
+
+// The documentation site reads the OpenAPI document from a file. To write it again:
+//
+//	UPDATE_OPENAPI=1 go test ./internal/api/transport/http -run OpenAPIFile
+func TestOpenAPIFileIsCurrent(t *testing.T) {
+	const file = "../../../../../docs/reference/openapi.json"
+	app := &bootstrap.App{
+		Connections: &collection.Connections{}, Repositories: &collection.Repositories{},
+		Services: &collection.Services{Guard: auth.Guard{Disabled: true}},
+	}
+	w := httptest.NewRecorder()
+	NewRouter(app).ServeHTTP(w, httptest.NewRequest("GET", "/openapi.json", nil))
+	var want bytes.Buffer
+	if err := json.Indent(&want, w.Body.Bytes(), "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("UPDATE_OPENAPI") != "" {
+		if err := os.WriteFile(file, want.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An editor may change how the file is laid out, and that does not matter.
+	var a, b bytes.Buffer
+	if err := json.Compact(&a, got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Compact(&b, want.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(a.Bytes(), b.Bytes()) {
+		t.Error("docs/reference/openapi.json is out of date: run this test with UPDATE_OPENAPI=1, and check docs/reference/http-api.md")
 	}
 }

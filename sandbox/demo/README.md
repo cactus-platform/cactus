@@ -124,7 +124,7 @@ curl -H "Authorization: Bearer $CACTUS_TOKEN" \
   "$CACTUS_API/api/v1/telemetry/stats?project=<project id>"   # calls, errors, p50, p95, p99
 ```
 
-More in [docs/observability.md](../../docs/observability.md).
+More in [docs/observability.md](https://github.com/cactus-platform/cactus/blob/main/docs/observability.md).
 
 ### stress
 

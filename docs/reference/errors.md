@@ -1,0 +1,65 @@
+---
+description: Statuses and codes of calls, of the admin API, and of deploys.
+---
+
+# Errors
+
+## Calls
+
+An error of the platform looks like this. An answer that the function chose is sent as it is.
+
+```json
+{ "error": { "code": "route_not_found", "message": "no such route" } }
+```
+
+| Status | Code | Meaning |
+|---|---|---|
+| 400 | `invalid_json` | the body is not JSON |
+| 400 | `missing_parameter` | a call by name lacks a path parameter |
+| 404 | `project_not_found` | |
+| 404 | `alias_not_found` | no such environment or tag, or the preview expired |
+| 404 | `route_not_found` | no such function or path, **or the caller may not call it** |
+| 405 | `method_not_allowed` | the header `Allow` lists the methods |
+| 413 | `payload_too_large` | above `call.max_body` |
+| 426 | `upgrade_required` | the function takes WebSockets |
+| 429 | `too_many_requests` | `max_concurrency`, or too many streams or connections |
+| 500 | `handler_error` | the function failed. The details are in its log |
+| 502 | `unavailable` | the instance could not start, or stopped |
+| 502 | `response_too_large` | above `call.max_response` |
+| 502 | `bad_response` | the function chose an invalid status |
+| 503 | `unavailable` | access, settings or the database could not be read |
+| 503 | `no_room` | the store is full of sessions |
+| 504 | `timeout` | the function took too long |
+
+To see why, make a [debug call](../observability.md#debug-calls-and-x-rays).
+
+## Admin API
+
+```json
+{ "error": { "code": "unauthorized", "message": "A valid API token is required" } }
+```
+
+401 means that the token is missing, wrong, expired or revoked. 403 means that the caller lacks the right; `cactus access check` says why.
+
+## CLI
+
+The exit code is 0, 1 when a command fails, and 2 when it is used wrongly.
+
+## Deploy errors
+
+They are in the API's log and, for Git, in the commit status.
+
+| Code | About |
+|---|---|
+| `CFG100` | `cactus.yaml` is not valid YAML, or has an unknown field |
+| `CFG101` to `CFG125` | a field has a wrong value; the message names it |
+| `CFG130` | `middlewares` in `cactus.yaml`: declare them in code |
+| `CFG131` | *warning:* the file names a function that does not exist |
+| `CFG132` | *warning:* the file overrides the code |
+| `CFG133` | `attributes` contradict each other |
+| `CFG134`, `CFG135` | `visibility` or `scopes` are invalid, or name an unknown project |
+| `CFG136`, `CFG137` | *warnings:* open to every project; a scope beyond the limit |
+| `CFG140`, `CFG141` | `settings`: a problem; a *warning* that an admin's value wins |
+| `CFG142`, `CFG143` | `cache` does not fit the function; as a default, a *warning* |
+| `CFG144` | a WebSocket is combined with something it does not support |
+| `PY...`, `JS...`, `GO...` | a declaration in code. See the guides of [Python](https://github.com/qerdinger/cactuskit/blob/main/docs/python.md), [Node.js](https://github.com/qerdinger/cactuskit/blob/main/docs/node.md) and [Go](https://github.com/qerdinger/cactuskit/blob/main/docs/go.md) |

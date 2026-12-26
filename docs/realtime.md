@@ -9,7 +9,7 @@
 The guides of [Python](https://github.com/qerdinger/cactuskit/blob/main/docs/python.md),
 [Node.js](https://github.com/qerdinger/cactuskit/blob/main/docs/node.md) and
 [Go](https://github.com/qerdinger/cactuskit/blob/main/docs/go.md) show how to write each. There is a
-[demo](../sandbox/demo/realtime) of all three.
+[demo](https://github.com/cactus-platform/cactus/tree/main/sandbox/demo/realtime) of all three.
 
 ## Event streams
 

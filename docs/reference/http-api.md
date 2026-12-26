@@ -1,0 +1,181 @@
+---
+description: Every route of the API, how to authenticate, and the OpenAPI document.
+---
+
+# HTTP API
+
+Every installation describes itself: `/docs` is a page to try calls on, and `/openapi.json` is the OpenAPI document. The document of the current version is also
+[in the repository](https://github.com/cactus-platform/cactus/blob/main/docs/reference/openapi.json).
+
+For Go, use the [SDK](https://github.com/cactus-platform/saguaro/tree/main/sdk/go).
+
+## Authenticate
+
+```sh
+curl -H "Authorization: Bearer $CACTUS_TOKEN" "$CACTUS_API/api/v1/me"
+```
+
+| Token | For | Made with |
+|---|---|---|
+| personal | a person, with the rights of their roles | `cactus me token`, or `cactus user token` by an admin |
+| API token | a program, with the scopes `admin`, `deploy`, `logs` or `invoke` | `cactus token create` |
+| admin token | the first setup | the installation |
+
+The right that each route needs is in [Access control](../access.md#actions-and-roles).
+
+## Answers
+
+Success has `data`, and failure has `error`:
+
+```json
+{ "data": { "status": "ready" } }
+```
+
+```json
+{ "error": { "code": "repository_not_found", "message": "Repository not found" } }
+```
+
+Calls of functions are different: they answer what the function returned. See [errors](errors.md).
+
+## Deploy with curl
+
+An upload is a ZIP of the project, 10 MiB at most:
+
+```sh
+curl -H "Authorization: Bearer $CACTUS_TOKEN" \
+  -F "platform.cactus.repository.name=shop" \
+  -F "platform.cactus.repository.source=@shop.zip" \
+  "$CACTUS_API/api/v1/repositories/"
+```
+
+To deploy to a project that exists, give `platform.cactus.repository.id` as well. The build goes on after the answer: read `GET /api/v1/repositories/{id}`
+until the status is `ready` or `failed`.
+
+## Routes
+
+### Projects
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/repositories` | List the projects that you may see |  |  |
+| `POST /api/v1/repositories` | Create a project: upload code (multipart), or create it empty (JSON) |  | `name` |
+| `GET /api/v1/repositories/{id}` | Get a project and its build status |  |  |
+| `PATCH /api/v1/repositories/{id}` | Rename a project |  | `name` |
+| `DELETE /api/v1/repositories/{id}` | Delete a project and everything it owns | `force` |  |
+| `GET /api/v1/repositories/{id}/environments` | List the environments of a project and their functions |  |  |
+| `GET /api/v1/repositories/{id}/environments/{environment}` | Get one environment, tag or preview and its functions |  |  |
+
+### Functions
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/functions` | List the functions that you may see or call | `project`, `environment`, `attribute` |  |
+| `GET /api/v1/functions/{project}/{environment}/{function}` | Get a function with its settings |  |  |
+
+### Variables and environments
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/env/{project}/{environment}` | List the names of the variables of an environment |  |  |
+| `DELETE /api/v1/env/{project}/{environment}` | Stop serving an environment | `secrets` |  |
+| `GET /api/v1/env/{project}/{environment}/{name}` | Get the version of a variable, never its value |  |  |
+| `PUT /api/v1/env/{project}/{environment}/{name}` | Set a variable |  | `value` |
+| `DELETE /api/v1/env/{project}/{environment}/{name}` | Delete a variable |  |  |
+
+### Git
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/bindings/{id}` | Get the git repository that deploys a project |  |  |
+| `PUT /api/v1/bindings/{id}` | Bind a project to a git repository, so that pushes deploy it |  | `name`, `owner`, `provider` |
+| `POST /api/v1/hooks/{provider}` | Receive a signed webhook of a git provider |  |  |
+
+### Logs
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/logs` | Follow the output of functions, as server-sent events | `project`, `environment`, `function`, `invocation`, `contains`, `level`, `backlog` |  |
+| `GET /api/v1/logs/lines` | Read the last lines that functions wrote | `project`, `environment`, `function`, `invocation`, `contains`, `level`, `since`, `until`, `limit` |  |
+
+### Telemetry
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/telemetry/calls` | List past calls, refused ones included | `project`, `environment`, `function`, `since`, `until`, `outcome`, `invocation`, `trace`, `limit` |  |
+| `GET /api/v1/telemetry/stats` | Sum up calls per function: errors, cold starts, p50, p95 and p99 | `project`, `environment`, `function`, `since`, `until`, `step` |  |
+| `GET /api/v1/telemetry/traces/{trace}` | Read a trace, as far as you may see it |  |  |
+| `GET /api/v1/telemetry/usage` | Read the CPU and memory of instances | `project`, `environment`, `function`, `since`, `until`, `limit` |  |
+| `GET /api/v1/telemetry/xray/{invocation}` | Read everything about a debug call |  |  |
+
+### Settings
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/settings` | List the settings of the platform or of a project | `project` |  |
+| `PUT /api/v1/settings/{key}` | Change a setting; the next call has it | `project`, `max` | `value` |
+| `DELETE /api/v1/settings/{key}` | Go back to the value a setting has without this one | `project`, `max` |  |
+
+### You
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/me` | Tell who is calling, and their rights |  |  |
+| `GET /api/v1/me/tokens` | List your personal tokens |  |  |
+| `POST /api/v1/me/tokens` | Create a personal token for yourself; its secret is shown once |  | `expires_in`, `name` |
+| `DELETE /api/v1/me/tokens/{token}` | Revoke one of your personal tokens |  |  |
+
+### Users and groups
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/groups` | List the groups and their members |  |  |
+| `POST /api/v1/groups` | Create a group |  | `name` |
+| `DELETE /api/v1/groups/{group}` | Delete a group and the roles it gives |  |  |
+| `PUT /api/v1/groups/{group}/members/{user}` | Add a user to a group |  |  |
+| `DELETE /api/v1/groups/{group}/members/{user}` | Remove a user from a group |  |  |
+| `GET /api/v1/users` | List the users |  |  |
+| `POST /api/v1/users` | Create a user |  | `email`, `name` |
+| `PATCH /api/v1/users/{user}` | Change the email of a user, or disable them |  | `disabled`, `email` |
+| `GET /api/v1/users/{user}/tokens` | List the personal tokens of a user |  |  |
+| `POST /api/v1/users/{user}/tokens` | Create a personal token for a user; its secret is shown once |  | `expires_in`, `name` |
+| `DELETE /api/v1/users/{user}/tokens/{token}` | Revoke a personal token of a user |  |  |
+
+### Rights
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/access` | Tell whether a user or a function could do something, and why | `action`, `on`, `user`, `as` |  |
+| `GET /api/v1/limits/{project}` | Get what the functions of a project may do at most |  |  |
+| `PUT /api/v1/limits/{project}` | Set what the functions of a project may do at most |  | `allow` |
+| `DELETE /api/v1/limits/{project}` | Go back to the default limit |  |  |
+| `GET /api/v1/roles` | List the roles that users and groups have |  |  |
+| `POST /api/v1/roles` | Give a role to a user or a group, on a project or a pattern such as shop/prod |  | `group`, `on`, `role`, `user` |
+| `DELETE /api/v1/roles/{id}` | Take a role back |  |  |
+
+### Tokens for programs
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/tokens` | List the API tokens, without their secrets |  |  |
+| `POST /api/v1/tokens` | Create an API token for a program; its secret is shown once |  | `expires_in`, `name`, `project`, `scopes` |
+| `DELETE /api/v1/tokens/{id}` | Revoke an API token |  |  |
+
+### Call functions
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `POST /call/{project}/preview/{owner}/{name}/{pr}/{function}` | Call a function of a pull request preview |  |  |
+| `POST /call/{project}/{alias}/{function}` | Call a function by its name; the project is a name or an id |  |  |
+
+### WebSockets, from functions
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+
+## Not in the document
+
+| Route | About |
+|---|---|
+| `ANY /run/{project id}/{alias}/...` | call a function by its route. See [Call functions](../build/calling-functions.md) |
+| `ANY /run/{project id}/preview/{owner}/{project name}/{number}/...` | the same, for a preview |
+| `GET /healthz` | whether the API answers |

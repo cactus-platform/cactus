@@ -1,23 +1,26 @@
 $schema: https://api.gitbook.com/gitbook-docs.yaml
+# Which directories GitBook publishes. A space is recognized by its key: never change one.
 site:
   title: Cactus
   structure:
     - type: space
       key: space-guides
-      title: Cactus
-      path: cactus
+      title: Documentation
+      path: documentation
       default: true
       content:
         directory: ./docs
     - type: space
       key: space-self-hosting
-      title: Get Started
-      path: get-started
+      title: Self-hosting
+      path: self-hosting
       content:
         directory: ./deploy/helm/cactus
     - type: space
       key: space-demos
-      title: Demo projects
+      title: Demos
       path: demos
       content:
         directory: ./sandbox/demo
+openapi:
+  cactus-api: ./docs/reference/openapi.json
