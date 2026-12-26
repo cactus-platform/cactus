@@ -19,6 +19,7 @@ export PATH="$PWD/bin:$PATH"
 | `greeter-with-secrets` | environment variables and a secret |
 | `slugify` | a dependency from `requirements.txt` |
 | `recursion` | CPU-heavy recursion: Fibonacci (naive and memoized), N-queens |
+| `xray` | a function that calls two others: the X-ray of a call, traces, logs by level |
 | `stress` | memory, CPU and the 30s timeout |
 
 ## Deploy and call
@@ -96,6 +97,34 @@ npx wscat -c "wss://api.cactus.localhost/run/<project id>/prod/guess"
 ```
 
 `wscat` may need `NODE_OPTIONS=--use-system-ca` to trust the local certificate.
+
+### xray
+
+`checkout` asks `price` and `stock` at the same time, and `stock` is slow. The X-ray shows it without
+reading the code. Everything about calls is off by default, so turn it on for this project first.
+
+```sh
+cd sandbox/demo/xray
+cactus deploy . --name xray
+cactus settings set telemetry.debug_keep 15m --project xray
+cactus invoke --debug dev checkout                 # twice: the first call starts cold
+cactus invoke --debug dev "checkout?item=nothing"  # fails: the error and its stack
+```
+
+The environment is `dev` because debug calls are refused in `prod`. To keep past calls as well, start
+the stack with `./run.sh --history`:
+
+```sh
+cactus settings set telemetry.calls_keep 24h --project xray
+cactus settings set telemetry.logs_keep 24h --project xray
+cactus settings set telemetry.traces_sample 100% --project xray
+cactus invoke dev checkout
+cactus logs --since 1h --level warning             # only 2 left
+curl -H "Authorization: Bearer $CACTUS_TOKEN" \
+  "$CACTUS_API/api/v1/telemetry/stats?project=<project id>"   # calls, errors, p50, p95, p99
+```
+
+More in [docs/observability.md](../../docs/observability.md).
 
 ### stress
 
