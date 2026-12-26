@@ -5,7 +5,7 @@ repository root), then in another terminal, from the repository root:
 
 ```sh
 export CACTUS_API=https://api.cactus.localhost CACTUS_TOKEN=$(cat .cactus-dev/admin-token)
-(cd cli && go build -o ../bin/cactus ./cmd/cactus)
+devtools/cli.sh   # downloads the command line to bin/cactus
 export PATH="$PWD/bin:$PATH"
 ```
 

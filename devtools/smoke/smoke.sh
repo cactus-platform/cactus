@@ -87,7 +87,7 @@ log "building and starting the API"
 ) &
 API_PID=$!
 wait_for api curl -sf "$API/healthz"
-(cd "$ROOT/cli" && go build -o "$WORK/cactus" ./cmd/cactus)
+CLI="$("$ROOT/devtools/cli.sh")" && cp "$CLI" "$WORK/cactus" || fail "no cactus command line"
 
 log "uploading the sample app"
 (cd "$HERE/app" && zip -qr "$WORK/app.zip" .)
