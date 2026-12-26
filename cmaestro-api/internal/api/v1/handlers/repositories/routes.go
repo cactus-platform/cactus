@@ -103,7 +103,16 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.OK(w, artifact)
+	view := struct {
+		*models.Repository
+		Stages []string `json:"stages,omitempty"` // in order, deployed or not
+	}{Repository: artifact}
+	if ingestor := h.App.Services.Ingestor; ingestor != nil && ingestor.Records != nil {
+		if view.Stages, err = ingest.Stages(r.Context(), ingestor.Records, artifactID); err != nil {
+			log.Printf("projects: %s: reading its stages: %v", artifactID, err) // the status matters more
+		}
+	}
+	response.OK(w, view)
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
