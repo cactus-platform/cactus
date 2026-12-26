@@ -1,5 +1,4 @@
 $schema: https://api.gitbook.com/gitbook-docs.yaml
-version: 1
 site:
   title: Cactus
   structure:
@@ -12,8 +11,8 @@ site:
         directory: ./docs
     - type: space
       key: space-self-hosting
-      title: Self-hosting
-      path: self-hosting
+      title: Get Started
+      path: get-started
       content:
         directory: ./deploy/helm/cactus
     - type: space
