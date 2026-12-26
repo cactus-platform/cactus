@@ -236,6 +236,10 @@ func (a *app) logs(ctx context.Context, cl *client.Client, args []string) error 
 	proj := fs.String("project", "", "project id")
 	fn := fs.String("function", "", "only this function")
 	inv := fs.String("invocation", "", "only this invocation")
+	env := fs.String("env", "", "only this environment")
+	level := fs.String("level", "", "only this level, such as error, for lines that are JSON")
+	since := fs.String("since", "", "a time, or how long ago such as 2h: also reads the lines that were kept")
+	until := fs.String("until", "", "like --since")
 	grep := fs.String("grep", "", "only lines containing this text")
 	follow := fs.Bool("f", false, "follow: keep streaming new lines")
 	fs.BoolVar(follow, "follow", false, "follow: keep streaming new lines")
@@ -248,7 +252,7 @@ func (a *app) logs(ctx context.Context, cl *client.Client, args []string) error 
 	if err != nil {
 		return err
 	}
-	return cl.Logs(ctx, client.LogFilter{Project: id, Function: *fn, Invocation: *inv, Contains: *grep, Backlog: *lines}, *follow, 800*time.Millisecond, func(l client.LogLine) {
+	show := func(l client.LogLine) {
 		if *asJSON {
 			b, _ := json.Marshal(l)
 			fmt.Fprintln(a.out, string(b))
@@ -259,7 +263,18 @@ func (a *app) logs(ctx context.Context, cl *client.Client, args []string) error 
 			inv = inv[len(inv)-8:]
 		}
 		fmt.Fprintf(a.out, "%s %-12s %-8s %s\n", l.Time.Local().Format("15:04:05.000"), l.Function, inv, l.Message)
-	})
+	}
+	if *since != "" || *until != "" {
+		if *follow {
+			return usageErr("--since and --until cannot follow")
+		}
+		past, err := cl.Lines(ctx, client.Past{Project: id, Environment: *env, Function: *fn, Invocation: *inv, Contains: *grep, Level: *level, Since: *since, Until: *until, Limit: *lines})
+		for _, l := range past {
+			show(l)
+		}
+		return err
+	}
+	return cl.Logs(ctx, client.LogFilter{Project: id, Environment: *env, Function: *fn, Invocation: *inv, Contains: *grep, Level: *level, Backlog: *lines}, *follow, 800*time.Millisecond, show)
 }
 
 func (a *app) invoke(ctx context.Context, cl *client.Client, args []string) error {
@@ -267,7 +282,7 @@ func (a *app) invoke(ctx context.Context, cl *client.Client, args []string) erro
 	proj := fs.String("project", "", "project id")
 	method := fs.String("method", "", "HTTP method (default: POST with --data, otherwise GET)")
 	data := fs.String("data", "", "JSON payload, or @file, or @- for stdin")
-	debug := fs.Bool("debug", false, "ask for debug output (allowed outside prod)")
+	debug := fs.Bool("debug", false, "show everything about the call (the environment must not be restricted, and telemetry.debug_keep must be set)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -302,6 +317,18 @@ func (a *app) invoke(ctx context.Context, cl *client.Client, args []string) erro
 	}
 	if r.InvocationID != "" {
 		fmt.Fprintf(a.err, "invocation %s, status %d\n", r.InvocationID, r.Status)
+	}
+	if *debug && !r.Xray {
+		fmt.Fprintln(a.err, "this call was not a debug call: the environment is restricted, the setting telemetry.debug_keep is 0s, or you may not read its logs")
+	}
+	if r.Xray {
+		soon, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if x, err := cl.Xray(soon, r.InvocationID); err != nil {
+			fmt.Fprintf(a.err, "its X-ray cannot be read: %v\n", err)
+		} else {
+			printXray(a.err, x, "")
+		}
 	}
 	if r.Status/100 != 2 {
 		return fmt.Errorf("the function answered %d", r.Status)

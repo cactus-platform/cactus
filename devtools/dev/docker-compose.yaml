@@ -33,6 +33,12 @@ services:
     # the docker daemon only allows plain HTTP on localhost
     ports: ["127.0.0.1:5001:5000"]
     volumes: ["registry:/var/lib/registry"]
+  clickhouse: # past calls, traces and logs; only started by ./run.sh --history
+    image: clickhouse/clickhouse-server:25.8
+    profiles: [history]
+    environment: { CLICKHOUSE_USER: cactus, CLICKHOUSE_PASSWORD: cactus }
+    ports: ["127.0.0.1::8123"]
+    volumes: ["clickhouse:/var/lib/clickhouse"]
   openbao:
     # dev mode: in memory, so secrets are gone after a restart
     image: openbao/openbao:2.1.0
@@ -40,6 +46,7 @@ services:
     cap_add: [IPC_LOCK]
     ports: ["127.0.0.1::8200"]
 volumes:
+  clickhouse:
   postgres:
   redis:
   seaweedfs:
