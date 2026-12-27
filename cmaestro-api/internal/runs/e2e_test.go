@@ -24,6 +24,7 @@ import (
 
 	"github.com/cactus-platform/cactus/access/pass"
 	"github.com/cactus-platform/cactus/build/lookup/pyanalyzer"
+	"github.com/cactus-platform/cactus/build/workflow"
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/serve/endpoint"
@@ -35,7 +36,7 @@ import (
 
 const app = `
 import os, pathlib, time
-from cactuskit import cactuize, cactus, cron, current_run, http, queue
+from cactuskit import cactuize, cactus, chain, cron, current_run, http, queue
 
 def note(line):
     with open(os.environ["NOTES"], "a") as f:
@@ -69,6 +70,46 @@ def slow():
 @cactuize(triggers=[cron("* * * * *")])
 def tick():
     note("tick " + current_run().scheduled_at.isoformat())
+
+@cactuize(triggers=[http("POST")])
+def charge(id):
+    note(f"charge {id}")
+    return {"payment": "p-" + id}
+
+@cactuize(triggers=[http("POST")])
+def ship(payment, by):
+    note(f"ship {payment} {by}")
+    if by == "mallory":
+        raise ValueError("no")
+    return ["box"]
+
+@cactuize(triggers=[http("POST")])
+def refund(payment, why):
+    note(f"refund {payment} {why}")
+
+@cactuize(triggers=[http("POST")], network="cactus")
+def approve(run, by):
+    cactus.send_event(run, "approval", {"by": by})
+
+short = chain(charge, "note_payment", triggers=[queue("short")])
+
+@cactuize(triggers=[http("POST")])
+def note_payment(payment):
+    note(f"paid {payment}")
+`
+
+const buy = `
+triggers: [{ http: POST / }]
+steps:
+  charge: { call: charge, input: { id: "${input.id}" } }
+  approval: { after: charge, wait_for: { event: approval, timeout: 1d } }
+  ship:
+    after: approval
+    call: ship
+    input: { payment: "${steps.charge.payment}", by: "${steps.approval.by}" }
+    on_error: refund
+  refund: { call: refund, input: { payment: "${steps.charge.payment}", why: "${error.code}" } }
+output: { payment: "${steps.charge.payment}", shipped: "${steps.ship}" }
 `
 
 // world is an API with real function processes, without images and pods.
@@ -77,34 +118,49 @@ type world struct {
 	url, notes, scheduler string
 	project               uuid.UUID
 	mu                    sync.Mutex
-	targets               []endpoint.Target
-	release               crn.UUID
+	releases              map[crn.UUID][]endpoint.Target
+	live                  crn.UUID
 }
 
 func (w *world) Lookup(context.Context, crn.CRN, string) (catalog.Alias, catalog.Release, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return catalog.Alias{Name: "prod", Kind: catalog.AliasEnv}, catalog.Release{ID: crn.CRN{Service: crn.ServiceRelease, Type: crn.TypeRelease, ID: w.release}}, nil
+	return catalog.Alias{Name: "prod", Kind: catalog.AliasEnv}, w.of(w.live), nil
 }
 
-func (w *world) Targets(context.Context, catalog.Release) ([]endpoint.Target, error) {
+func (w *world) of(id crn.UUID) catalog.Release {
+	return catalog.Release{ID: crn.CRN{Service: crn.ServiceRelease, Type: crn.TypeRelease, ID: id}, Project: crn.CRN{Service: crn.ServiceProject, Type: crn.TypeProject, ID: crn.UUID(w.project)}}
+}
+
+func (w *world) Release(_ context.Context, id crn.CRN) (catalog.Release, error) {
+	return w.of(id.ID), nil
+}
+
+func (w *world) Targets(_ context.Context, r catalog.Release) ([]endpoint.Target, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.targets, nil
+	return w.releases[r.ID.ID], nil
 }
 
 // serve deploys the functions that keep says yes to.
 func (w *world) serve(keep func(name string) bool) {
-	res, err := pyanalyzer.Analyzer{}.Analyze(context.Background(), fstest.MapFS{"app.py": {Data: []byte(app)}}, ".")
+	files := fstest.MapFS{"app.py": {Data: []byte(app)}, "workflows/buy.yaml": {Data: []byte(buy)}}
+	res, err := pyanalyzer.Analyzer{}.Analyze(context.Background(), files, ".")
 	if err != nil || len(res.Diagnostics) > 0 {
 		w.Fatal(err, res.Diagnostics)
 	}
+	functions := res.Functions()
+	graphs, bad, err := workflow.Find(files, ".")
+	functions = append(functions, graphs...)
+	if bad = append(bad, workflow.Check(functions)...); err != nil || len(bad) > 0 {
+		w.Fatal(err, bad)
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.release, w.targets = crn.NewUUID(), nil
-	for _, s := range res.Functions() {
+	w.live = crn.NewUUID()
+	for _, s := range functions {
 		if keep(s.Name) {
-			w.targets = append(w.targets, endpoint.Target{Version: crn.CRN{Service: crn.ServiceFunction, Type: crn.TypeFunctionVersion, ID: crn.NewUUID()}, Spec: s})
+			w.releases[w.live] = append(w.releases[w.live], endpoint.Target{Version: crn.CRN{Service: crn.ServiceFunction, Type: crn.TypeFunctionVersion, ID: crn.NewUUID()}, Spec: s})
 		}
 	}
 }
@@ -156,7 +212,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 	const token = "a-token-for-the-test-only-0123"
 	dir := t.TempDir()
-	w := &world{T: t, notes: filepath.Join(dir, "notes"), scheduler: scheduler, project: uuid.New()}
+	w := &world{T: t, notes: filepath.Join(dir, "notes"), scheduler: scheduler, project: uuid.New(), releases: map[crn.UUID][]endpoint.Target{}}
 	shim, err := os.ReadFile("../../../build/factory/python/shim.py")
 	if err != nil {
 		t.Fatal(err)
@@ -174,13 +230,16 @@ func TestEndToEnd(t *testing.T) {
 	defer srv.Close()
 	pool := &sandbox.Pool{Provider: sandbox.ProcessProvider{}}
 	defer pool.Close()
-	inv := &invoke.Invoker{Aliases: w, Versions: w, Runner: pool, Passes: pass.Keys{Current: []byte(strings.Repeat("k", 40))}}
+	inv := &invoke.Invoker{Aliases: w, Versions: w, Releases: w, Runner: pool, Passes: pass.Keys{Current: []byte(strings.Repeat("k", 40))}}
 	inv.Launch = func(t endpoint.Target, _ []string) (string, sandbox.LaunchSpec) {
 		return t.Version.String(), sandbox.LaunchSpec{Name: t.Spec.Name, Dir: dir, Cmd: []string{"python3", "shim.py"}, Env: append(os.Environ(),
 			"CACTUS_TARGET=app:"+t.Spec.Name, "PYTHONPATH="+kit, "PYTHONDONTWRITEBYTECODE=1", "NOTES="+w.notes, "CACTUS_API="+srv.URL)}
 	}
 	svc := &runs.Service{Scheduler: runs.Scheduler{URL: fmt.Sprintf("http://127.0.0.1:%d", ports[0]), Token: token}, Invoker: inv,
-		Environments: func(context.Context) ([]runs.Environment, error) { return []runs.Environment{{Project: w.project, Name: "prod"}}, nil }}
+		Environments: func(context.Context) ([]runs.Environment, error) {
+			return []runs.Environment{{Project: w.project, Name: "prod"}}, nil
+		}}
+	inv.Start = svc.Start
 	svc.Register(r)
 	guard := auth.Guard{Auth: &auth.Authenticator{Admin: "admin-admin-admin-admin-admin", Passes: inv.Passes, Functions: inv}}
 	(&gateway.Handler{Invoker: inv, Guard: guard, Runs: svc, ProjectID: func(context.Context, string) (string, error) { return w.project.String(), nil }}).Register(r)
@@ -189,20 +248,39 @@ func TestEndToEnd(t *testing.T) {
 	second := w.start(srv.URL, token, sqlPort, ports[1])
 	w.until(10*time.Second, "the start of the schedulers", func() bool { return svc.Scheduler.Ping(context.Background()) == nil })
 
-	order := func(id string) string {
+	post := func(function string, input map[string]string, status int) string {
 		t.Helper()
-		body, _ := json.Marshal(map[string]string{"id": id})
-		req, _ := http.NewRequest("POST", srv.URL+"/run/"+w.project.String()+"/prod/order", bytes.NewReader(body))
+		body, _ := json.Marshal(input)
+		req, _ := http.NewRequest("POST", srv.URL+"/run/"+w.project.String()+"/prod/"+function, bytes.NewReader(body))
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer res.Body.Close()
 		var out struct{ Run string }
-		if json.NewDecoder(res.Body).Decode(&out); res.StatusCode != 200 || out.Run == "" {
-			t.Fatalf("status %d %+v", res.StatusCode, out)
+		if json.NewDecoder(res.Body).Decode(&out); res.StatusCode != status {
+			t.Fatalf("%s: status %d %+v", function, res.StatusCode, out)
 		}
 		return out.Run
+	}
+	order := func(id string) string { t.Helper(); return post("order", map[string]string{"id": id}, 200) }
+	env := runs.Environment{Project: w.project, Name: "prod"}
+	state := func(id string) runs.Run {
+		run, err := svc.Scheduler.Get(context.Background(), w.project, uuid.MustParse(id))
+		if err != nil {
+			t.Log(err)
+		}
+		return run
+	}
+
+	// Two workflows wait for approval while every scheduler dies and another release goes live.
+	good, refused := post("buy", map[string]string{"id": "g"}, 202), post("buy", map[string]string{"id": "r"}, 202)
+	if _, err := svc.Create(context.Background(), runs.Order{Environment: env, Queue: "short", Input: json.RawMessage(`{"id":"s"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	w.until(20*time.Second, "the chain", func() bool { return slices.Contains(w.lines("paid"), "paid p-s") })
+	for _, id := range []string{good, refused} {
+		w.until(20*time.Second, "the wait", func() bool { s := state(id).Steps; return len(s) == 2 && s[1].State == "running" })
 	}
 	id := order("a")
 	w.until(20*time.Second, "on_success", func() bool { return slices.Contains(w.lines("done"), "done a send") })
@@ -218,7 +296,6 @@ func TestEndToEnd(t *testing.T) {
 	w.until(20*time.Second, "the restart", func() bool { return len(w.lines("send bad")) == 2 })
 
 	// Whichever scheduler has the Run dies without a word: the other one takes over.
-	env := runs.Environment{Project: w.project, Name: "prod"}
 	if _, err := svc.Create(context.Background(), runs.Order{Environment: env, Queue: "slow"}); err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +305,21 @@ func TestEndToEnd(t *testing.T) {
 	third := w.start(srv.URL, token, sqlPort, ports[1])
 	svc.Scheduler.URL = fmt.Sprintf("http://127.0.0.1:%d", ports[1])
 	w.until(100*time.Second, "taking over", func() bool { return slices.Contains(w.lines("slow"), "slow 2") })
+
+	w.serve(func(name string) bool { return name != "ship" && name != "refund" && name != "buy" })
+	post("approve", map[string]string{"run": good, "by": "ada"}, 200)
+	post("approve", map[string]string{"run": refused, "by": "mallory"}, 200)
+	for id, want := range map[string]string{good: `{"payment":"p-g","shipped":["box"]}`, refused: `{"payment":"p-r","shipped":null}`} {
+		w.until(20*time.Second, "the end of the workflow", func() bool { return state(id).State == "succeeded" })
+		var got bytes.Buffer
+		if run := state(id); json.Compact(&got, run.Result) != nil || got.String() != want {
+			t.Errorf("%s: %+v", got.String(), run)
+		}
+	}
+	if got := append(w.lines("ship"), w.lines("refund")...); !slices.Equal(got, []string{"ship p-g ada", "ship p-r mallory", "refund p-r handler_error"}) &&
+		!slices.Equal(got, []string{"ship p-r mallory", "ship p-g ada", "refund p-r handler_error"}) {
+		t.Errorf("%v", got)
+	}
 
 	// By now the clock passed a minute at least once, with one Run for each.
 	w.until(70*time.Second, "a tick", func() bool { return len(w.lines("tick")) > 0 })
