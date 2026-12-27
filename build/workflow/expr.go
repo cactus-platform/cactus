@@ -31,7 +31,7 @@ const (
 // An expression may cost this much, which is plenty for data of a megabyte, and take
 // this long. Without a limit one could keep the scheduler busy for ever.
 const (
-	maxCost = 5_000_000
+	maxCost = 1_000_000
 	maxTime = time.Second
 	maxExpr = 4096
 )
