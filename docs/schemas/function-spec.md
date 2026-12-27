@@ -25,7 +25,7 @@ instead of the code.
 
 | Field | About |
 |---|---|
-| `name`, `controller`, `prefix` | the name, and the Python class it is in |
+| `name`, `controller`, `prefix` | the name, and the class, group or controller type it is in |
 | `file`, `line` | where it is declared |
 | `description` | from its documentation |
 | `args` | name, type and whether it is required |

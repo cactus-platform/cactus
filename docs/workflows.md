@@ -24,7 +24,8 @@ The input of the workflow goes to the first function, and the result of each to 
 one gets an object with the result of each, by name. The result of the last is that of the workflow.
 
 A chain takes functions or their names, `triggers`, `visibility`, `on_success`, `on_error`, `id` and `renamed_from`.
-It is named after the variable, at the top level of its file. Python has it now.
+It is named after the variable, at the top level of its file. In Node.js the functions are a list of names, and the
+options follow: `export const order = chain(["validate", "charge"], { triggers: [queue("orders")] })`. Go has no chain; a file does the same.
 
 ## A graph, in a file
 
@@ -129,8 +130,46 @@ done returns its saved result at once. Two rules follow:
 A step is known by its name: that of its function or event, with a number when it comes again (`charge_2`). `name=` chooses another.
 What stops the function is no `Exception`, so `except Exception` does not catch it. `finally` and `with` blocks do run each time.
 
+Node.js and Go have the same steps:
+
+{% tabs %}
+{% tab title="Node.js" %}
+```ts
+import { cactuize, step } from "cactuskit";
+
+export const order = cactuize({ workflow: true }, async ({ id }: { id: string }) => {
+  const payment = await step.call("charge", { id }, { retries: 3 });
+  await step.waitFor("approval", { timeout: "3d" });
+  await Promise.all([step.call("ship", { id }), step.call("notify", { id })]); // at the same time
+  return payment.id;
+});
+```
+{% endtab %}
+{% tab title="Go" %}
+```go
+import "github.com/qerdinger/cactuskit/go/step"
+
+//cactus:function workflow=true
+func Order(ctx context.Context, in Order) (string, error) {
+	var payment Payment
+	if err := step.Call(ctx, "Charge", in, &payment, step.Retries(3)); err != nil {
+		return "", err
+	}
+	if err := step.WaitFor(ctx, "approval", nil, step.Timeout(72*time.Hour)); err != nil {
+		return "", err
+	}
+	ship, notify := step.Start(ctx, "Ship", in, step.Retries(2)), step.Start(ctx, "Notify", in)
+	return payment.ID, errors.Join(ship.Result(nil), notify.Result(nil)) // at the same time
+}
+```
+{% endtab %}
+{% endtabs %}
+
+In Node.js a step begins when it is asked for, also without `await`, and nothing after a stop runs, not even `finally`. In Go
+a stop ends the goroutine: deferred calls run, and `recover` does not see it.
+
 An error of the function itself is tried again 3 times by default, and goes on after the last step. The results of all
-steps have 16 MiB at most. Python has this now.
+steps have 16 MiB at most.
 
 ## Starting one
 

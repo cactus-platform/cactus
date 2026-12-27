@@ -25,8 +25,41 @@ def send(to: str, order: str = "", remind: str = ""): ...
 def alert(function: str, input: dict, error: dict): ...
 ```
 
-This needs a [scheduler](#the-scheduler). Without one a deploy with these triggers fails. Python has them now;
-Node.js and Go do not yet.
+This needs a [scheduler](#the-scheduler). Without one a deploy with these triggers fails.
+
+{% tabs %}
+{% tab title="Node.js" %}
+```ts
+import { cactuize, cactus, cron, queue } from "cactuskit";
+
+export const clean = cactuize({ triggers: [cron("0 3 * * *", "Europe/Paris")] }, () => undefined);
+export const order = cactuize({ method: "POST", network: "cactus" }, ({ email }: { email: string }) =>
+  cactus.enqueue("mail", { to: email }, { delay: 86_400 }));
+export const send = cactuize({ triggers: [queue("mail")], retries: 5, onError: queue("alerts") },
+  ({ to }: { to: string }, { run }) => console.log(to, run?.id));
+```
+{% endtab %}
+{% tab title="Go" %}
+```go
+//cactus:function
+//cactus:cron 0 3 * * * Europe/Paris
+func Clean(ctx context.Context) (any, error) { return nil, nil }
+
+//cactus:function method=POST network=cactus
+func Order(ctx context.Context, in Order) (string, error) {
+	return cactuskit.Enqueue(ctx, "mail", Mail{To: in.Email}, 24*time.Hour)
+}
+
+//cactus:function retries=5 on_error=queue:alerts
+//cactus:queue mail
+func Send(ctx context.Context, in Mail) (any, error) {
+	run, _ := cactuskit.CurrentRun(ctx)
+	fmt.Println(in.To, run.ID)
+	return nil, nil
+}
+```
+{% endtab %}
+{% endtabs %}
 
 ## Schedules
 
@@ -67,7 +100,8 @@ stateDiagram-v2
 - A Run whose function is gone fails with `function_gone`.
 
 {% hint style="warning" %}
-A Run can happen twice, when something crashed in the middle. `current_run().id` is the same both times: record it if
+A Run can happen twice, when something crashed in the middle. `current_run().id` (`run.id` in the context of Node.js,
+`cactuskit.CurrentRun(ctx)` in Go) is the same both times: record it if
 the work must not be done twice.
 {% endhint %}
 

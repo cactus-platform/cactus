@@ -106,7 +106,7 @@ Used under `defaults` and `functions.<name>`:
 | `attributes` | none | information for other projects |
 | `precedence` | `default` | `override` makes this block win over the code |
 
-In Python, a method of a class is named `Class.method`. Middlewares are declared in code only.
+A function of a class (Python), a group (Node.js) or a controller type (Go) is named `Class.method`. Middlewares are declared in code only.
 
 ## Which value wins
 
