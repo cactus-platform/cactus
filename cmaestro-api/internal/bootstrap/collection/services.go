@@ -10,6 +10,7 @@ import (
 	"cmaestro-api/internal/ingest"
 	"cmaestro-api/internal/people"
 	"cmaestro-api/internal/replies"
+	"cmaestro-api/internal/runs"
 	"cmaestro-api/internal/sessions"
 	"cmaestro-api/internal/settings"
 	"cmaestro-api/internal/sources"
@@ -68,6 +69,8 @@ type Services struct {
 	Sockets *gateway.Sockets
 	// Logs is the bus function output flows through, read by the live-tail endpoint.
 	Logs telemetry.Bus
+	// Runs is queued work. It is never nil, also without a scheduler.
+	Runs *runs.Service
 	// Hooks receives git provider webhooks.
 	Hooks *hooks.Service
 	// Guard protects the API routes.
@@ -155,6 +158,10 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	}
 	log.Printf("Image registry: %s", registry)
 
+	scheduler, err := newScheduler()
+	if err != nil {
+		return nil, err
+	}
 	who := people.People{Store: people.SQL{DB: conns.SQL}}
 	numbers := &settings.Settings{Table: settings.SQL{DB: conns.SQL}, Store: conns.Store}
 	pipe := pipeline.Pipeline{
@@ -173,6 +180,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		ProjectID: projectID(repos.Repository),
 		Limit:     who.Limits,
 		Settings:  numbers.Check,
+		Scheduler: scheduler.Installed(),
 	}
 
 	passes, err := passKeys()
@@ -251,7 +259,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		People:     who,
 		Settings:   numbers,
 		History:    watch.history,
-		Stack:      newStack(conns, registry, watch.history),
+		Stack:      newStack(conns, registry, watch.history, scheduler),
 		Reports:    watch.reports,
 		ProjectID:  projectID(repos.Repository),
 		Catalog:    catalog.Catalog{Store: store},
@@ -261,6 +269,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Invoker:    invoker,
 		Sockets:    openSockets(ctx, conns),
 		Logs:       logs,
+		Runs:       &runs.Service{Scheduler: scheduler, Invoker: invoker, Environments: environments(repositorySvc, repos.Project)},
 		Hooks: &hooks.Service{
 			Controllers: syncRegistry(),
 			Bindings:    repos.Binding,
@@ -278,6 +287,47 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		},
 		Ingestor: ingestor,
 	}, nil
+}
+
+// newScheduler tells how to reach the scheduler: CMAESTRO_SCHEDULER_URL, and the
+// secret that both sides share, CMAESTRO_SCHEDULER_TOKEN. Without the first there is none.
+func newScheduler() (runs.Scheduler, error) {
+	s := runs.Scheduler{URL: strings.TrimRight(os.Getenv("CMAESTRO_SCHEDULER_URL"), "/"), Token: os.Getenv("CMAESTRO_SCHEDULER_TOKEN")}
+	if s.URL == "" {
+		log.Printf("Scheduler: none (CMAESTRO_SCHEDULER_URL is not set): functions with cron or queue triggers cannot be deployed")
+		return s, nil
+	}
+	if len(s.Token) < 24 {
+		return s, errors.New("set CMAESTRO_SCHEDULER_TOKEN (at least 24 characters, the same as the scheduler's)")
+	}
+	return s, nil
+}
+
+// environments lists what can have cron triggers.
+func environments(projects interface {
+	List(ctx context.Context) ([]*models.Repository, error)
+}, aliases interface {
+	ListAliases(ctx context.Context, projectID uuid.UUID) ([]models.CatalogAlias, error)
+}) func(ctx context.Context) ([]runs.Environment, error) {
+	return func(ctx context.Context) ([]runs.Environment, error) {
+		list, err := projects.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var out []runs.Environment
+		for _, p := range list {
+			served, err := aliases.ListAliases(ctx, p.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, a := range served {
+				if a.Kind == string(catalog.AliasEnv) {
+					out = append(out, runs.Environment{Project: p.ID, Name: a.Name})
+				}
+			}
+		}
+		return out, nil
+	}
 }
 
 // secretRegistry builds the env connectors. The default connector is the

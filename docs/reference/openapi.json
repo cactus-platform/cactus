@@ -1605,6 +1605,227 @@
         }
       }
     },
+    "/api/v1/runs/{project}": {
+      "get": {
+        "operationId": "ListRuns",
+        "summary": "List the runs of a project, the newest first, without their data",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "description": "only of this environment",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "function",
+            "in": "query",
+            "required": false,
+            "description": "only of this function",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "waiting, running, succeeded, failed or canceled",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "id of a run: only older ones",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "50 by default, 500 at most",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Runs"
+          },
+          "503": {
+            "description": "No scheduler answers"
+          }
+        }
+      },
+      "post": {
+        "operationId": "StartRun",
+        "summary": "Run a function now or later, without waiting for it",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "delay": {
+                    "type": "string"
+                  },
+                  "environment": {
+                    "type": "string"
+                  },
+                  "function": {
+                    "type": "string"
+                  },
+                  "input": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "environment",
+                  "function"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The id of the run"
+          },
+          "404": {
+            "description": "No such function"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{project}/{id}": {
+      "get": {
+        "operationId": "GetRun",
+        "summary": "Get a run with its input, result and attempts",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run"
+          },
+          "404": {
+            "description": "No such run"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{project}/{id}/cancel": {
+      "post": {
+        "operationId": "CancelRun",
+        "summary": "Cancel a run; one that is running is stopped",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Canceled, or about to be"
+          },
+          "404": {
+            "description": "No such run"
+          },
+          "409": {
+            "description": "It is over"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{project}/{id}/restart": {
+      "post": {
+        "operationId": "RestartRun",
+        "summary": "Begin a run that is over again, with the same input",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The id of the new run"
+          },
+          "404": {
+            "description": "No such run"
+          },
+          "409": {
+            "description": "It is not over"
+          }
+        }
+      }
+    },
     "/api/v1/settings": {
       "get": {
         "operationId": "ListSettings",
@@ -2480,6 +2701,50 @@
           },
           "404": {
             "description": "No such function, or you may not call it"
+          }
+        }
+      }
+    },
+    "/runs": {
+      "post": {
+        "operationId": "Enqueue",
+        "summary": "Put work in a queue, for a function of the same environment",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "delay": {
+                    "type": "number"
+                  },
+                  "input": {
+                    "type": "object"
+                  },
+                  "queue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "queue"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The id of the run"
+          },
+          "404": {
+            "description": "No function of the environment takes this queue"
+          },
+          "409": {
+            "description": "Too many runs led to one another"
+          },
+          "503": {
+            "description": "No scheduler answers"
           }
         }
       }

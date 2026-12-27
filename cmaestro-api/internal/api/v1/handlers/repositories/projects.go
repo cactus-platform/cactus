@@ -63,6 +63,7 @@ type Projects struct {
 	Deployments deployments.Store
 	Sources     sources.Store // files of earlier uploads
 	Switch      switcher
+	Runs        forgetter // the scheduler
 }
 
 type forgetter interface {
@@ -73,6 +74,7 @@ func newProjects(app *bootstrap.App) *Projects {
 	p := &Projects{
 		Repositories: app.Services.Repository,
 		Records:      app.Repositories.Project,
+		Runs:         app.Services.Runs.Scheduler,
 		Ingest:       app.Services.Ingest,
 		Catalog:      app.Services.Catalog.Store,
 		Secrets:      app.Services.Secrets,
@@ -277,6 +279,11 @@ func (h *Projects) Delete(w http.ResponseWriter, r *http.Request) {
 	if h.Sources != nil {
 		if err := h.Sources.Forget(r.Context(), id.String()); err != nil {
 			log.Printf("projects: %s: forgetting its files: %v", id, err)
+		}
+	}
+	if h.Runs != nil {
+		if err := h.Runs.Forget(r.Context(), id.String()); err != nil {
+			log.Printf("projects: %s: forgetting its runs, which expire by themselves: %v", id, err)
 		}
 	}
 	if h.People.Store != nil {

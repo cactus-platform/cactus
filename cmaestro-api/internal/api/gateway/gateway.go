@@ -6,6 +6,7 @@ import (
 	"cmaestro-api/internal/api/transport/http/docs"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/ingest"
+	"cmaestro-api/internal/runs"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,8 @@ type Handler struct {
 	ProjectID func(ctx context.Context, name string) (string, error)
 	// Sockets are the open WebSockets. Without them no function can have one.
 	Sockets *Sockets
+	// Runs creates queued work.
+	Runs *runs.Service
 }
 
 // ErrNoProject means that no project has a name.
@@ -68,6 +71,9 @@ func (h *Handler) Register(r chi.Router) {
 	r.HandleFunc("/run/{project}/{alias}", h.Serve)
 	r.HandleFunc("/run/{project}/{alias}/*", h.Serve)
 	h.registerConnections(r)
+	if h.Runs != nil {
+		h.registerRuns(r)
+	}
 }
 
 // aliasOf returns the alias a request addresses, or false for a malformed one.

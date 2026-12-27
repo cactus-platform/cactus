@@ -142,5 +142,5 @@ func (p *Principal) Caller() invoke.Caller {
 	if p == nil {
 		return invoke.Caller{}
 	}
-	return invoke.Caller{Subject: p.Subject, User: p.User, Invocation: p.Pass.Invocation, Trace: p.Pass.Trace, Debug: p.Pass.Debug}
+	return invoke.Caller{Subject: p.Subject, User: p.User, Invocation: p.Pass.Invocation, Trace: p.Pass.Trace, Debug: p.Pass.Debug, Chain: p.Pass.Chain}
 }

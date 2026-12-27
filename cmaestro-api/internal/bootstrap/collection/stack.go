@@ -2,6 +2,7 @@ package collection
 
 import (
 	"cmaestro-api/internal/history"
+	"cmaestro-api/internal/runs"
 	"cmaestro-api/internal/stack"
 	"context"
 	"os"
@@ -9,7 +10,7 @@ import (
 )
 
 // newStack lists the services that Cactus runs on, and what needs each of them.
-func newStack(conns *Connections, registry string, past *history.ClickHouse) *stack.Stack {
+func newStack(conns *Connections, registry string, past *history.ClickHouse, scheduler runs.Scheduler) *stack.Stack {
 	s := &stack.Stack{Version: version(), Checks: []stack.Check{
 		{Name: "api", Needed: "everything", Probe: func(context.Context) error { return nil }},
 		{Name: "database", Needed: "everything: projects, access and what environments serve", Probe: func(ctx context.Context) error {
@@ -32,6 +33,7 @@ func newStack(conns *Connections, registry string, past *history.ClickHouse) *st
 		{Name: "registry", Needed: "deployments and cold starts: it keeps the images", Probe: stack.Registry("", registry)},
 		{Name: "builder", Needed: "deployments: it builds the images", Probe: stack.Builder("")},
 		{Name: "history", Needed: "past calls, traces, graphs and the map"},
+		{Name: "scheduler", Needed: "cron and queue triggers"},
 	}}
 	probe := func(name string, f func(context.Context) error) {
 		for i := range s.Checks {
@@ -45,6 +47,9 @@ func newStack(conns *Connections, registry string, past *history.ClickHouse) *st
 	}
 	if addr := os.Getenv("CMAESTRO_OPENBAO_ADDR"); addr != "" {
 		probe("secrets", stack.OpenBao(addr))
+	}
+	if scheduler.Installed() {
+		probe("scheduler", scheduler.Ping)
 	}
 	if past != nil {
 		probe("history", past.Ping)

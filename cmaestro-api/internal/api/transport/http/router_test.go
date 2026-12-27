@@ -5,6 +5,7 @@ import (
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
 	"cmaestro-api/internal/bootstrap/collection"
+	"cmaestro-api/internal/runs"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,7 @@ import (
 func TestEveryRouteIsDocumented(t *testing.T) {
 	app := &bootstrap.App{
 		Connections: &collection.Connections{}, Repositories: &collection.Repositories{},
-		Services: &collection.Services{Guard: auth.Guard{Disabled: true}},
+		Services: &collection.Services{Guard: auth.Guard{Disabled: true}, Runs: &runs.Service{}},
 	}
 	r := NewRouter(app)
 	w := httptest.NewRecorder()
@@ -57,7 +58,7 @@ func TestOpenAPIFileIsCurrent(t *testing.T) {
 	const file = "../../../../../docs/reference/openapi.json"
 	app := &bootstrap.App{
 		Connections: &collection.Connections{}, Repositories: &collection.Repositories{},
-		Services: &collection.Services{Guard: auth.Guard{Disabled: true}},
+		Services: &collection.Services{Guard: auth.Guard{Disabled: true}, Runs: &runs.Service{}},
 	}
 	w := httptest.NewRecorder()
 	NewRouter(app).ServeHTTP(w, httptest.NewRequest("GET", "/openapi.json", nil))
