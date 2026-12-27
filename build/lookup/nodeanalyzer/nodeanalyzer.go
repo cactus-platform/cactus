@@ -5,6 +5,9 @@
 // A function is an exported constant declared with the cactuskit library:
 //
 //	export const hello = cactuize({ method: "GET" }, ({ name }) => ({ hello: name }));
+//
+// With an object of such functions it is a group, whose options they share, and
+// chain(["a", "b"]) is a workflow of functions.
 package nodeanalyzer
 
 import (
@@ -84,6 +87,9 @@ func (a Analyzer) Analyze(ctx context.Context, fsys fs.FS, root string) (lookup.
 	var res lookup.Result
 	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
 		return lookup.Result{}, fmt.Errorf("nodeanalyzer: bad output: %w", err)
+	}
+	for i := range res.Controllers {
+		res.Diagnostics = append(res.Diagnostics, res.Controllers[i].Inherit()...)
 	}
 	return res, nil
 }

@@ -10,9 +10,15 @@ import { posix } from "node:path";
 const { parse } = createRequire(import.meta.url)("./babel-parser.cjs");
 
 const METHODS = new Set(["ANY", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
-const STRINGS = new Set(["memory", "cpu", "timeout", "id", "renamedFrom", "path", "cache"]);
-const NUMBERS = new Set(["maxConcurrency", "warm"]);
+const STRINGS = new Set(["memory", "cpu", "timeout", "id", "renamedFrom", "path", "cache", "prefix", "description"]);
+const NUMBERS = new Set(["maxConcurrency", "warm", "retries"]);
 const NETWORKS = new Set(["isolated", "cactus", "full"]);
+// What a group of functions can say as well as one of them.
+const SHARED = new Set([
+  "prefix", "visibility", "scopes", "auth", "middlewares", "attributes", "network", "warm",
+  "memory", "cpu", "timeout", "maxConcurrency", "retries", "onSuccess", "onError",
+]);
+const CHAIN = new Set(["triggers", "visibility", "onSuccess", "onError", "id", "renamedFrom", "description"]);
 // Names become part of an image repository, which has fewer characters.
 const NAME = /^[A-Za-z][A-Za-z0-9]*(_[A-Za-z0-9]+)*$/;
 
@@ -112,12 +118,13 @@ function reference(node) {
   return null;
 }
 
-// options reads the first argument of cactuize. fail(node, message) reports.
-function options(node, called, fail) {
+// options reads the options of a function, a group or a chain. of is what may be said, and
+// about what; without it they are those of a function. fail(node, message) reports.
+function options(node, called, fail, of) {
   const out = { middlewares: [], groups: [] };
   node = unwrap(node);
   if (node?.type !== "ObjectExpression") {
-    fail(node, "the options must be written as an object: cactuize({ ... }, handler)");
+    fail(node, "the options must be written out as an object");
     return out;
   }
   for (const p of node.properties) {
@@ -127,14 +134,20 @@ function options(node, called, fail) {
       continue;
     }
     const value = unwrap(p.value);
-    if (name === "auth") {
+    if (of && !of.names.has(name)) {
+      fail(p, `'${name ?? p.key?.name}' is not an option of ${of.what}`, "JS004");
+    } else if (!of && name === "prefix") {
+      fail(p, "'prefix' is for groups; the path of a function is in its triggers", "JS004");
+    } else if (!of && name === "description") {
+      fail(p, "'description' is for chains; that of a function is its comment", "JS004");
+    } else if (name === "auth") {
       out.auth = reference(value) ?? "custom";
     } else if (name === "middlewares") {
       middlewares(value, called, out, fail);
     } else if (name === "triggers" || name === "entries") {
       if (out.entries) fail(p, "'entries' is the former name of 'triggers': use only triggers");
       out.entries = triggers(value, name, called, fail);
-    } else if (name === "raw" || name === "websocket" || name === "stateful") {
+    } else if (name === "raw" || name === "websocket" || name === "stateful" || name === "workflow") {
       if (typeof literal(value) !== "boolean") fail(p, `'${name}' must be true or false`);
       out[name] = literal(value) === true;
     } else if (name === "method") {
@@ -148,6 +161,9 @@ function options(node, called, fail) {
       const list = value?.type === "ArrayExpression" ? texts(value) : typeof literal(value) === "string" ? [literal(value)] : undefined;
       if (!list) fail(p, `'${name}' must be a literal string or a list of them`);
       else out[name] = list;
+    } else if (name === "onSuccess" || name === "onError") {
+      out[name] = destinations(value, called);
+      if (!out[name]) fail(p, `'${name}' takes queue("name") and the names of functions, written out`);
     } else if (name === "attributes") {
       const found = value?.type === "ObjectExpression" ? attribute(value) : undefined;
       if (!found) fail(p, "'attributes' must be an object with literal text, numbers, booleans, lists of text or objects");
@@ -185,16 +201,66 @@ function middlewares(node, called, out, fail) {
 }
 
 function triggers(node, option, called, fail) {
-  const wrong = (n) => fail(n, `'${option}' must be a list like [http("GET", "/")] with literal values`);
+  const wrong = (n) => fail(n, `'${option}' must be a list like [http("GET", "/"), cron("@daily"), queue("mail")] with literal values`);
   if (node?.type !== "ArrayExpression" || node.elements.length === 0) return wrong(node);
   const out = [];
   for (const item of node.elements) {
-    const args = called(item) === "http" ? unwrap(item).arguments.map(literal) : [];
-    const [method, path = "/"] = args;
-    if (args.length < 1 || args.length > 2 || args.includes(undefined) || typeof path !== "string" || !METHODS.has(String(method).toUpperCase())) return wrong(item ?? node);
-    out.push({ method: method.toUpperCase(), path });
+    const kind = called(item);
+    const args = ["http", "cron", "queue"].includes(kind) ? unwrap(item).arguments.map(literal) : [];
+    if (args.length < 1 || args.length > (kind === "queue" ? 1 : 2) || args.some((x) => typeof x !== "string")) return wrong(item ?? node);
+    const [first, second] = args;
+    if (kind === "http") {
+      if (!METHODS.has(first.toUpperCase())) return wrong(item);
+      out.push({ kind, params: { method: first.toUpperCase(), path: second ?? "/" } });
+    } else if (kind === "cron") {
+      out.push({ kind, params: { schedule: first, ...(second ? { timezone: second } : {}) } });
+    } else {
+      out.push({ kind, params: { name: first } });
+    }
   }
   return out;
+}
+
+// destinations reads where the result of a Run goes, undefined for what it cannot read.
+function destinations(node, called) {
+  const out = (node?.type === "ArrayExpression" ? node.elements : [node]).map((item) => {
+    if (called(item) === "queue") {
+      const [name, ...more] = unwrap(item).arguments.map(literal);
+      return typeof name === "string" && !more.length ? { kind: "queue", params: { name } } : undefined;
+    }
+    return typeof literal(item) === "string" ? { kind: "function", params: { name: literal(item) } } : undefined;
+  });
+  return out.includes(undefined) ? undefined : out;
+}
+
+// steps reads the functions of a chain: each step gets the result of the one before.
+function steps(node, called, fail) {
+  const wrong = (n) => fail(n, 'a chain takes a list of the names of functions and parallel("a", "b") groups, written out', "JS014");
+  node = unwrap(node);
+  if (node?.type !== "ArrayExpression" || node.elements.length === 0) return wrong(node);
+  const out = [];
+  const taken = new Set();
+  let before = []; // the names of the last steps
+  let given; // the input that they make
+  for (const item of node.elements) {
+    const together = called(item) === "parallel";
+    const members = together ? unwrap(item).arguments : [item];
+    if (members.length === 0) return wrong(item);
+    const group = [];
+    for (const m of members) {
+      const call = literal(m);
+      if (typeof call !== "string" || !call) return wrong(m ?? item);
+      const base = call.replace(/[^A-Za-z0-9_]/g, "_");
+      let name = base;
+      for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
+      taken.add(name);
+      group.push(name);
+      out.push({ name, line: m.loc.start.line, call, ...(before.length ? { after: before, input: given } : {}) });
+    }
+    before = group;
+    given = together ? Object.fromEntries(group.map((g) => [g, `\${steps.${g}}`])) : `\${steps.${group[0]}}`;
+  }
+  return { steps: out, output: given };
 }
 
 // scope finds the top-level functions and types of a module.
@@ -293,6 +359,7 @@ function walk(node, visit) {
 }
 
 const seen = new Map(); // lower case name -> file
+const DECLARES = new Set(["cactuize", "chain"]);
 
 function analyze(file, program) {
   const called = kit(program);
@@ -308,7 +375,7 @@ function analyze(file, program) {
     const d = inline || s;
     if (d.type !== "VariableDeclaration") continue;
     for (const v of d.declarations) {
-      if (v.id.type !== "Identifier" || called(v.init) !== "cactuize") continue;
+      if (v.id.type !== "Identifier" || !DECLARES.has(called(v.init))) continue;
       declared.set(unwrap(v.init), v.id.name);
       docs.set(unwrap(v.init), documentation(s));
       if (inline) exported.set(v.id.name, v.id.name);
@@ -317,36 +384,78 @@ function analyze(file, program) {
 
   let found = false;
   walk(program.body, (node) => {
-    if (called(node) !== "cactuize" || node.type !== "CallExpression") return true;
+    const word = node.type === "CallExpression" ? called(node) : null;
+    if (!DECLARES.has(word)) return true;
     found = true;
     const name = exported.get(declared.get(node));
     if (!name || name === "default") {
-      report("JS003", file, node, "a function must be exported by name: export const hello = cactuize({ ... }, handler)");
+      report("JS003", file, node, word === "chain" ? 'a chain must be exported by name: export const order = chain(["a", "b"])'
+        : "a function must be exported by name: export const hello = cactuize({ ... }, handler)");
       return false;
     }
-    if (!NAME.test(name)) {
+    if (word === "chain") {
+      if (free(name, file, node)) controllers.push({ name: "", children: [chainSpec(name, file, node, called, docs.get(node))] });
+      return false;
+    }
+    const members = unwrap(node.arguments[1]);
+    if (node.arguments.length === 2 && members?.type === "ObjectExpression") {
+      group(name, file, node, members);
+      return false;
+    }
+    const s = declaredFunction(name, file, node, docs.get(node));
+    if (s) controllers.push({ name: "", children: [s] });
+    return false;
+  });
+
+  // group reads the functions of cactuize({ ... }, { one: cactuize(...) }).
+  function group(name, file, node, members) {
+    const o = options(node.arguments[0], called, (n, message, code = "JS005") => report(code, file, n ?? node, `${name}: ${message}`), { names: SHARED, what: "a group, but of its functions" });
+    const children = [];
+    for (const p of members.properties) {
+      const member = key(p);
+      const value = unwrap(p.value);
+      if (member === null || called(value) !== "cactuize") {
+        report("JS003", file, p, `${name}: a group holds functions, each declared in place: ${member ?? "name"}: cactuize({ ... }, handler)`);
+        continue;
+      }
+      const s = declaredFunction(`${name}.${member}`, file, value, documentation(p));
+      if (s) children.push(s);
+    }
+    if (members.properties.length === 0) report("JS003", file, node, `${name}: a group needs at least one function`);
+    if (free(name, file, node, true)) controllers.push({ name, defaults: { ...shared(o), prefix: o.prefix ?? name.toLowerCase(), file, line: node.loc.start.line }, children });
+  }
+
+  // free reports a name that cannot be used, or that another function has.
+  function free(name, file, node, ofGroup = false) {
+    if (!name.split(".").every((part) => NAME.test(part))) {
       report("JS006", file, node, `function ${name}: a name has letters, digits and single underscores, and starts with a letter`);
       return false;
     }
-    const other = seen.get(name.toLowerCase());
+    const taken = ofGroup ? name.toLowerCase() + "." : name.toLowerCase();
+    const other = seen.get(taken);
     if (other) {
-      report("JS007", file, node, `function ${name} is also declared in ${other}`);
+      report("JS007", file, node, `${ofGroup ? "group" : "function"} ${name} is also declared in ${other}`);
       return false;
     }
-    seen.set(name.toLowerCase(), file);
+    seen.set(taken, file);
+    return true;
+  }
+
+  // declaredFunction describes one cactuize({ ... }, handler), null when it cannot be one.
+  function declaredFunction(name, file, node, description) {
+    if (!free(name, file, node)) return null;
     const o = options(node.arguments[0], called, (n, message, code = "JS005") => report(code, file, n ?? node, `${name}: ${message}`));
     let handler = unwrap(node.arguments[1]);
     if (handler?.type === "Identifier") handler = functions.get(handler.name) ?? handler;
     if (node.arguments.length !== 2 || ["ObjectExpression", "StringLiteral", "NumericLiteral"].includes(handler.type)) {
       report("JS008", file, node, `${name}: cactuize takes the options and one function`);
-      return false;
+      return null;
     }
     if (!o.raw && typedAsRequest(handler, types)) {
       report("JS009", file, node, `${name}: a function that takes the Request needs the option raw: true`);
     }
-    controllers.push({ name: "", children: [spec(name, file, node, o, docs.get(node), o.raw || o.websocket ? [] : parameters(isCode(handler) ? handler : null, types))] });
-    return false;
-  });
+    return spec(name, file, node, o, description, o.raw || o.websocket ? [] : parameters(isCode(handler) ? handler : null, types));
+  }
   return found;
 }
 
@@ -366,35 +475,67 @@ function documentation(statement) {
   return (tags < 0 ? lines : lines.slice(0, tags)).join("\n").trim();
 }
 
-function spec(name, file, node, o, description, args) {
-  const routes = o.entries ?? [{ method: o.method ?? (o.raw ? "ANY" : "GET"), path: o.path ?? (o.raw ? "/{path...}" : "/") }];
+function chainSpec(name, file, node, called, description) {
+  const fail = (n, message, code = "JS005") => report(code, file, n ?? node, `${name}: ${message}`);
+  const o = node.arguments.length > 1 ? options(node.arguments[1], called, fail, { names: CHAIN, what: "a chain" }) : {};
+  return {
+    name,
+    file,
+    line: node.loc.start.line,
+    args: [],
+    entries: o.entries ?? [],
+    description: o.description || (description ?? ""),
+    visibility: o.visibility ?? null,
+    on_success: o.onSuccess ?? null,
+    on_error: o.onError ?? null,
+    id: o.id ?? "",
+    renamed_from: o.renamedFrom ?? "",
+    workflow: steps(node.arguments[0], called, fail) ?? { steps: [] },
+  };
+}
+
+// shared is what a group can say as well as a function, in the neutral form.
+function shared(o) {
   const resources = {};
   for (const [to, from] of [["cpu", "cpu"], ["memory", "memory"], ["timeout", "timeout"], ["max_concurrency", "maxConcurrency"]]) {
     if (o[from] !== undefined) resources[to] = o[from];
   }
   return {
-    name,
-    controller: "",
-    file,
-    line: node.loc.start.line,
-    args,
-    entries: o.websocket ? [{ kind: "websocket", params: { path: o.path ?? "/" } }] : routes.map((r) => ({ kind: "http", params: { ...r, ...(o.raw ? { request: "raw" } : {}) } })),
     middlewares: o.middlewares,
     middleware_groups: o.groups,
     auth: o.auth ?? "",
     network: o.network ?? "",
     warm: o.warm ?? 0,
     warm_declared: o.warm !== undefined,
-    stateful: o.stateful === true,
-    cache: o.cache ?? "",
-    vary: o.vary ?? null,
-    description: description ?? "",
     visibility: o.visibility ?? null,
     scopes: o.scopes ?? null,
     attributes: o.attributes ?? null,
     resources,
+    ...(o.retries === undefined ? {} : { retries: o.retries }),
+    on_success: o.onSuccess ?? null,
+    on_error: o.onError ?? null,
+  };
+}
+
+function spec(name, file, node, o, description, args) {
+  const method = o.method ?? (o.raw ? "ANY" : o.workflow ? "POST" : "GET");
+  const routes = o.entries ?? [{ kind: "http", params: { method, path: o.path ?? (o.raw ? "/{path...}" : "/") } }];
+  return {
+    ...shared(o),
+    name,
+    controller: "",
+    file,
+    line: node.loc.start.line,
+    args,
+    entries: o.websocket ? [{ kind: "websocket", params: { path: o.path ?? "/" } }]
+      : routes.map((r) => (o.raw && r.kind === "http" ? { ...r, params: { ...r.params, request: "raw" } } : r)),
+    stateful: o.stateful === true,
+    cache: o.cache ?? "",
+    vary: o.vary ?? null,
+    description: description ?? "",
     renamed_from: o.renamedFrom ?? "",
     id: o.id ?? "",
+    ...(o.workflow ? { workflow: { code: true } } : {}),
   };
 }
 

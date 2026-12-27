@@ -63,6 +63,22 @@ async function call(name, input = {}, options = {}) {
     }
     return request("POST", `/call/${parts.map(encodeURIComponent).join("/")}`, { json: input, timeout: options.timeout });
 }
+/**
+ * Puts work in a queue of the caller's own project and environment, and returns the id of
+ * the Run. It begins after `delay` seconds. The function behind the queue acts for the
+ * function that calls this, not for its user.
+ */
+async function enqueue(queue, input = {}, options = {}) {
+    const { id } = await request("POST", "/runs", { json: { queue, input, delay: options.delay ?? 0 } });
+    return id;
+}
+/**
+ * Sends an event to the Run of a workflow of the caller's own project and environment. The
+ * step that waits for it, now or later, gets `data` as its result.
+ */
+async function sendEvent(run, event, data = null) {
+    await request("POST", `/runs/${encodeURIComponent(run)}/events/${encodeURIComponent(event)}`, { json: data });
+}
 /** The open WebSockets of the caller's own project and environment, of one function if it is named. */
 async function connections(name) {
     const found = await request("GET", "/connections", { query: name ? { function: name } : undefined });
@@ -87,10 +103,11 @@ async function disconnect(connection, code = 1000, reason = "") {
  *
  *     await cactus.call("text-tools/prod/count", { text: "hello" });
  *
+ * `cactus.enqueue` puts work in a queue, and `cactus.sendEvent` tells a workflow something.
  * It also reaches open WebSockets: `cactus.connections`, `cactus.send` and
  * `cactus.disconnect`.
  *
  * Cactus knows which function calls, and for which user, from the pass it hands over
  * with each call. The pass is sent to Cactus and nowhere else.
  */
-export const cactus = Object.freeze({ call, request, connections, send, disconnect });
+export const cactus = Object.freeze({ call, request, enqueue, sendEvent, connections, send, disconnect });
