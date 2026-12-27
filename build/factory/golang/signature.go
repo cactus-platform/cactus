@@ -19,6 +19,14 @@ const (
 	shapeSocket               // func(context.Context, Socket) error
 )
 
+// name is that of a function on Cactus: Type.Method, or only Function.
+func name(fn *ast.FuncDecl) string {
+	if of := goanalyzer.Receiver(fn); of != "" {
+		return of + "." + fn.Name.Name
+	}
+	return fn.Name.Name
+}
+
 // shapeOf finds which accepted signature the function has.
 func shapeOf(spec lookup.Spec, source []byte) (shape, error) {
 	file, err := parser.ParseFile(token.NewFileSet(), spec.File, source, 0)
@@ -27,7 +35,7 @@ func shapeOf(spec lookup.Spec, source []byte) (shape, error) {
 	}
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || fn.Name.Name != spec.Name {
+		if !ok || name(fn) != spec.Name {
 			continue
 		}
 		if goanalyzer.IsHandler(file, fn.Type) {

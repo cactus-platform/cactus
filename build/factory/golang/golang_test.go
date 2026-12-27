@@ -406,9 +406,115 @@ func Web(w http.ResponseWriter, r *http.Request) {
 }
 `
 
+// suiteWithKit are the functions of the suite that need the library.
+const suiteWithKit = `package app
+
+import (
+	"context"
+	"time"
+
+	cactuskit "github.com/qerdinger/cactuskit/go"
+	"github.com/qerdinger/cactuskit/go/step"
+)
+
+//cactus:function
+//cactus:queue mail
+func Job(ctx context.Context, in struct{ Name string }) ([]any, error) {
+	run, ok := cactuskit.CurrentRun(ctx)
+	year := run.ScheduledAt.Year()
+	if !ok || run.ScheduledAt.IsZero() {
+		year = 0
+	}
+	return []any{in.Name, run.ID, run.Attempt, run.Queue, year}, nil
+}
+
+//cactus:function workflow=true
+func Flow(ctx context.Context, in struct{ Name string }) (string, error) {
+	var payment struct{ ID string }
+	if err := step.Call(ctx, "charge", map[string]string{"id": in.Name}, &payment, step.Retries(3)); err != nil {
+		return "", err
+	}
+	step.Sleep(ctx, time.Hour)
+	return payment.ID, nil
+}
+`
+
+// kitPath finds the sources of cactuskit: $CACTUSKIT_GO, or a checkout next to this
+// repository. What needs them is skipped without.
+func kitPath(t *testing.T) string {
+	t.Helper()
+	for _, p := range []string{os.Getenv("CACTUSKIT_GO"), "../../../../cactuskit/go"} {
+		if _, err := os.Stat(filepath.Join(p, "step", "step.go")); p != "" && err == nil {
+			abs, err := filepath.Abs(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return abs
+		}
+	}
+	t.Skip("cactuskit with the package step not found; set CACTUSKIT_GO")
+	return ""
+}
+
+func TestMethods(t *testing.T) {
+	files := fstest.MapFS{
+		"go.mod": {Data: []byte("module example.com/app\n\ngo 1.25\n")},
+		"a/a.go": {Data: []byte(`package a
+
+import (
+	"context"
+	"net/http"
+)
+
+//cactus:controller
+type Admin struct{ calls int }
+
+//cactus:function
+func (a *Admin) Count(context.Context) (int, error) { a.calls++; return a.calls, nil }
+
+//cactus:function
+func (Admin) Web(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }
+
+func Count() {}
+`)},
+	}
+	lines, _ := runSource(t, files, "Admin.Count", `{"id":"1"}`, `{"id":"2"}`)
+	if lines[1]["payload"] != 1.0 || lines[2]["payload"] != 1.0 {
+		t.Errorf("every call has its own value of the type: %v", lines)
+	}
+	lines, _ = runSource(t, files, "Admin.Web", `{"id":"1","http":{"method":"GET","path":"/","raw":true}}`)
+	if lines[1]["status"] != 204.0 {
+		t.Errorf("%v", lines)
+	}
+}
+
+func TestWorkflowNeedsTheModule(t *testing.T) {
+	spec := lookup.Spec{Name: "Flow", File: "a.go", Workflow: &lookup.Workflow{Code: true}}
+	files := fstest.MapFS{
+		"go.mod": {Data: []byte("module example.com/app\n\ngo 1.25\n")},
+		"a.go":   {Data: []byte("package a\n\nimport \"context\"\n\nfunc Flow(context.Context) (int, error) { return 0, nil }\n")},
+	}
+	rt := discovery.RuntimeSpec{Language: "go", Version: "1.25", ID: "go1.25"}
+	if _, err := (golang.Adapter{}).Render(factory.Input{Source: files, Runtime: rt, Spec: spec}); err == nil || !strings.Contains(err.Error(), "go get github.com/qerdinger/cactuskit/go") {
+		t.Errorf("err = %v", err)
+	}
+	files["go.mod"].Data = append(files["go.mod"].Data, "\nrequire (\n\tgithub.com/qerdinger/cactuskit/go v0.1.0\n)\n"...)
+	if _, err := (golang.Adapter{}).Render(factory.Input{Source: files, Runtime: rt, Spec: spec}); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestShimSuite(t *testing.T) {
-	files := fstest.MapFS{"go.mod": {Data: []byte("module example.com/app\n\ngo 1.25\n")}, "app/app.go": {Data: []byte(suite)}}
+	const gomod = "module example.com/app\n\ngo 1.25\n"
+	files := fstest.MapFS{"go.mod": {Data: []byte(gomod)}, "app/app.go": {Data: []byte(suite)}}
 	shimtest.Run(t, func(t *testing.T, function string) *exec.Cmd {
+		if function == "job" || function == "flow" {
+			files := fstest.MapFS{
+				"go.mod":      {Data: []byte(gomod + "\nrequire github.com/qerdinger/cactuskit/go v0.0.0\n\nreplace github.com/qerdinger/cactuskit/go => " + kitPath(t) + "\n")},
+				"app/runs.go": {Data: []byte(suiteWithKit)},
+			}
+			return exec.Command(compile(t, files, strings.ToUpper(function[:1])+function[1:]))
+		}
 		return exec.Command(compile(t, files, strings.ToUpper(function[:1])+function[1:]))
 	})
 }

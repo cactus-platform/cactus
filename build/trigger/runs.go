@@ -139,7 +139,7 @@ type Platform struct {
 }
 
 // languages are those whose shims know Runs.
-var languages = []string{"python"}
+var languages = []string{"python", "node", "go"}
 
 // CheckProject reports what is wrong between the functions of a project.
 func CheckProject(specs []lookup.Spec, on Platform) []lookup.Diagnostic {

@@ -38,6 +38,19 @@ type request struct {
 	Entry   string   `json:"entry"`
 	Message *message `json:"message"`
 	Close   *closing `json:"close"`
+	// Run says what the function works for when nobody waits for it, and Workflow what
+	// became of the steps of one so far.
+	Run      json.RawMessage `json:"run"`
+	Workflow *struct {
+		Steps json.RawMessage `json:"steps"`
+	} `json:"workflow"`
+}
+
+// workflowEnd is how one run of a workflow ended, unless it is over: with the steps that
+// it asks for, or a failure that trying again would not change.
+type workflowEnd struct {
+	steps   json.RawMessage
+	failure *failure
 }
 
 type message struct {
@@ -114,6 +127,9 @@ type response struct {
 	Session   json.RawMessage `json:"session,omitempty"`
 	Data      *[]byte         `json:"data,omitempty"` // of a binary message, instead of a payload
 	Close     *closing        `json:"close,omitempty"`
+	Suspended bool            `json:"suspended,omitempty"`
+	Steps     json.RawMessage `json:"steps,omitempty"`
+	Final     bool            `json:"final,omitempty"`
 }
 
 // answer fills in what a WebSocket function returned.
@@ -203,12 +219,21 @@ func handle(req request, forceDebug bool) (res response) {
 	// cactuskit reads it under this plain string; it is optional, so not imported.
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), any("cactus.pass"), req.Identity))
 	defer cancel()
+	if len(req.Run) > 0 {
+		ctx = context.WithValue(ctx, any("cactus.run"), req.Run)
+	}
 
 	out, err := invoke(ctx, req)
 	if raw, ok := out.(*rawResult); ok && err == nil {
 		res.Status = raw.status
 		if !raw.streamed {
 			res.HTTP = &raw.http
+		}
+		return res
+	}
+	if end, ok := out.(*workflowEnd); ok && err == nil {
+		if res.Suspended, res.Steps = end.failure == nil, end.steps; !res.Suspended {
+			res.Status, res.Error, res.Final = 500, end.failure, true
 		}
 		return res
 	}

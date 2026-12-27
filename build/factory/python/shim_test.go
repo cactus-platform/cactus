@@ -99,18 +99,43 @@ def web(request: Request):
     return Response(request.body, 418, {"X-Seen": f"{request.method} {request.path}"})
 `
 
+// suiteRuns are the functions of the suite that need a library with Runs and steps.
+const suiteRuns = `
+from cactuskit import cactuize, current_run, queue, step
+
+@cactuize(triggers=[queue("mail")])
+def job(name: str = ""):
+    run = current_run()
+    if run is None:
+        return [name, "", 0, "", 0]
+    return [name, run.id, run.attempt, run.queue or "", run.scheduled_at.year if run.scheduled_at else 0]
+
+@cactuize(workflow=True)
+def flow(name: str):
+    payment = step.call("charge", {"id": name}, retries=3)
+    step.sleep("1h")
+    return payment["id"]
+`
+
 func TestShimSuite(t *testing.T) {
 	kit := kitPath(t)
 	dir := t.TempDir()
-	for name, data := range map[string][]byte{"shim.py": shim, "app.py": []byte(suite)} {
+	for name, data := range map[string][]byte{"shim.py": shim, "app.py": []byte(suite), "runs.py": []byte(suiteRuns)} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	command := func(t *testing.T, function string) *exec.Cmd {
+		module := "app:"
+		if function == "job" || function == "flow" {
+			if _, err := os.Stat(filepath.Join(kit, "cactuskit", "step.py")); err != nil {
+				t.Skip("this cactuskit has no steps")
+			}
+			module = "runs:"
+		}
 		cmd := exec.Command("python3", "shim.py")
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "CACTUS_TARGET=app:"+function, "PYTHONDONTWRITEBYTECODE=1",
+		cmd.Env = append(os.Environ(), "CACTUS_TARGET="+module+function, "PYTHONDONTWRITEBYTECODE=1",
 			"PYTHONPATH="+dir+string(os.PathListSeparator)+kit)
 		return cmd
 	}
