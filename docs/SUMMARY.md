@@ -62,6 +62,7 @@
 ## Reference
 
 * [CLI](reference/cli.md)
+* [Terminal interface](reference/terminal-interface.md)
 * [HTTP API](reference/http-api.md)
 * [Errors](reference/errors.md)
 * [Environment variables](reference/environment-variables.md)

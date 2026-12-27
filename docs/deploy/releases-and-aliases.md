@@ -32,12 +32,12 @@ Every deploy is recorded with its source, its commit and its result. A rollback 
 building:
 
 ```sh
-curl -X POST -H "Authorization: Bearer $CACTUS_TOKEN" \
-  "$CACTUS_API/api/v1/repositories/$PROJECT/environments/prod/rollback"
+cactus deployments --env prod       # who deployed what, newest first
+cactus rollback                     # prod, to the last successful deploy with another release
+cactus rollback 41 --env staging    # to the one you choose
 ```
 
-It goes to the last successful deploy with another release. To choose one, send `{"deployment": "<id>"}` with an id from
-`GET /repositories/{id}/deployments`. A rollback is a deploy too: a second one brings back what you left.
+Programs use [`POST /repositories/{id}/environments/{environment}/rollback`](../reference/http-api.md). A rollback is a deploy too: a second one brings back what you left.
 
 Code, visibility, scopes, settings of `cactus.yaml` and the names of variables come back. The **values** of secrets do not: they are
 always the current ones. If a variable is missing by now, the rollback is refused and nothing changes.
@@ -55,15 +55,16 @@ With [stages](../build/cactus-yaml.md#stages), a release that works in one envir
 with the variables of the target.
 
 ```sh
-curl -X POST -H "Authorization: Bearer $CACTUS_TOKEN" -d '{"from": "staging", "deployment": "<id>"}' \
-  "$CACTUS_API/api/v1/repositories/$PROJECT/environments/prod/promote"
+cactus deploy --env dev
+cactus promote dev                  # to the next stage, here staging
+cactus promote staging              # and to prod
 ```
 
-`deployment` is what `staging` serves, from `GET /repositories/{id}/environments`. If it serves something else by then, the promotion is
-refused, so that you never promote what you have not seen. It takes `project.deploy` on the target and `environment.get` on the source.
+It shows what would go live and asks. If the stage serves something else by the time you agree, the promotion is refused, so that you
+never promote what you have not seen. It takes `project.deploy` on the target and `environment.get` on the source.
 
 {% hint style="info" %}
-`cactus deploy` puts the code in the main environment, whatever branch you are on.
+`cactus deploy` puts the code in the main environment, whatever branch you are on. `--env` chooses another one that `cactus.yaml` declares.
 {% endhint %}
 
 ## Limits of a deploy

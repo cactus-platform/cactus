@@ -6,20 +6,27 @@ description: Find out why something does not work, from the symptom.
 
 ## A deploy fails
 
-The CLI only says that it failed. Read the API's log:
+`cactus deploy` says why. For an earlier deploy, or one that came from a push:
 
 ```sh
-kubectl -n cactus logs deploy/cactus-api | grep ingest      # Kubernetes
+cactus deployments                # find its number
+cactus deployments show 48        # the reason, and the end of the output of the build
 ```
 
-With `run.sh`, the log is in its terminal.
+The API's log has everything: `kubectl -n cactus logs deploy/cactus-api | grep ingest`, or the terminal of `run.sh`.
 
-| The log says | Do |
+| It says | Do |
 |---|---|
 | `environment cannot be resolved: "prod" needs [API_KEY]` | `cactus env set API_KEY`, then deploy again |
 | `error [CFG...]`, `[PY...]`, `[JS...]` or `[GO...]` | fix the line it names; see [errors](../reference/errors.md#deploy-errors) |
-| `pipeline failed: build ...` | the image did not build. The Docker output is above, often a dependency that does not install |
+| `pipeline failed: build ...` | the image did not build. The output says why, often a dependency that does not install |
 | `dependency manifest ... is not supported` | Python needs a `requirements.txt` |
+
+## A new version is worse
+
+```sh
+cactus rollback                   # prod serves the version before again, without building
+```
 
 ## A call fails
 
