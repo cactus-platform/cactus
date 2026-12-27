@@ -26,6 +26,6 @@ site:
       title: Saguaro
       path: saguaro
       content:
-        directory: ./docs-saguaro
+        directory: null # its pages are in the saguaro repository
 openapi:
   cactus-api: ./docs/reference/openapi.json

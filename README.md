@@ -13,8 +13,8 @@ on your own Docker or Kubernetes.
 | [Architecture](docs/architecture/overview.md) | how it works, [components](docs/components/README.md) and [schemas](docs/schemas/postgres.md) |
 | [Reference](docs/reference/cli.md) | CLI, [HTTP API](docs/reference/http-api.md), [errors](docs/reference/errors.md) |
 
-[docs/SUMMARY.md](docs/SUMMARY.md) lists every page. GitBook publishes `docs` as `gitbook-docs.yaml` says, and
-[docs-saguaro](docs-saguaro/SUMMARY.md) for the command line and the Go SDK.
+[docs/SUMMARY.md](docs/SUMMARY.md) lists every page. GitBook publishes `docs` as `gitbook-docs.yaml` says. The pages
+about the command line and the Go SDK are in [saguaro](https://github.com/cactus-platform/saguaro/tree/main/docs).
 
 ## Run it locally
 
