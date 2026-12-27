@@ -11,7 +11,7 @@ def create(order: dict):
     return {"created": order}
 
 
-@cactuize(entries=[http("get", "/{id}")], resources=Resources(memory="512Mi", timeout="10s"),
+@cactuize(triggers=[http("get", "/{id}")], resources=Resources(memory="512Mi", timeout="10s"),
           cache="5m", vary=["accept-language", "x-tier"])
 def item(id: str):
     return {"id": id}
@@ -32,7 +32,7 @@ def described(text: str):
     return len(text)
 
 
-@cactuize(entries=[websocket("/{room}")])
+@cactuize(triggers=[websocket("/{room}")])
 def chat(event: SocketEvent):
     return event.message
 

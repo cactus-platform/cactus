@@ -8,12 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/cactus-platform/cactus/access"
 	"io"
 	"maps"
 	"slices"
 	"strings"
 
+	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/build/discovery"
 	"github.com/cactus-platform/cactus/build/factory"
 	"github.com/cactus-platform/cactus/build/imagebuild"
@@ -120,6 +120,11 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 
 	functions := res.Functions()
 	broken := false
+	for _, c := range res.Controllers {
+		for _, d := range exposed(c) {
+			out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
+		}
+	}
 	for _, spec := range functions {
 		for _, d := range trigger.Check(spec) {
 			out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
@@ -189,4 +194,26 @@ func (p Pipeline) settings(ctx context.Context, project string, cfg *projectconf
 // repoName makes a function name usable in an image repository path.
 func repoName(fn string) string {
 	return strings.ToLower(strings.ReplaceAll(fn, ".", "-"))
+}
+
+// exposed warns about methods that more callers reach than their class says: closing
+// a class must not leave a door open unnoticed.
+func exposed(c lookup.Controller) []lookup.Diagnostic {
+	if c.Defaults.Visibility == nil {
+		return nil
+	}
+	of, err := access.ParseVisibility(c.Defaults.Visibility)
+	if err != nil {
+		return nil // reported with the methods that inherit it
+	}
+	var out []lookup.Diagnostic
+	for _, s := range c.Children {
+		if v, err := access.ParseVisibility(s.Visibility); err == nil && v.Wider(of) {
+			out = append(out, lookup.Diagnostic{
+				Severity: lookup.SeverityWarning, Code: "CFG138", File: s.File, Line: s.Line,
+				Message: fmt.Sprintf("%s is %s, and its class is %s", s.Name, strings.Join(v.Strings(), ", "), strings.Join(of.Strings(), ", ")),
+			})
+		}
+	}
+	return out
 }

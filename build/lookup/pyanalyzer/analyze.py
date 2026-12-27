@@ -1,4 +1,4 @@
-"""Static analyzer: finds @cactuize functions and @cactuize_controller classes.
+"""Static analyzer: finds the functions and classes decorated with @cactuize.
 
 Usage: python3 -I analyze.py <root>
 Prints a JSON document matching the Go lookup.Result type. Nothing is executed.
@@ -120,36 +120,48 @@ def decorator_call(dec, name):
     return None
 
 
-# The options of cactuize and cactuize_controller, positional ones first.
-POSITIONAL = {"cactuize": ["protocol", "method", "auth", "middleware", "args_mtable"], "cactuize_controller": ["prefix"]}
 # Recorded by the library and not acted on by the platform: their value does not matter.
-UNUSED = {"exits", "on_error", "pre", "post", "then", "optimize", "debug", "env", "secrets",
-          "args_mtable"}
+UNUSED = {"on_error", "optimize", "debug", "env", "secrets", "args_mtable"}
+# What a class can say for its methods, and a method for itself.
+SHARED = {"auth", "middlewares", "resources", "warm", "isolation", "network", "visibility", "scopes", "attributes",
+          "optimize"}
 OPTIONS = {
-    "cactuize": UNUSED | {"protocol", "stateful", "method", "auth", "entries", "middlewares", "resources", "concurrency", "warm",
-                          "isolation", "network", "id", "renamed_from", "visibility", "scopes", "attributes", "cache", "vary"},
-    "cactuize_controller": {"prefix", "middlewares", "pre", "resources", "isolation", "network", "optimize"},
+    "function": SHARED | UNUSED | {"protocol", "stateful", "method", "triggers", "entries", "concurrency", "id",
+                                   "renamed_from", "cache", "vary"},
+    "class": SHARED | {"prefix"},
 }
+# In this order when they are not written by name. The former name of the decorator of a
+# class took its prefix that way.
+POSITIONAL = {"cactuize": ["protocol", "method", "auth", "middleware", "args_mtable"], "cactuize_controller": ["prefix"]}
+HINTS = {"middleware": "; use middlewares=[...]", "labels": "; use attributes={...}",
+         **{k: ": it never had an effect, and was removed" for k in ("exits", "then", "pre", "post")}}
 
 
-def kwargs_of(call, diags, path, name="cactuize"):
+def kwargs_of(call, diags, path, on="function", name="cactuize"):
     """
-    The options of a decorator call. One that is unknown, or whose value cannot
-    be read without running the code, is an error: dropping it would deploy
-    something else than what was written.
+    The options of a decorator call, on a function or a class. One that is unknown,
+    or whose value cannot be read without running the code, is an error: dropping it
+    would deploy something else than what was written.
     """
     def error(code, node, message):
         diags.append({"severity": "error", "code": code, "message": message, "file": path, "line": node.lineno})
 
-    given = list(zip(POSITIONAL[name], call.args)) + [(kw.arg, kw.value) for kw in call.keywords]
+    positional = [] if on == "class" and name == "cactuize" else POSITIONAL[name]
+    for extra in call.args[len(positional):]:
+        error("PY005", extra, "options must be written by name, such as prefix=\"admin\"")
+    given = list(zip(positional, call.args)) + [(kw.arg, kw.value) for kw in call.keywords]
     out = {}
     for option, value in given:
         if option is None:
             error("PY005", value, "options must be written out: **options cannot be read")
             continue
-        if option not in OPTIONS[name]:
-            hint = {"middleware": "; use middlewares=[...]", "labels": "; use attributes={...}"}.get(option, "")
-            error("PY004", value, f"unknown option '{option}'{hint}")
+        if option not in OPTIONS[on]:
+            if on == "class" and option in OPTIONS["function"]:
+                error("PY004", value, f"'{option}' is for the methods of a class, not for the class")
+            elif option == "prefix":
+                error("PY004", value, "'prefix' is for classes; the path of a function is in its triggers")
+            else:
+                error("PY004", value, f"unknown option '{option}'{HINTS.get(option, '')}")
             continue
         try:
             out[option] = ev(value)
@@ -162,6 +174,10 @@ def kwargs_of(call, diags, path, name="cactuize"):
         if problem:
             out.pop(option, None)
             error("PY002" if option == "middlewares" else "PY005", value, problem)
+    if "triggers" in out and "entries" in out:
+        error("PY007", call, "'entries' is the former name of 'triggers': use only triggers=[...]")
+    if "entries" in out:
+        out.setdefault("triggers", out.pop("entries"))
     return out
 
 
@@ -187,9 +203,9 @@ def misread(option, v):
     if option == "attributes":
         return None if isinstance(v, dict) and is_attribute(v) else (
             "'attributes' must be a dict with literal text, numbers, booleans, lists of text or dicts")
-    if option == "entries":
-        fine = isinstance(v, list) and all(isinstance(b, dict) and "$binding" in b for b in v)
-        return None if fine and not has_ref(v) else "'entries' must be a list like [http(\"GET\", \"/\")] with literal values"
+    if option in ("triggers", "entries"):
+        fine = isinstance(v, list) and v and all(isinstance(b, dict) and "$binding" in b for b in v)
+        return None if fine and not has_ref(v) else f"'{option}' must be a list like [http(\"GET\", \"/\")] with literal values"
     if option == "resources":
         fine = isinstance(v, dict) and v.get("$call") == "Resources"
         return None if fine and not has_ref(v) else "'resources' must be Resources(...) with literal values"
@@ -293,13 +309,32 @@ def request_parameter(fn):
     return None
 
 
-def build_spec(fn, cdec, path, diags, functions, controller=None):
-    kw = kwargs_of(cdec, diags, path)
+def shared_options(kw):
+    """What a class can say as well as a function, in the neutral form."""
     names, groups = middlewares(kw.get("middlewares"))
+    return {
+        "middlewares": names,
+        "middleware_groups": groups,
+        "auth": ref_name(kw["auth"]) if kw.get("auth") else "",
+        "isolation": kw.get("isolation") or "",
+        "network": network_mode(kw.get("network")),
+        "optimize": optimize_mode(kw.get("optimize")),
+        "warm": kw.get("warm") or 0,
+        "warm_declared": "warm" in kw,
+        "visibility": listed(kw.get("visibility")),
+        "scopes": listed(kw.get("scopes")),
+        "attributes": kw.get("attributes"),
+        "resources": resources(kw.get("resources")),
+    }
+
+
+def build_spec(fn, cdec, path, diags, functions, controller=None):
+    """controller is the class of a method: its name, and its chain of middlewares."""
+    kw = kwargs_of(cdec, diags, path)
     chain = (controller["chain"] if controller else []) + (kw.get("middlewares") or [])
     check_order(chain, fn, functions, path, fn.lineno, diags)
     raw = request_parameter(fn)
-    entries = bindings(kw.get("entries"))
+    entries = bindings(kw.get("triggers"))
     socket = ref_name(kw.get("protocol")) == "WS" or any(e["kind"] == "websocket" for e in entries)
     if socket:
         for e in entries:
@@ -320,50 +355,55 @@ def build_spec(fn, cdec, path, diags, functions, controller=None):
                 e["params"]["request"] = "raw"
     ctl = controller["name"] if controller else ""
     spec = {
+        **shared_options(kw),
         "name": f"{ctl}.{fn.name}" if ctl else fn.name,
-        "controller": ctl, "prefix": controller["prefix"] if controller else "", "file": path, "line": fn.lineno,
+        "file": path, "line": fn.lineno,
         "args": [] if socket else [p for p in params_of(fn, bool(controller)) if p["name"] != raw],
         "return": type_name(fn.returns) if fn.returns else "",
         "entries": entries,
-        "exits": bindings(kw.get("exits")),
         "on_error": bindings(kw.get("on_error")),
-        "pre": [ref_name(x) for x in kw.get("pre") or []],
-        "post": [ref_name(x) for x in kw.get("post") or []],
-        "middlewares": names,
-        "middleware_groups": groups,
-        "auth": ref_name(kw["auth"]) if kw.get("auth") else "",
-        "then": [ref_name(x) for x in kw.get("then") or []],
-        "isolation": kw.get("isolation") or "",
-        "network": network_mode(kw.get("network")),
-        "optimize": optimize_mode(kw.get("optimize")),
-        "warm": kw.get("warm") or 0,
-        "warm_declared": "warm" in kw,
         "description": ast.get_docstring(fn) or "",
-        "visibility": listed(kw.get("visibility")),
-        "scopes": listed(kw.get("scopes")),
-        "attributes": kw.get("attributes"),
         "stateful": bool(kw.get("stateful")),
         "cache": kw.get("cache") or "",
         "vary": listed(kw.get("vary")),
-        "resources": resources(kw.get("resources")),
         "renamed_from": kw.get("renamed_from") or "",
         "id": kw.get("id") or "",
     }
     if kw.get("concurrency") and "max_concurrency" not in spec["resources"]:
         spec["resources"]["max_concurrency"] = kw["concurrency"]
-    if controller:
-        spec["middlewares"] = controller["middlewares"] + spec["middlewares"]
-        spec["middleware_groups"] = controller["groups"] + spec["middleware_groups"]
-        spec["pre"] = controller["pre"] + spec["pre"]
-        for key in ("isolation", "network", "optimize"):
-            if not spec[key]:
-                spec[key] = controller[key]
-        for k, v in controller["resources"].items():
-            spec["resources"].setdefault(k, v)
     return spec
 
 
-def analyze_file(path, rel, controllers, diags):
+def decoration(node, *names):
+    """The first of its decorators that has one of the names, with that name."""
+    for name in names:
+        for d in node.decorator_list:
+            call = decorator_call(d, name)
+            if call is not None:
+                if not hasattr(call, "lineno"):
+                    call.lineno = node.lineno
+                return call, name
+    return None, ""
+
+
+def build_controller(node, call, name, rel, diags, functions):
+    kw = kwargs_of(call, diags, rel, "class", name)
+    prefix = kw.get("prefix")
+    ctl = {"name": node.name, "chain": kw.get("middlewares") or []}
+    children = []
+    for m in node.body:
+        if is_function(m):
+            own, _ = decoration(m, "cactuize")
+            if own is not None:
+                children.append(build_spec(m, own, rel, diags, functions, ctl))
+    if not children:
+        diags.append({"severity": "warning", "code": "PY009", "file": rel, "line": node.lineno,
+                      "message": f"{node.name} has no method decorated with @cactuize, so nothing of it is deployed"})
+    defaults = {**shared_options(kw), "prefix": prefix or node.name.lower(), "file": rel, "line": node.lineno}
+    return {"name": node.name, "defaults": defaults, "children": children}
+
+
+def analyze_file(path, rel, controllers, diags, classes):
     try:
         tree = ast.parse(open(path, encoding="utf-8").read(), filename=rel)
     except SyntaxError as e:
@@ -373,46 +413,105 @@ def analyze_file(path, rel, controllers, diags):
     functions = {n.name: n for n in tree.body if is_function(n)}
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
-            cdec = next((d for d in (decorator_call(x, "cactuize_controller") for x in node.decorator_list) if d), None)
-            if cdec is None:
-                continue
-            kw = kwargs_of(cdec, diags, rel, "cactuize_controller")
-            names, groups = middlewares(kw.get("middlewares"))
-            ctl = {
-                "name": node.name,
-                "prefix": kw.get("prefix") or node.name.lower(),
-                "middlewares": names,
-                "groups": groups,
-                "chain": kw.get("middlewares") or [],
-                "pre": [ref_name(x) for x in kw.get("pre") or []],
-                "isolation": kw.get("isolation") or "",
-                "network": network_mode(kw.get("network")),
-                "optimize": optimize_mode(kw.get("optimize")),
-                "resources": resources(kw.get("resources")),
-                "children": [],
-            }
-            for m in node.body:
-                if is_function(m):
-                    d = next((x for x in (decorator_call(y, "cactuize") for y in m.decorator_list) if x), None)
-                    if d is not None:
-                        ctl["children"].append(build_spec(m, d, rel, diags, functions, ctl))
-            out = {k: ctl[k] for k in ("name", "prefix", "middlewares", "pre", "children")}
-            controllers.append(out)
+            call, name = decoration(node, "cactuize", "cactuize_controller")
+            if call is not None:
+                controllers.append(build_controller(node, call, name, rel, diags, functions))
         elif is_function(node):
-            d = next((x for x in (decorator_call(y, "cactuize") for y in node.decorator_list) if x), None)
-            if d is not None:
-                controllers.append({"name": "", "children": [build_spec(node, d, rel, diags, functions)]})
+            call, _ = decoration(node, "cactuize")
+            if call is not None:
+                controllers.append({"name": "", "children": [build_spec(node, call, rel, diags, functions)]})
+    out_of_reach(tree, rel, diags)
+    remember_classes(tree, rel, classes)
+
+
+def decorated_methods(cls):
+    return [m for m in cls.body if is_function(m) and decoration(m, "cactuize")[0] is not None]
+
+
+def out_of_reach(tree, rel, diags):
+    """
+    Reports what is decorated where Cactus does not deploy it from. Code inside of a
+    function may never run, or belong to a test, so there it is only a warning.
+    """
+    def report(node, message, inside):
+        diags.append({"severity": "warning" if inside else "error", "code": "PY008", "file": rel,
+                      "line": node.lineno, "message": message + (", so it is not deployed" if inside else "")})
+
+    def visit(node, top, inside):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                methods = decorated_methods(child)
+                declared = decoration(child, "cactuize", "cactuize_controller")[0] is not None
+                if (declared or methods) and not top:
+                    report(child, f"class {child.name} must be at the top level of its file", inside)
+                elif methods and not declared:
+                    report(methods[0], f"{child.name}.{methods[0].name} is decorated, but its class is not: "
+                                       f"decorate {child.name} with @cactuize() too", inside)
+                for m in child.body:
+                    visit(ast.Module([m], []) if not is_function(m) else m, False, inside or is_function(m))
+            elif is_function(child):
+                if not top and decoration(child, "cactuize")[0] is not None:
+                    report(child, f"function {child.name} must be at the top level of its file", inside)
+                visit(child, False, True)
+            else:
+                visit(child, False, inside)
+
+    visit(tree, True, False)
+
+
+def remember_classes(tree, rel, classes):
+    """Keeps what is needed to follow the parents of a class into other files."""
+    module = rel[:-3].replace(os.sep, ".")
+    package = module.split(".") if module.endswith("__init__") else module.split(".")[:-1]
+    module = module.removesuffix(".__init__")
+    names = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            base = package[:len(package) - node.level + 1] if node.level else []
+            origin = ".".join(base + ([node.module] if node.module else []))
+            for a in node.names:
+                names[a.asname or a.name] = (origin, a.name)
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            names[node.name] = (module, node.name)
+            classes[(module, node.name)] = (node, rel, names)
+
+
+def inherited_methods(classes, diags):
+    """Warns about decorated methods that a class only has from a parent."""
+    for node, rel, names in classes.values():
+        if decoration(node, "cactuize", "cactuize_controller")[0] is None:
+            continue
+        have = {m.name for m in node.body if is_function(m)}
+        todo, seen = [(node, names)], set()
+        while todo:
+            cls, known = todo.pop(0)
+            for b in cls.bases:
+                key = known.get(b.id) if isinstance(b, ast.Name) else None
+                if key not in classes or key in seen:
+                    continue
+                seen.add(key)
+                parent, _, theirs = classes[key]
+                for m in decorated_methods(parent):
+                    if m.name not in have:
+                        have.add(m.name)
+                        diags.append({
+                            "severity": "warning", "code": "PY008", "file": rel, "line": node.lineno,
+                            "message": f"{node.name} inherits {m.name} from {parent.name}: only {parent.name}.{m.name} "
+                                       f"is deployed, not {node.name}.{m.name}"})
+                todo.append((parent, theirs))
 
 
 def main():
     root = sys.argv[1]
-    controllers, diags = [], []
+    controllers, diags, classes = [], [], {}
     for dirpath, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in (".git", "__pycache__", "venv", ".venv", "node_modules"))
         for f in sorted(files):
             if f.endswith(".py"):
                 p = os.path.join(dirpath, f)
-                analyze_file(p, os.path.relpath(p, root), controllers, diags)
+                analyze_file(p, os.path.relpath(p, root), controllers, diags, classes)
+    inherited_methods(classes, diags)
     json.dump({"controllers": controllers, "diagnostics": diags}, sys.stdout)
 
 

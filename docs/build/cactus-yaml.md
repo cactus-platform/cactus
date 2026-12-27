@@ -139,7 +139,7 @@ These pass validation and change nothing today:
 | `routing` | functions are always served by path |
 | `environments.*`: `domain`, `debug`, `entries`, `optimize`, `routing` | |
 | `previews.entries` | |
-| `isolation`, `optimize`, `exits` | instances are always containers or pods |
+| `isolation`, `optimize` | instances are always containers or pods |
 | `network: scoped` or `none` | behave as `isolated` |
 
 `env_connectors` of the types `openbao` and `vault` are different: a variable that uses one **fails the deploy**, because the

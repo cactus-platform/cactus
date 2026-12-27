@@ -73,7 +73,7 @@ const (
 	CodeUnknown     = "TRG101" // no such kind
 	CodeUnsupported = "TRG102" // a kind that Cactus cannot serve yet
 	CodeParams      = "TRG103" // wrong parameters
-	CodeNoEffect    = "TRG104" // an option that was reserved, and never did anything
+	CodeNoEffect    = "TRG104" // an option that is reserved
 )
 
 // Check reports what is wrong with the triggers of a function. A function must
@@ -98,15 +98,8 @@ func Check(s lookup.Spec) []lookup.Diagnostic {
 			}
 		}
 	}
-	for _, o := range []struct {
-		name  string
-		given bool
-	}{
-		{"exits", len(s.Exits) > 0}, {"on_error", len(s.OnError) > 0}, {"pre", len(s.Pre) > 0}, {"post", len(s.Post) > 0}, {"then", len(s.Then) > 0},
-	} {
-		if o.given {
-			report(CodeNoEffect, "%s has no effect: nothing would run. Remove it", o.name)
-		}
+	if len(s.OnError) > 0 {
+		report(CodeNoEffect, "on_error is not supported yet, so nothing would run")
 	}
 	return out
 }

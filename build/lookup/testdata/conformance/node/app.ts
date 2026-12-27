@@ -29,7 +29,7 @@ export const described = cactuize(
 );
 
 const item = cactuize(
-  { entries: [http("GET", "/{id}")], memory: "512Mi", timeout: "10s", cache: "5m", vary: ["accept-language", "x-tier"] },
+  { triggers: [http("GET", "/{id}")], memory: "512Mi", timeout: "10s", cache: "5m", vary: ["accept-language", "x-tier"] },
   getItem,
 );
 

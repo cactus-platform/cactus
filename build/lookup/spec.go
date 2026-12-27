@@ -11,9 +11,9 @@ type Param struct {
 	Required bool   `json:"required"`
 }
 
-// Binding is an entry or exit point declaration, e.g. http POST /orders or kafka orders.in.
+// Binding is a trigger or a destination, e.g. http POST /orders or queue alerts.
 type Binding struct {
-	Kind   string            `json:"kind"` // http, websocket, graphql, cli, kafka, cron, webhook, queue, grpc, response, function
+	Kind   string            `json:"kind"` // a kind of build/trigger
 	Params map[string]string `json:"params,omitempty"`
 }
 
@@ -28,23 +28,20 @@ type Resources struct {
 
 // Spec is the language-neutral description of one function.
 type Spec struct {
-	CRN         crn.CRN   `json:"crn"`
-	Name        string    `json:"name"`             // Controller.method or plain function name
-	Controller  string    `json:"controller"`       // empty for module-level functions
-	Prefix      string    `json:"prefix,omitempty"` // controller route prefix
-	File        string    `json:"file"`
-	Line        int       `json:"line"`
-	Args        []Param   `json:"args"`
-	Return      string    `json:"return,omitempty"`
+	CRN        crn.CRN `json:"crn"`
+	Name       string  `json:"name"`             // Controller.method or plain function name
+	Controller string  `json:"controller"`       // empty for module-level functions
+	Prefix     string  `json:"prefix,omitempty"` // controller route prefix
+	File       string  `json:"file"`
+	Line       int     `json:"line"`
+	Args       []Param `json:"args"`
+	Return     string  `json:"return,omitempty"`
+	// Entries are the triggers. The name is older than the word, and is stored.
 	Entries     []Binding `json:"entries"`
-	Exits       []Binding `json:"exits,omitempty"`
 	OnError     []Binding `json:"on_error,omitempty"`
-	Pre         []string  `json:"pre,omitempty"`
-	Post        []string  `json:"post,omitempty"`
 	Middlewares []string  `json:"middlewares,omitempty"`
 	// MiddlewareGroups lists the Middlewares that run at the same time.
 	MiddlewareGroups [][]string `json:"middleware_groups,omitempty"`
-	Then             []string   `json:"then,omitempty"`
 	Auth             string     `json:"auth,omitempty"`
 	Isolation        string     `json:"isolation,omitempty"`
 	Network          string     `json:"network,omitempty"`
@@ -72,13 +69,13 @@ type Spec struct {
 	ID          string         `json:"id,omitempty"` // explicit uuid pinned in code
 }
 
-// Controller is a tree node: a class whose methods are functions.
+// Controller is a class whose methods are functions, or one function of no class.
 type Controller struct {
-	Name        string   `json:"name"`
-	Prefix      string   `json:"prefix,omitempty"`
-	Middlewares []string `json:"middlewares,omitempty"`
-	Pre         []string `json:"pre,omitempty"`
-	Children    []Spec   `json:"children"`
+	Name string `json:"name"`
+	// Defaults are the options of the class. Inherit hands them to the methods; the
+	// other fields of the Spec are not used.
+	Defaults Spec   `json:"defaults"`
+	Children []Spec `json:"children"`
 }
 
 // Result is what an Analyzer returns for a source tree.

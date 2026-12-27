@@ -25,7 +25,7 @@ func TestCheck(t *testing.T) {
 		"next to http": {lookup.Spec{Entries: []lookup.Binding{bind("http"), bind("grpc", "method", "a")}}, CodeUnsupported},
 		"unknown":      {lookup.Spec{Entries: []lookup.Binding{bind("carrier-pigeon")}}, CodeUnknown},
 		"parameter":    {lookup.Spec{Entries: []lookup.Binding{bind("http", "verb", "GET")}}, CodeParams},
-		"then":         {lookup.Spec{Then: []string{"notify"}}, CodeNoEffect},
+		"on_error":     {lookup.Spec{OnError: []lookup.Binding{bind("queue", "name", "alerts")}}, CodeNoEffect},
 	} {
 		tc.spec.Name, tc.spec.File, tc.spec.Line = "fn", "app.py", 7
 		var codes []string

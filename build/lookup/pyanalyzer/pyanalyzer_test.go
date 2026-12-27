@@ -7,16 +7,17 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/cactus-platform/cactus/build/lookup"
 )
 
 const orders = `
-from cactuskit import cactuize, cactuize_controller, http, graphql, kafka, response, function, Resources, Optimize, scoped
+from cactuskit import cactuize, cactuize_controller, http, graphql, Resources, Optimize, scoped
 
 @cactuize_controller(prefix="orders", middlewares=[auth], isolation="pod", resources=Resources(memory="256Mi"))
 class Orders:
     @cactuize(entries=[http("post", "/"), graphql(mutation="createOrder")],
-              exits=[response(), kafka("orders.created")],
-              pre=[validate], then=["notify"], warm=2,
+              warm=2,
               resources=Resources(cpu="500m"), network=scoped(functions=["Billing.*"]),
               optimize=Optimize("auto"), renamed_from="Orders.make")
     def create(self, order: dict, dry: bool = False) -> dict:
@@ -57,9 +58,6 @@ func TestAnalyze(t *testing.T) {
 	if c.Controller != "Orders" || len(c.Entries) != 2 || c.Entries[0].Params["method"] != "POST" {
 		t.Fatalf("entries: %+v", c.Entries)
 	}
-	if len(c.Exits) != 2 || c.Exits[1].Params["topic"] != "orders.created" {
-		t.Fatalf("exits: %+v", c.Exits)
-	}
 	if len(c.Args) != 2 || !c.Args[0].Required || c.Args[1].Required || c.Args[1].Type != "bool" {
 		t.Fatalf("args: %+v", c.Args)
 	}
@@ -69,7 +67,7 @@ func TestAnalyze(t *testing.T) {
 	if c.Resources.CPU != "500m" || c.Resources.Memory != "256Mi" {
 		t.Fatalf("resources must merge controller defaults: %+v", c.Resources)
 	}
-	if len(c.Middlewares) != 1 || c.Middlewares[0] != "auth" || c.Pre[0] != "validate" || c.Then[0] != "notify" {
+	if len(c.Middlewares) != 1 || c.Middlewares[0] != "auth" {
 		t.Fatalf("composition: %+v", c)
 	}
 	p := fns[byName["ping"]]
@@ -141,31 +139,36 @@ func TestOptionsThatCannotBeRead(t *testing.T) {
 		t.Skip("python3 not available")
 	}
 	for options, want := range map[string]string{
-		`warm=1+1`:                                  "PY005",
-		`warm="2"`:                                  "PY005",
-		`warm=True`:                                 "PY005",
-		`resources=Resources(memory=MEM)`:           "PY005",
-		`resources=LIMITS`:                          "PY005",
-		`entries=[http("GET", PATH)]`:               "PY005",
-		`entries=ENTRIES`:                           "PY005",
-		`renamed_from=OLD`:                          "PY005",
-		`**options`:                                 "PY005",
-		`method=ApiMethod.FETCH`:                    "PY005",
-		`colour="red"`:                              "PY004",
-		`middleware=check`:                          "PY004",
-		`secrets=make_secrets(), env=ENV`:           "", // reserved: nothing reads them
-		`labels={"a": "b"}`:                         "PY004",
-		`visibility=WHO`:                            "PY005",
-		`visibility=["project", WHO]`:               "PY005",
-		`scopes=[1]`:                                "PY005",
-		`attributes=make()`:                         "PY005",
-		`attributes={"a.v1": {"x": VALUE}}`:         "PY005",
-		`attributes={"a.v1": {"x": None}}`:          "PY005",
-		`attributes={"a.v1": [1]}`:                  "PY005",
-		`attributes={**SHARED}`:                     "PY005",
-		`network=scoped(functions=["a"])`:           "",
-		`resources=Resources("500m", memory="1Gi")`: "",
-		`ApiProtocol.HTTP, ApiMethod.POST`:          "",
+		`warm=1+1`:                        "PY005",
+		`warm="2"`:                        "PY005",
+		`warm=True`:                       "PY005",
+		`resources=Resources(memory=MEM)`: "PY005",
+		`resources=LIMITS`:                "PY005",
+		`entries=[http("GET", PATH)]`:     "PY005",
+		`entries=ENTRIES`:                 "PY005",
+		`renamed_from=OLD`:                "PY005",
+		`**options`:                       "PY005",
+		`method=ApiMethod.FETCH`:          "PY005",
+		`then=["x"]`:                      "PY004",
+		`prefix="x"`:                      "PY004",
+		`triggers=[]`:                     "PY005",
+		`triggers=[http("GET", "/")], entries=[http("GET", "/")]`: "PY007",
+		`triggers=[http("GET", "/")]`:                             "",
+		`colour="red"`:                                            "PY004",
+		`middleware=check`:                                        "PY004",
+		`secrets=make_secrets(), env=ENV`:                         "", // reserved: nothing reads them
+		`labels={"a": "b"}`:                                       "PY004",
+		`visibility=WHO`:                                          "PY005",
+		`visibility=["project", WHO]`:                             "PY005",
+		`scopes=[1]`:                                              "PY005",
+		`attributes=make()`:                                       "PY005",
+		`attributes={"a.v1": {"x": VALUE}}`:                       "PY005",
+		`attributes={"a.v1": {"x": None}}`:                        "PY005",
+		`attributes={"a.v1": [1]}`:                                "PY005",
+		`attributes={**SHARED}`:                                   "PY005",
+		`network=scoped(functions=["a"])`:                         "",
+		`resources=Resources("500m", memory="1Gi")`:               "",
+		`ApiProtocol.HTTP, ApiMethod.POST`:                        "",
 	} {
 		src := "from cactuskit import *\n\n@cactuize(" + options + ")\ndef fn(): ...\n"
 		res, err := Analyzer{}.Analyze(context.Background(), fstest.MapFS{"a.py": {Data: []byte(src)}}, ".")
@@ -185,5 +188,101 @@ func TestOptionsThatCannotBeRead(t *testing.T) {
 		if strings.HasPrefix(options, "ApiProtocol") && res.Functions()[0].Entries[0].Params["method"] != "POST" {
 			t.Errorf("a positional method must count: %+v", res.Functions()[0].Entries)
 		}
+	}
+}
+
+func analyze(t *testing.T, files map[string]string) (map[string]lookup.Spec, string) {
+	t.Helper()
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	fsys := fstest.MapFS{}
+	for name, text := range files {
+		fsys[name] = &fstest.MapFile{Data: []byte(text)}
+	}
+	res, err := Analyzer{}.Analyze(context.Background(), fsys, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]lookup.Spec{}
+	for _, f := range res.Functions() {
+		found[f.Name] = f
+	}
+	var diags []string
+	for _, d := range res.Diagnostics {
+		diags = append(diags, d.File+" "+d.String())
+	}
+	return found, strings.Join(diags, "\n")
+}
+
+func TestClassWithTheSameDecorator(t *testing.T) {
+	found, diags := analyze(t, map[string]string{"app.py": `
+@cactuize(prefix="admin", visibility="private", scopes=["a"], auth=is_admin, network="cactus", warm=1, attributes={"a.b": 1})
+class Admin:
+    @cactuize(triggers=[http("POST", "/admins/{id}")])
+    def set_admin(self, id: str): ...
+
+    @cactuize(visibility="project", warm=0, attributes={"a": {"c": 2}})
+    def list(self): ...
+
+@cactuize()
+class Bare:
+    @cactuize
+    def get(self): ...
+`})
+	if diags != "" {
+		t.Fatal(diags)
+	}
+	set, list := found["Admin.set_admin"], found["Admin.list"]
+	if set.Prefix != "admin" || set.Visibility[0] != "private" || set.Scopes[0] != "a" || set.Auth != "is_admin" || set.Network != "cactus" || set.Warm != 1 ||
+		set.Entries[0].Params["path"] != "/admins/{id}" {
+		t.Errorf("%+v", set)
+	}
+	if list.Visibility[0] != "project" || list.Warm != 0 || len(list.Attributes["a"].(map[string]any)) != 2 {
+		t.Errorf("%+v", list)
+	}
+	if found["Bare.get"].Prefix != "bare" {
+		t.Errorf("%+v", found["Bare.get"])
+	}
+}
+
+// No decorated method is skipped without a word.
+func TestDecoratedOutOfReach(t *testing.T) {
+	const method = "    @cactuize()\n    def get(self): ...\n"
+	for name, tc := range map[string]struct{ src, want string }{
+		"undecorated class": {"class A:\n" + method, "a.py ln. 3: error [PY008] A.get is decorated, but its class is not"},
+		"nested class": {"@cactuize()\nclass A:\n  @cactuize()\n  def ok(self): ...\n  class B:\n    @cactuize()\n    def get(self): ...\n",
+			"error [PY008] class B must be at the top level"},
+		"class in an if":       {"if True:\n  class A:\n" + method, "error [PY008] class A must be at the top level"},
+		"function in an if":    {"if True:\n    @cactuize()\n    def get(): ...\n", "error [PY008] function get must be at the top level"},
+		"function in a test":   {"def test():\n    @cactuize()\n    def get(): ...\n", "warning [PY008] function get must be at the top level"},
+		"class without any":    {"@cactuize()\nclass A:\n    def get(self): ...\n", "warning [PY009] A has no method"},
+		"parent":               {"@cactuize()\nclass P:\n" + method + "@cactuize()\nclass A(P):\n    @cactuize()\n    def other(self): ...\n", "warning [PY008] A inherits get from P"},
+		"option of a method":   {"@cactuize(cache=\"5m\")\nclass A:\n" + method, "error [PY004] 'cache' is for the methods of a class"},
+		"prefix by position":   {"@cactuize(\"a\")\nclass A:\n" + method, "error [PY005] options must be written by name"},
+		"contradicting merges": {"@cactuize(attributes={\"a\": 1, \"a.b\": 2})\nclass A:\n" + method, "error [CFG133] A: attribute"},
+	} {
+		_, diags := analyze(t, map[string]string{"a.py": tc.src})
+		if !strings.Contains(diags, tc.want) || strings.Contains(diags, "\n") {
+			t.Errorf("%s: got %q, want %q", name, diags, tc.want)
+		}
+	}
+	_, diags := analyze(t, map[string]string{
+		"lib/__init__.py": "", "lib/base.py": "@cactuize()\nclass P:\n" + method,
+		"lib/app.py": "from .base import P as Parent\n@cactuize()\nclass A(Parent):\n    @cactuize()\n    def other(self): ...\n",
+	})
+	if !strings.Contains(diags, "lib/app.py ln. 3: warning [PY008] A inherits get from P") {
+		t.Errorf("a parent of another file: %q", diags)
+	}
+	// Its own version is what is deployed, so there is nothing to say.
+	if _, diags := analyze(t, map[string]string{"a.py": "@cactuize()\nclass P:\n" + method + "@cactuize()\nclass A(P):\n" + method}); diags != "" {
+		t.Error(diags)
+	}
+}
+
+func TestFormerNameOfTheClassDecorator(t *testing.T) {
+	found, diags := analyze(t, map[string]string{"a.py": "@cactuize_controller(\"o\", visibility=\"private\")\nclass A:\n    @cactuize(entries=[http(\"GET\", \"/\")])\n    def get(self): ...\n"})
+	if s := found["A.get"]; diags != "" || s.Prefix != "o" || s.Visibility[0] != "private" {
+		t.Errorf("%q %+v", diags, s)
 	}
 }

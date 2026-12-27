@@ -57,6 +57,9 @@ func (a Analyzer) Analyze(ctx context.Context, fsys fs.FS, root string) (lookup.
 	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
 		return lookup.Result{}, fmt.Errorf("pyanalyzer: bad output: %w", err)
 	}
+	for i := range res.Controllers {
+		res.Diagnostics = append(res.Diagnostics, res.Controllers[i].Inherit()...)
+	}
 	return res, nil
 }
 

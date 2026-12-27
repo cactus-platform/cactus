@@ -131,8 +131,9 @@ function options(node, called, fail) {
       out.auth = reference(value) ?? "custom";
     } else if (name === "middlewares") {
       middlewares(value, called, out, fail);
-    } else if (name === "entries") {
-      out.entries = entries(value, called, fail);
+    } else if (name === "triggers" || name === "entries") {
+      if (out.entries) fail(p, "'entries' is the former name of 'triggers': use only triggers");
+      out.entries = triggers(value, name, called, fail);
     } else if (name === "raw" || name === "websocket" || name === "stateful") {
       if (typeof literal(value) !== "boolean") fail(p, `'${name}' must be true or false`);
       out[name] = literal(value) === true;
@@ -161,8 +162,8 @@ function options(node, called, fail) {
       fail(p, `unknown option '${name ?? p.key?.name}'`, "JS004");
     }
   }
-  if (out.websocket && (out.entries || out.method || out.raw)) fail(node, "a WebSocket has a path, and no 'method', 'entries' or 'raw'");
-  if (out.entries && (out.method || out.path)) fail(node, "use either 'entries' or 'method' and 'path'");
+  if (out.websocket && (out.entries || out.method || out.raw)) fail(node, "a WebSocket has a path, and no 'method', 'triggers' or 'raw'");
+  if (out.entries && (out.method || out.path)) fail(node, "use either 'triggers' or 'method' and 'path'");
   return out;
 }
 
@@ -183,8 +184,8 @@ function middlewares(node, called, out, fail) {
   }
 }
 
-function entries(node, called, fail) {
-  const wrong = (n) => fail(n, "'entries' must be a list like [http(\"GET\", \"/\")] with literal values");
+function triggers(node, option, called, fail) {
+  const wrong = (n) => fail(n, `'${option}' must be a list like [http("GET", "/")] with literal values`);
   if (node?.type !== "ArrayExpression" || node.elements.length === 0) return wrong(node);
   const out = [];
   for (const item of node.elements) {

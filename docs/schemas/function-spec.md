@@ -29,7 +29,7 @@ instead of the code.
 | `file`, `line` | where it is declared |
 | `description` | from its documentation |
 | `args` | name, type and whether it is required |
-| `entries` | routes: `http` or `websocket`, with their `params` |
+| `entries` | the triggers: `http` or `websocket`, with their `params` |
 | `resources` | `cpu`, `memory`, `timeout`, `max_concurrency` |
 | `warm` | instances kept alive |
 | `network` | `isolated`, `cactus` or `full` |
@@ -40,7 +40,9 @@ instead of the code.
 | `auth`, `middlewares`, `middleware_groups` | names of functions that run around the handler |
 | `id`, `renamed_from` | keep the identity through a rename |
 
-`isolation` and `optimize` are reserved: they are recorded and have no effect yet. `exits`, `on_error`, `pre`,
-`post` and `then` fail the deploy, because nothing would run.
+`isolation` and `optimize` are reserved: they are recorded and have no effect yet. `on_error` fails the deploy,
+because nothing would run.
+
+A method has the options of its class in it already.
 
 `GET /api/v1/functions/{project}/{environment}/{function}` returns a function with its settings.
