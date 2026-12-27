@@ -130,11 +130,17 @@ func TestPrecedence(t *testing.T) {
 		if got := show(out.Functions[1]); got != c.plain {
 			t.Errorf("%s: plain\n got %s\nwant %s", c.name, got, c.plain)
 		}
+		// However the settings came about, the same ones are the same version.
 		hash := out.Functions[0].ContentHash
-		if other, dup := hashes[hash]; dup && c.name != "the file fills in" {
-			t.Errorf("%s and %s would share a version", c.name, other)
+		if other, seen := hashes[c.coded]; seen && other != hash {
+			t.Errorf("%s: a new version with the settings of an earlier one", c.name)
 		}
-		hashes[hash] = c.name
+		for settings, other := range hashes {
+			if other == hash && settings != c.coded {
+				t.Errorf("%s would share a version with other settings: %s", c.name, settings)
+			}
+		}
+		hashes[c.coded] = hash
 	}
 
 	out, _ := run(root + cases[3].yaml)

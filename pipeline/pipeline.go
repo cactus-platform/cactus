@@ -52,7 +52,7 @@ type Built struct {
 	Image       string
 	Digest      string
 	Reused      bool
-	ContentHash string
+	ContentHash string // the signature: what a version is recognized by
 }
 
 // Outcome is the result of processing one Change.
@@ -73,8 +73,21 @@ var ErrPlatform = errors.New("pipeline: the platform failed")
 
 func platform(err error) error { return fmt.Errorf("%w: %w", ErrPlatform, err) }
 
-// Process records src as a Change of project and builds every function in it.
-func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName string, src change.Source) (Outcome, error) {
+// Option changes how one Change is processed.
+type Option func(*options)
+
+type options struct{ rebuild bool }
+
+// Rebuild builds every image again, also of functions that did not change.
+func Rebuild() Option { return func(o *options) { o.rebuild = true } }
+
+// Process records src as a Change of project and builds the functions in it that
+// changed.
+func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName string, src change.Source, opts ...Option) (Outcome, error) {
+	var chosen options
+	for _, o := range opts {
+		o(&chosen)
+	}
 	var out Outcome
 	ch, err := p.Recorder.Record(ctx, project, src)
 	if err != nil {
@@ -157,8 +170,18 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 		return out, ErrInvalid
 	}
 
+	omit, diags, err := omitted(fsys, cfg, root, res)
+	if err != nil {
+		return out, err
+	}
+	for _, d := range diags {
+		out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
+	}
+	if lookup.HasErrors(diags) {
+		return out, ErrInvalid
+	}
 	for _, spec := range functions {
-		bc, err := p.Factory.Render(factory.Input{Source: fsys, Runtime: rt, Spec: spec})
+		bc, err := p.Factory.Render(factory.Input{Source: fsys, Runtime: rt, Spec: spec, Omit: omit[spec.File]})
 		if err != nil {
 			return out, fmt.Errorf("render %s: %w", spec.Name, err)
 		}
@@ -166,11 +189,12 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 			Repository: p.Repository(project, projectName, repoName(spec.Name)),
 			Context:    bc,
 			Logs:       p.Logs,
+			Rebuild:    chosen.rebuild,
 		})
 		if err != nil {
 			return out, fmt.Errorf("build %s: %w", spec.Name, err)
 		}
-		out.Functions = append(out.Functions, Built{Spec: spec, Image: built.Image, Digest: built.Digest, Reused: built.Reused, ContentHash: versionHash(bc.Hash, cfg.ForFunction(spec.Name), spec)})
+		out.Functions = append(out.Functions, Built{Spec: spec, Image: built.Image, Digest: built.Digest, Reused: built.Reused, ContentHash: signature(bc.Hash, built.Digest, spec)})
 	}
 	return out, nil
 }

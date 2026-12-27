@@ -5,7 +5,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -199,5 +202,105 @@ func TestProcessUnsupportedTriggerBlocks(t *testing.T) {
 	all := strings.Join(out.Diagnostics, "\n")
 	if !errors.Is(err, ErrInvalid) || fb.n != 0 || !strings.Contains(all, "app.py: ln. 4: error [TRG102] listen: kafka triggers are not supported yet") {
 		t.Fatalf("err=%v builds=%d\n%s", err, fb.n, all)
+	}
+}
+
+// contexts remembers what was built, by repository.
+type contexts struct {
+	built map[string][]string
+	n     int
+}
+
+func (c *contexts) Build(_ context.Context, r imagebuild.Request) (imagebuild.Result, error) {
+	var files []string
+	for _, f := range r.Context.Files {
+		if name, ok := strings.CutPrefix(f.Path, "app/"); ok {
+			files = append(files, name)
+		}
+	}
+	c.n++
+	c.built[r.Repository[strings.LastIndex(r.Repository, "/")+1:]] = files
+	return imagebuild.Result{Image: r.Repository + ":" + imagebuild.Tag(r.Context.Hash), Digest: fmt.Sprintf("sha256:%d", c.n)}, nil
+}
+
+func (c *contexts) take() string {
+	names := slices.Sorted(maps.Keys(c.built))
+	clear(c.built)
+	return strings.Join(names, " ")
+}
+
+func TestOnlyWhatChanged(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	b := &contexts{built: map[string][]string{}}
+	p := newPipeline(imagebuild.Idempotent{Index: memIndex{}, Next: b})
+	project := crn.New(crn.ServiceProject, "", crn.NewUUID(), crn.TypeProject)
+	files := map[string]string{
+		"cactus.yaml": "project: shop\n", "requirements.txt": "requests\n", "prices.json": "{}",
+		"orders.py": "import shared\n\n@cactuize()\ndef create(): ...\n\n@cactuize()\ndef get(): ...\n",
+		"users.py":  "@cactuize()\ndef login(): ...\n",
+		"shared.py": "", "unused.py": "",
+	}
+	last := map[string]string{}
+	deploy := func(opts ...Option) (string, []string) {
+		t.Helper()
+		out, err := p.Process(context.Background(), project, "shop", zipOf(t, files), opts...)
+		if err != nil {
+			t.Fatal(err, out.Diagnostics)
+		}
+		var versions []string
+		for _, f := range out.Functions {
+			if last[f.Spec.Name] != f.ContentHash {
+				versions = append(versions, f.Spec.Name)
+			}
+			last[f.Spec.Name] = f.ContentHash
+		}
+		slices.Sort(versions)
+		return strings.Join(versions, " "), out.Diagnostics
+	}
+
+	deploy()
+	if got := b.built["login"]; !slices.Equal(got, []string{"prices.json", "requirements.txt", "users.py"}) {
+		t.Errorf("an image has the files of its signature and no others: %v", got)
+	}
+	b.take()
+	for _, step := range []struct{ file, text, versions, built string }{
+		{"users.py", "@cactuize()\ndef login(): return 1\n", "login", "login"},
+		{"shared.py", "X = 1\n", "create get", "create get"},
+		{"unused.py", "X = 1\n", "", ""},
+		{"prices.json", "[]", "create get login", "create get login"},
+		{"requirements.txt", "requests\nhttpx\n", "create get login", "create get login"},
+		{"cactus.yaml", "functions: { login: { warm: 1 } }\n", "login", ""},
+		{"cactus.yaml", "source: { include: [unused.py] }\nfunctions: { login: { warm: 1 } }\n", "create get login", "create get login"},
+		{"unused.py", "X = 2\n", "create get login", "create get login"},
+	} {
+		files[step.file] = step.text
+		versions, diags := deploy()
+		if built := b.take(); versions != step.versions || built != step.built {
+			t.Errorf("%s: new versions %q, built %q; want %q and %q", step.file, versions, built, step.versions, step.built)
+		}
+		if len(diags) > 0 {
+			t.Errorf("%s: %v", step.file, diags)
+		}
+	}
+
+	files["shared.py"] = "import importlib\n"
+	_, diags := deploy()
+	if len(diags) != 1 || !strings.Contains(diags[0], "shared.py: warning [SRC101] line 1 uses importlib, so any change of the project rebuilds create, get") {
+		t.Errorf("%v", diags)
+	}
+	b.take()
+	files["other.py"] = ""
+	if versions, _ := deploy(); versions != "create get" {
+		t.Errorf("when in doubt, everything counts: %q", versions)
+	}
+	b.take()
+
+	if versions, _ := deploy(Rebuild()); versions != "create get login" || b.take() != "create get login" {
+		t.Errorf("rebuild: %q", versions)
+	}
+	if versions, _ := deploy(); versions != "" || b.take() != "" {
+		t.Errorf("the rebuilt images stay: %q", versions)
 	}
 }

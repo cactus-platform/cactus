@@ -1,9 +1,6 @@
 package pipeline
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -274,37 +271,4 @@ func join(actions []access.Action) string {
 		out = append(out, fmt.Sprintf("and %d more", n))
 	}
 	return strings.Join(out, ", ")
-}
-
-// versionHash identifies a function version. A release reuses the version with
-// the same hash, settings included, and cactus.yaml may lie outside the source
-// root, so its settings have to be part of it. The image is reused either way.
-func versionHash(content string, c projectconfig.FunctionConfig, s lookup.Spec) string {
-	// These depend on more than the two files: names are resolved to ids.
-	resolved := struct {
-		Visibility, Scopes []string
-		Attributes         map[string]any
-		Overridden         *lookup.Spec `json:",omitempty"`
-	}{Visibility: s.Visibility, Scopes: s.Scopes, Attributes: s.Attributes}
-	if c.Precedence != "" {
-		resolved.Overridden = &lookup.Spec{Network: s.Network, Isolation: s.Isolation, Optimize: s.Optimize, Warm: s.Warm, Resources: s.Resources, Cache: s.Cache, Vary: s.Vary}
-	}
-	plain := reflect.ValueOf(resolved).IsZero()
-	if reflect.ValueOf(c).IsZero() && plain {
-		return content
-	}
-	h := sha256.New()
-	h.Write([]byte(content))
-	add := func(v any) {
-		b, err := json.Marshal(v)
-		if err != nil { // plain strings and numbers
-			panic(err)
-		}
-		h.Write(b)
-	}
-	add(c)
-	if !plain {
-		add(resolved)
-	}
-	return hex.EncodeToString(h.Sum(nil))
 }
