@@ -18,6 +18,7 @@ import (
 	"github.com/cactus-platform/cactus/build/factory"
 	"github.com/cactus-platform/cactus/build/imagebuild"
 	"github.com/cactus-platform/cactus/build/lookup"
+	"github.com/cactus-platform/cactus/build/trigger"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/source/change"
 	"github.com/cactus-platform/cactus/source/projectconfig"
@@ -118,6 +119,13 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 	}
 
 	functions := res.Functions()
+	broken := false
+	for _, spec := range functions {
+		for _, d := range trigger.Check(spec) {
+			out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
+			broken = broken || d.Severity == lookup.SeverityError
+		}
+	}
 	set := settings{cfg: cfg, project: project.ID.String(), projectID: func(name string) (string, error) {
 		if p.ProjectID == nil {
 			return "", fmt.Errorf("the project %q cannot be looked up", name)
@@ -140,7 +148,7 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 	for _, d := range diags {
 		out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
 	}
-	if lookup.HasErrors(diags) {
+	if lookup.HasErrors(diags) || broken {
 		return out, ErrInvalid
 	}
 

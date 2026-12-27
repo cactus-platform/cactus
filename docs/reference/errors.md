@@ -62,4 +62,7 @@ They are in the API's log and, for Git, in the commit status.
 | `CFG140`, `CFG141` | `settings`: a problem; a *warning* that an admin's value wins |
 | `CFG142`, `CFG143` | `cache` does not fit the function; as a default, a *warning* |
 | `CFG144` | a WebSocket is combined with something it does not support |
+| `TRG101`, `TRG102` | a trigger that does not exist, or that Cactus does not support yet |
+| `TRG103` | a trigger lacks a parameter, or has an unknown one |
+| `TRG104` | `exits`, `on_error`, `pre`, `post` or `then`: they never had an effect |
 | `PY...`, `JS...`, `GO...` | a declaration in code. See the guides of [Python](https://github.com/qerdinger/cactuskit/blob/main/docs/python.md), [Node.js](https://github.com/qerdinger/cactuskit/blob/main/docs/node.md) and [Go](https://github.com/qerdinger/cactuskit/blob/main/docs/go.md) |

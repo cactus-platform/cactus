@@ -186,3 +186,18 @@ func TestProcessSyntaxErrorBlocks(t *testing.T) {
 		t.Fatalf("err=%v builds=%d", err, fb.n)
 	}
 }
+
+// A function that nothing can start must not look deployed.
+func TestProcessUnsupportedTriggerBlocks(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	fb := &fakeBuilder{}
+	project := crn.New(crn.ServiceProject, "", crn.NewUUID(), crn.TypeProject)
+	src := zipOf(t, map[string]string{"app.py": "from cactuskit import *\n\n@cactuize(entries=[kafka(\"orders\")])\ndef listen(): ...\n"})
+	out, err := newPipeline(fb).Process(context.Background(), project, "shop", src)
+	all := strings.Join(out.Diagnostics, "\n")
+	if !errors.Is(err, ErrInvalid) || fb.n != 0 || !strings.Contains(all, "app.py: ln. 4: error [TRG102] listen: kafka triggers are not supported yet") {
+		t.Fatalf("err=%v builds=%d\n%s", err, fb.n, all)
+	}
+}

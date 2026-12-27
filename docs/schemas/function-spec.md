@@ -40,6 +40,7 @@ instead of the code.
 | `auth`, `middlewares`, `middleware_groups` | names of functions that run around the handler |
 | `id`, `renamed_from` | keep the identity through a rename |
 
-`exits`, `on_error`, `pre`, `post`, `then`, `isolation` and `optimize` are reserved: they are recorded and have no effect yet.
+`isolation` and `optimize` are reserved: they are recorded and have no effect yet. `exits`, `on_error`, `pre`,
+`post` and `then` fail the deploy, because nothing would run.
 
 `GET /api/v1/functions/{project}/{environment}/{function}` returns a function with its settings.
