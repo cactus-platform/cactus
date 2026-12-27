@@ -49,7 +49,7 @@ RSS_UNIT = 1 if sys.platform == "darwin" else 1024  # what ru_maxrss counts in
 DEBUG = os.environ.get("CACTUS_DEBUG") == "1"
 # Tells cactuskit what this shim runs: it refuses to load a function whose
 # middlewares would be skipped.
-os.environ["CACTUS_SHIM_FEATURES"] = "middlewares,websocket"
+os.environ["CACTUS_SHIM_FEATURES"] = "middlewares,websocket,class-auth"
 
 
 def load(target):
@@ -86,6 +86,12 @@ def is_async(fn):
     return inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(getattr(fn, "__call__", None))
 
 
+def auth_of(declaration, controller):
+    """The check of a function, or else that of its class."""
+    own = declaration["auth"]
+    return own if own is not None else getattr(controller, "_cactus_auth", None)
+
+
 class Chain:
     """
     What runs around a cactuize function: auth, then middlewares.
@@ -103,7 +109,7 @@ class Chain:
         declaration = fn._cactus_runtime
         call = declaration["call"]
         self.call = call.__get__(controller) if controller is not None else call
-        self.auth = declaration["auth"]
+        self.auth = auth_of(declaration, controller)
         declared = tuple(getattr(controller, "_cactus_middlewares", ())) + tuple(declaration["middlewares"])
         self.steps = [self.resolve(module, m) for m in declared]
         self.asynchronous = self.check()
@@ -563,7 +569,7 @@ class Sockets:
         declaration = fn._cactus_runtime
         call = declaration["call"]
         self.call = call.__get__(controller) if controller is not None else call
-        self.auth, self.stateful = declaration["auth"], declaration["socket"] == "stateful"
+        self.auth, self.stateful = auth_of(declaration, controller), declaration["socket"] == "stateful"
         self.kit, self.inbox, self.out = kit, inbox, out
 
     def invoke(self, ev):

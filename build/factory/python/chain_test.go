@@ -160,6 +160,11 @@ type shimRun struct {
 
 func runShim(t *testing.T, pythonPath, target string, events ...string) shimRun {
 	t.Helper()
+	return runModule(t, chainModule, pythonPath, target, events...)
+}
+
+func runModule(t *testing.T, module, pythonPath, target string, events ...string) shimRun {
+	t.Helper()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available")
 	}
@@ -167,7 +172,7 @@ func runShim(t *testing.T, pythonPath, target string, events ...string) shimRun 
 	if err := os.WriteFile(filepath.Join(dir, "shim.py"), shim, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "app.py"), []byte(chainModule), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "app.py"), []byte(module), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("python3", "shim.py")
@@ -254,6 +259,42 @@ func TestChain(t *testing.T) {
 				t.Errorf("error leaked: %v", res)
 			}
 		})
+	}
+}
+
+const classModule = `
+from cactuskit import cactuize
+
+def has_key(request):
+    return request.headers.get("x-key") == "k"
+
+@cactuize(prefix="admin", auth=has_key)
+class Admin:
+    @cactuize()
+    def inherits(self):
+        print("handler ran"); return {"ok": True}
+
+    @cactuize(auth=lambda: True)
+    def own(self):
+        return {"ok": True}
+`
+
+// The check of a class runs for the methods that have none.
+func TestAuthOfClass(t *testing.T) {
+	kit := kitPath(t)
+	if b, err := os.ReadFile(filepath.Join(kit, "cactuskit", "declare.py")); err != nil || !strings.Contains(string(b), "_cactus_auth") {
+		t.Skip("needs a cactuskit whose classes have an auth")
+	}
+	const get = `{"id":"1","payload":{}}`
+	run := runModule(t, classModule, kit, "Admin.inherits", get, `{"id":"2","payload":{},"headers":{"x-key":"k"}}`)
+	if len(run.Results) != 2 || run.Results[0]["status"] != 401.0 || run.Results[1]["status"] != 200.0 {
+		t.Fatalf("%+v", run)
+	}
+	if n := strings.Count(run.Logs, "handler ran"); n != 1 {
+		t.Errorf("the handler ran %d times", n)
+	}
+	if run := runModule(t, classModule, kit, "Admin.own", get); len(run.Results) != 1 || run.Results[0]["status"] != 200.0 {
+		t.Errorf("its own check wins: %+v", run)
 	}
 }
 
