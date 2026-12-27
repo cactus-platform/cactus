@@ -1,0 +1,15 @@
+description: Collects the figures of two cities at the same time, then writes about the better one.
+triggers:
+  - http: POST /
+steps:
+  first:
+    call: Reports.Collect
+    input: { city: "${input.first}" }
+  second:
+    call: Reports.Collect
+    input: { city: "${input.second}" }
+  write:
+    after: [first, second]
+    call: Reports.Write
+    input: "${steps.first.sales >= steps.second.sales ? steps.first : steps.second}"
+output: "${steps.write.text}"
