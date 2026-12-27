@@ -169,6 +169,13 @@ func TestOptionsThatCannotBeRead(t *testing.T) {
 		`network=scoped(functions=["a"])`:                         "",
 		`resources=Resources("500m", memory="1Gi")`:               "",
 		`ApiProtocol.HTTP, ApiMethod.POST`:                        "",
+		`on_error=[queue("alerts"), refund, "other"], retries=2`:  "",
+		`on_success=function("archive")`:                          "",
+		`on_error=[http("GET", "/")]`:                             "PY005",
+		`on_error=[queue(NAME)]`:                                  "PY005",
+		`on_error=make()`:                                         "PY005",
+		`retries=-1`:                                              "PY005",
+		`triggers=[cron("@daily", timezone=ZONE)]`:                "PY005",
 	} {
 		src := "from cactuskit import *\n\n@cactuize(" + options + ")\ndef fn(): ...\n"
 		res, err := Analyzer{}.Analyze(context.Background(), fstest.MapFS{"a.py": {Data: []byte(src)}}, ".")
@@ -247,6 +254,31 @@ class Bare:
 }
 
 // No decorated method is skipped without a word.
+func TestRuns(t *testing.T) {
+	found, diags := analyze(t, map[string]string{"a.py": `
+@cactuize(on_error=[queue("alerts")], retries=4, auth=check)
+class Jobs:
+    @cactuize(triggers=[cron("0 3 * * *", timezone="Europe/Paris")])
+    def clean(self): ...
+
+    @cactuize(triggers=[queue("mail")], on_error=[], retries=0, on_success=[clean, function("Jobs.clean")])
+    def send(self, to: str): ...
+`})
+	if diags != "" {
+		t.Fatal(diags)
+	}
+	clean, send := found["Jobs.clean"], found["Jobs.send"]
+	if p := clean.Entries[0].Params; p["schedule"] != "0 3 * * *" || p["timezone"] != "Europe/Paris" || len(p) != 2 {
+		t.Errorf("%v", p)
+	}
+	if *clean.Retries != 4 || len(clean.OnError) != 1 || clean.OnError[0].Params["name"] != "alerts" || strings.Join(clean.Inherited, " ") != "auth retries on_error" {
+		t.Errorf("from the class: %+v", clean)
+	}
+	if *send.Retries != 0 || len(send.OnError) != 0 || len(send.OnSuccess) != 2 || send.OnSuccess[0].Kind != "function" || send.OnSuccess[0].Params["name"] != "clean" {
+		t.Errorf("its own: %+v", send)
+	}
+}
+
 func TestDecoratedOutOfReach(t *testing.T) {
 	const method = "    @cactuize()\n    def get(self): ...\n"
 	for name, tc := range map[string]struct{ src, want string }{

@@ -41,6 +41,9 @@ type Pipeline struct {
 	// Limit returns what an admin allows the functions of a project, to warn
 	// about scopes beyond it. Optional.
 	Limit func(ctx context.Context, project string) ([]access.Grant, error)
+	// Scheduler says that there is one. Without it nothing starts what is queued, and
+	// deploying a function that waits for that is an error.
+	Scheduler bool
 	// Settings checks the settings of cactus.yaml: what is wrong with them, and
 	// which values an admin replaced. Optional.
 	Settings func(ctx context.Context, project string, file map[string]string) (problems map[string]string, replaced []string, err error)
@@ -143,6 +146,10 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 			out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
 			broken = broken || d.Severity == lookup.SeverityError
 		}
+	}
+	for _, d := range trigger.CheckProject(functions, trigger.Platform{Language: string(rt.Language), Scheduler: p.Scheduler}) {
+		out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
+		broken = broken || d.Severity == lookup.SeverityError
 	}
 	set := settings{cfg: cfg, project: project.ID.String(), projectID: func(name string) (string, error) {
 		if p.ProjectID == nil {

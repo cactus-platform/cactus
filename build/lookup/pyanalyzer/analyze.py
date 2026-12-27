@@ -11,7 +11,7 @@ import sys
 BINDINGS = {"http", "websocket", "graphql", "cli", "kafka", "cron", "grpc", "webhook", "queue", "response", "function"}
 POS = {
     "http": ["method", "path"], "websocket": ["path"], "graphql": ["query", "mutation"], "cli": ["command"],
-    "kafka": ["topic"], "cron": ["schedule"], "grpc": ["method"], "webhook": ["target"],
+    "kafka": ["topic"], "cron": ["schedule", "timezone"], "grpc": ["method"], "webhook": ["target"],
     "queue": ["name"], "function": ["name"], "response": [],
 }
 
@@ -109,6 +109,20 @@ def bindings(v):
     return out
 
 
+def destination(v):
+    """A queue or a function, which may be given as itself or by its name. None for anything else."""
+    if isinstance(v, dict) and "$binding" in v:
+        fine = v["$binding"] in ("queue", "function") and set(v["params"]) == {"name"} and not has_ref(v)
+        return {"kind": v["$binding"], "params": v["params"]} if fine else None
+    named = isinstance(v, str) or isinstance(v, dict) and set(v) == {"$ref"}
+    return {"kind": "function", "params": {"name": ref_name(v)}} if named else None
+
+
+def destinations(v):
+    """None when the code says nothing, unlike an empty list."""
+    return None if v is None else [destination(d) for d in (v if isinstance(v, list) else [v])]
+
+
 def decorator_call(dec, name):
     if isinstance(dec, ast.Call):
         f = dec.func
@@ -121,10 +135,10 @@ def decorator_call(dec, name):
 
 
 # Recorded by the library and not acted on by the platform: their value does not matter.
-UNUSED = {"on_error", "optimize", "debug", "env", "secrets", "args_mtable"}
+UNUSED = {"optimize", "debug", "env", "secrets", "args_mtable"}
 # What a class can say for its methods, and a method for itself.
 SHARED = {"auth", "middlewares", "resources", "warm", "isolation", "network", "visibility", "scopes", "attributes",
-          "optimize"}
+          "optimize", "retries", "on_success", "on_error"}
 OPTIONS = {
     "function": SHARED | UNUSED | {"protocol", "stateful", "method", "triggers", "entries", "concurrency", "id",
                                    "renamed_from", "cache", "vary"},
@@ -194,7 +208,10 @@ def misread(option, v):
         return None if ref_name(v) in ("HTTP", "WS") else "'protocol' must be ApiProtocol.HTTP or ApiProtocol.WS"
     if option == "stateful":
         return None if isinstance(v, bool) else "'stateful' must be True or False"
-    if option in ("warm", "concurrency"):
+    if option in ("on_success", "on_error"):
+        fine = all(d is not None for d in map(destination, v if isinstance(v, list) else [v]))
+        return None if fine else f"'{option}' must be a list of queue(\"name\") and functions"
+    if option in ("warm", "concurrency", "retries"):
         whole = isinstance(v, int) and not isinstance(v, bool) and v >= 0
         return None if whole else f"'{option}' must be a whole number"
     if option in ("visibility", "scopes", "vary"):
@@ -325,6 +342,9 @@ def shared_options(kw):
         "scopes": listed(kw.get("scopes")),
         "attributes": kw.get("attributes"),
         "resources": resources(kw.get("resources")),
+        "retries": kw.get("retries"),
+        "on_success": destinations(kw.get("on_success")),
+        "on_error": destinations(kw.get("on_error")),
     }
 
 
@@ -361,7 +381,6 @@ def build_spec(fn, cdec, path, diags, functions, controller=None):
         "args": [] if socket else [p for p in params_of(fn, bool(controller)) if p["name"] != raw],
         "return": type_name(fn.returns) if fn.returns else "",
         "entries": entries,
-        "on_error": bindings(kw.get("on_error")),
         "description": ast.get_docstring(fn) or "",
         "stateful": bool(kw.get("stateful")),
         "cache": kw.get("cache") or "",

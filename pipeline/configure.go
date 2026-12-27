@@ -10,6 +10,7 @@ import (
 
 	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/build/lookup"
+	"github.com/cactus-platform/cactus/build/trigger"
 	"github.com/cactus-platform/cactus/source/projectconfig"
 )
 
@@ -96,6 +97,9 @@ func (c *settings) function(s *lookup.Spec) {
 	}
 	if err := socket(s); err != nil {
 		c.report(lookup.SeverityError, "CFG144", "%s: %v", s.Name, err)
+	}
+	if s.Visibility == nil && !trigger.Requested(*s) {
+		s.Visibility = []string{"private"} // nothing says that anyone should call it
 	}
 	if err := c.visibility(s); err != nil {
 		c.report(lookup.SeverityError, "CFG134", "visibility of %s: %v", s.Name, err)

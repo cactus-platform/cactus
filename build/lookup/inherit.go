@@ -24,7 +24,24 @@ func (c *Controller) Inherit() []Diagnostic {
 		or(&s.Isolation, d.Isolation)
 		or(&s.Network, d.Network)
 		or(&s.Optimize, d.Optimize)
-		or(&s.Auth, d.Auth)
+		inherit := func(option string, missing, given bool) bool {
+			if missing && given {
+				s.Inherited = append(s.Inherited, option)
+			}
+			return missing && given
+		}
+		if inherit(OptionAuth, s.Auth == "", d.Auth != "") {
+			s.Auth = d.Auth
+		}
+		if inherit(OptionRetries, s.Retries == nil, d.Retries != nil) {
+			s.Retries = d.Retries
+		}
+		if inherit(OptionOnSuccess, s.OnSuccess == nil, d.OnSuccess != nil) {
+			s.OnSuccess = slices.Clone(d.OnSuccess)
+		}
+		if inherit(OptionOnError, s.OnError == nil, d.OnError != nil) {
+			s.OnError = slices.Clone(d.OnError)
+		}
 		or(&s.Resources.CPU, d.Resources.CPU)
 		or(&s.Resources.Memory, d.Resources.Memory)
 		or(&s.Resources.Timeout, d.Resources.Timeout)
@@ -59,6 +76,14 @@ func (c *Controller) Inherit() []Diagnostic {
 // CodeAttributes is the code of attributes that contradict each other, in code or in
 // cactus.yaml.
 const CodeAttributes = "CFG133"
+
+// Options that Spec.Inherited can name.
+const (
+	OptionAuth      = "auth"
+	OptionRetries   = "retries"
+	OptionOnSuccess = "on_success"
+	OptionOnError   = "on_error"
+)
 
 func or[T comparable](v *T, fallback T) {
 	var zero T

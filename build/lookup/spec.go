@@ -37,9 +37,16 @@ type Spec struct {
 	Args       []Param `json:"args"`
 	Return     string  `json:"return,omitempty"`
 	// Entries are the triggers. The name is older than the word, and is stored.
-	Entries     []Binding `json:"entries"`
-	OnError     []Binding `json:"on_error,omitempty"`
-	Middlewares []string  `json:"middlewares,omitempty"`
+	Entries []Binding `json:"entries"`
+	// OnSuccess and OnError are where the result of a Run goes. Nil means that the
+	// code says nothing. Retries is how often a Run is tried again after an error.
+	OnSuccess []Binding `json:"on_success,omitempty"`
+	OnError   []Binding `json:"on_error,omitempty"`
+	Retries   *int      `json:"retries,omitempty"`
+	// Inherited names the options above and below that come from the class alone, where
+	// that makes a difference.
+	Inherited   []string `json:"inherited,omitempty"`
+	Middlewares []string `json:"middlewares,omitempty"`
 	// MiddlewareGroups lists the Middlewares that run at the same time.
 	MiddlewareGroups [][]string `json:"middleware_groups,omitempty"`
 	Auth             string     `json:"auth,omitempty"`

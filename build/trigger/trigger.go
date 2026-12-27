@@ -50,8 +50,8 @@ type Kind struct {
 var Kinds = []Kind{
 	{Name: HTTP, Delivery: Direct, Supported: true, Params: []Param{{Name: "method"}, {Name: "path"}, {Name: "request", Internal: true}}},
 	{Name: WebSocket, Delivery: Direct, Supported: true, Params: []Param{{Name: "path"}}},
-	{Name: Cron, Delivery: Queued, Params: []Param{{Name: "schedule", Required: true}}},
-	{Name: Queue, Delivery: Queued, Params: []Param{{Name: "name", Required: true}}},
+	{Name: Cron, Delivery: Queued, Supported: true, Params: []Param{{Name: "schedule", Required: true}, {Name: "timezone"}}},
+	{Name: Queue, Delivery: Queued, Supported: true, Params: []Param{{Name: "name", Required: true}}},
 	{Name: "graphql", Delivery: Direct, Params: []Param{{Name: "query"}, {Name: "mutation"}}},
 	{Name: "cli", Delivery: Direct, Params: []Param{{Name: "command", Required: true}}},
 	{Name: "grpc", Delivery: Direct, Params: []Param{{Name: "method", Required: true}}},
@@ -73,7 +73,12 @@ const (
 	CodeUnknown     = "TRG101" // no such kind
 	CodeUnsupported = "TRG102" // a kind that Cactus cannot serve yet
 	CodeParams      = "TRG103" // wrong parameters
-	CodeNoEffect    = "TRG104" // an option that is reserved
+	CodeNoEffect    = "TRG104" // an option that does nothing here
+	CodeSchedule    = "TRG105" // a schedule that cannot be read
+	CodeRequestOnly = "TRG106" // auth, middlewares or arguments that only a request has
+	CodeScheduler   = "TRG107" // nothing would start it: there is no scheduler
+	CodeQueue       = "TRG108" // two functions of one queue
+	CodeDestination = "TRG109" // a destination that does not exist
 )
 
 // Check reports what is wrong with the triggers of a function. A function must
@@ -98,10 +103,7 @@ func Check(s lookup.Spec) []lookup.Diagnostic {
 			}
 		}
 	}
-	if len(s.OnError) > 0 {
-		report(CodeNoEffect, "on_error is not supported yet, so nothing would run")
-	}
-	return out
+	return append(out, checkRuns(s)...)
 }
 
 // check returns what is wrong with the parameters of a trigger.

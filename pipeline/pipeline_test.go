@@ -205,6 +205,27 @@ func TestProcessUnsupportedTriggerBlocks(t *testing.T) {
 	}
 }
 
+func TestQueuedFunctions(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	const code = "@cactuize(triggers=[cron(\"@daily\")])\ndef clean(): ...\n\n@cactuize(triggers=[queue(\"mail\")], visibility=\"project\")\ndef send(to): ...\n"
+	p := newPipeline(&fakeBuilder{})
+	project := crn.New(crn.ServiceProject, "", crn.NewUUID(), crn.TypeProject)
+	out, err := p.Process(context.Background(), project, "shop", zipOf(t, map[string]string{"app.py": code}))
+	if all := strings.Join(out.Diagnostics, "\n"); !errors.Is(err, ErrInvalid) || strings.Count(all, "[TRG107]") != 2 {
+		t.Fatalf("without a scheduler: %v\n%s", err, all)
+	}
+	p.Scheduler = true
+	out, err = p.Process(context.Background(), project, "shop", zipOf(t, map[string]string{"app.py": code}))
+	if err != nil || len(out.Diagnostics) > 0 {
+		t.Fatal(err, out.Diagnostics)
+	}
+	if a, b := out.Functions[0].Spec.Visibility, out.Functions[1].Spec.Visibility; len(a) != 1 || a[0] != "private" || b[0] != "project" {
+		t.Errorf("private unless it says otherwise: %v %v", a, b)
+	}
+}
+
 // contexts remembers what was built, by repository.
 type contexts struct {
 	built map[string][]string

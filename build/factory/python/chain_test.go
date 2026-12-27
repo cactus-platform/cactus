@@ -298,6 +298,44 @@ func TestAuthOfClass(t *testing.T) {
 	}
 }
 
+const runsModule = `
+from cactuskit import cactuize, cron, current_run, queue
+
+@cactuize(prefix="jobs", auth=lambda: False)
+class Jobs:
+    @cactuize(triggers=[queue("mail")])
+    async def send(self, to: str, copy: str = ""):
+        run = current_run()
+        return {"to": to, "run": run and [run.id, run.attempt, run.queue]}
+
+    @cactuize(triggers=[cron("@daily")])
+    def clean(self):
+        yield "a"
+        yield current_run().scheduled_at.hour
+`
+
+// A Run is no request: its function is called without the check of the class.
+func TestRuns(t *testing.T) {
+	kit := kitPath(t)
+	if _, err := os.Stat(filepath.Join(kit, "cactuskit", "runs.py")); err != nil {
+		t.Skip("needs a cactuskit with Runs")
+	}
+	run := runModule(t, runsModule, kit, "Jobs.send",
+		`{"id":"1","entry":"queue","payload":{"to":"ada","other":1},"run":{"id":"r1","attempt":2,"queue":"mail"}}`,
+		`{"id":"2","entry":"queue","payload":{}}`,
+		`{"id":"3","entry":"http","payload":{"to":"ada"}}`)
+	if len(run.Results) != 3 || sprint(run.Results[0]["payload"]) != `{"run":["r1",2,"mail"],"to":"ada"}` {
+		t.Fatalf("%+v", run)
+	}
+	if run.Results[1]["status"] != 400.0 || run.Results[2]["status"] != 401.0 {
+		t.Errorf("a missing argument, and a request that the check refuses: %+v", run.Results)
+	}
+	run = runModule(t, runsModule, kit, "Jobs.clean", `{"id":"1","entry":"cron","payload":{},"run":{"id":"r1","attempt":1,"scheduled_at":"2026-06-01T03:00:00Z"}}`)
+	if len(run.Results) != 1 || run.Results[0]["status"] != 200.0 {
+		t.Fatalf("%+v", run)
+	}
+}
+
 func TestParallelOverlapsAndRefusalIsStable(t *testing.T) {
 	kit := kitPath(t)
 	const get = `{"id":"1","payload":{}}`
