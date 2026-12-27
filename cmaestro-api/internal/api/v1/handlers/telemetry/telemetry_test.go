@@ -107,7 +107,7 @@ func TestTelemetryAPI(t *testing.T) {
 	if strings.Contains(body, "vault") || strings.Contains(body, bank.String()) || strings.Count(body, `"hidden":true`) != 2 || !strings.Contains(body, `"calls":4`) {
 		t.Errorf("a map shows another project: %s", body)
 	}
-	if time.Since(p.asked.Since).Round(time.Minute) != 15*time.Minute {
+	if age := time.Since(p.asked.Since); age < 15*time.Minute || age > 16*time.Minute+time.Second { // it begins at a whole minute
 		t.Errorf("%+v", p.asked)
 	}
 	call(admin, "/map"+mine, 200, "vault")
