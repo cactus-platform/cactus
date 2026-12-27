@@ -36,7 +36,7 @@ import (
 
 const app = `
 import os, pathlib, time
-from cactuskit import cactuize, cactus, chain, cron, current_run, http, queue
+from cactuskit import StepError, cactuize, cactus, chain, cron, current_run, http, queue, step
 
 def note(line):
     with open(os.environ["NOTES"], "a") as f:
@@ -96,6 +96,25 @@ short = chain(charge, "note_payment", triggers=[queue("short")])
 @cactuize(triggers=[http("POST")])
 def note_payment(payment):
     note(f"paid {payment}")
+
+@cactuize(workflow=True, triggers=[http("POST")])
+def trip(id):
+    p = step.start(charge, {"id": id}, name="pay")
+    step.sleep(1)
+    by = step.wait_for("approval", timeout="1d")["by"]
+    try:
+        step.call(ship, {"payment": p.result()["payment"], "by": by})
+    except StepError as e:
+        step.call(refund, {"payment": p.result()["payment"], "why": e.code})
+        return "refunded"
+    return "shipped"
+
+@cactuize(workflow=True, triggers=[http("POST")])
+def drifts():
+    note("drifts")
+    with open(os.environ["NOTES"]) as f:
+        n = f.read().count("drifts")
+    step.sleep(0.1, name=f"step{n}")
 `
 
 const buy = `
@@ -279,6 +298,15 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.until(20*time.Second, "the chain", func() bool { return slices.Contains(w.lines("paid"), "paid p-s") })
+	far, farther := post("trip", map[string]string{"id": "t"}, 202), post("trip", map[string]string{"id": "u"}, 202)
+	lost := post("drifts", nil, 202)
+	w.until(20*time.Second, "the mismatch", func() bool { return state(lost).ErrorCode == "replay_mismatch" })
+	for _, id := range []string{far, farther} {
+		w.until(20*time.Second, "the wait in code", func() bool {
+			s := state(id).Steps
+			return len(s) == 3 && s[0].State == "succeeded" && s[2].State == "running"
+		})
+	}
 	for _, id := range []string{good, refused} {
 		w.until(20*time.Second, "the wait", func() bool { s := state(id).Steps; return len(s) == 2 && s[1].State == "running" })
 	}
@@ -306,7 +334,7 @@ func TestEndToEnd(t *testing.T) {
 	svc.Scheduler.URL = fmt.Sprintf("http://127.0.0.1:%d", ports[1])
 	w.until(100*time.Second, "taking over", func() bool { return slices.Contains(w.lines("slow"), "slow 2") })
 
-	w.serve(func(name string) bool { return name != "ship" && name != "refund" && name != "buy" })
+	w.serve(func(name string) bool { return name != "ship" && name != "refund" && name != "buy" && name != "trip" })
 	post("approve", map[string]string{"run": good, "by": "ada"}, 200)
 	post("approve", map[string]string{"run": refused, "by": "mallory"}, 200)
 	for id, want := range map[string]string{good: `{"payment":"p-g","shipped":["box"]}`, refused: `{"payment":"p-r","shipped":null}`} {
@@ -316,9 +344,24 @@ func TestEndToEnd(t *testing.T) {
 			t.Errorf("%s: %+v", got.String(), run)
 		}
 	}
-	if got := append(w.lines("ship"), w.lines("refund")...); !slices.Equal(got, []string{"ship p-g ada", "ship p-r mallory", "refund p-r handler_error"}) &&
-		!slices.Equal(got, []string{"ship p-r mallory", "ship p-g ada", "refund p-r handler_error"}) {
-		t.Errorf("%v", got)
+	post("approve", map[string]string{"run": far, "by": "eve"}, 200)
+	post("approve", map[string]string{"run": farther, "by": "mallory"}, 200)
+	for id, want := range map[string]string{far: `"shipped"`, farther: `"refunded"`} {
+		w.until(30*time.Second, "the end of the workflow in code", func() bool { return state(id).State == "succeeded" })
+		if run := state(id); string(run.Result) != want || len(run.History) != 1 {
+			t.Errorf("%+v", run)
+		}
+	}
+	if n := len(w.lines("charge t")) + len(w.lines("charge u")); n != 2 {
+		t.Errorf("%d charges", n)
+	}
+	if !slices.Contains(w.lines("refund"), "refund p-u handler_error") {
+		t.Error(w.lines("refund"))
+	}
+	for _, want := range []string{"ship p-g ada", "ship p-r mallory"} {
+		if !slices.Contains(w.lines("ship"), want) {
+			t.Errorf("%s: %v", want, w.lines("ship"))
+		}
 	}
 
 	// By now the clock passed a minute at least once, with one Run for each.

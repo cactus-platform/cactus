@@ -7,7 +7,8 @@ description: Several calls whose progress is saved, with conditions, waits and w
 A **workflow** calls functions one after the other, or at the same time, and Cactus saves how far it got. A crash or a
 new deploy does not make it begin again. Between two **steps** nothing runs: a workflow can wait for days without an instance.
 
-There are two ways to write one. Like [schedules and queues](runs.md), both need the [scheduler](runs.md#the-scheduler).
+There are two ways to write one: as a graph, in a [file](#a-graph-in-a-file) or as a [chain](#a-chain-in-code), or as a
+[function](#a-function-with-steps) when the next step depends on real logic. Like [schedules and queues](runs.md), both need the [scheduler](runs.md#the-scheduler).
 
 ## A chain, in code
 
@@ -93,6 +94,43 @@ on_error:
 
 The deploy checks the names of steps and functions, circles, and each expression. An expression can only use a step that
 comes before its own.
+
+## A function with steps
+
+```python
+from cactuskit import StepError, cactuize, http, step
+
+@cactuize(workflow=True, triggers=[http("POST", "/")])
+def order(order_id: str, amount: int):
+    payment = step.call("charge", {"id": order_id}, retries=3)
+    if amount > 1000:
+        step.wait_for("approval", timeout="3d")
+    try:
+        step.call("ship", {"id": order_id})
+    except StepError:
+        step.call("refund", {"payment": payment["id"]})
+```
+
+| | |
+|---|---|
+| `step.call(function, input)` | the result of a function of the project. `retries` as in a graph |
+| `step.start(function, input)` | the same without waiting: `.result()` waits. The workflow ends after all of its steps |
+| `step.wait_for(event)` | the data of an event, with a `timeout` |
+| `step.sleep("12h")` | nothing, later, without an instance |
+| `StepError` | a step finally failed: `step`, `code` and `message`. One that nobody catches fails the workflow |
+
+The function **stops** when it needs a result that is not there yet. Later it runs again **from the top**, and each step that is
+done returns its saved result at once. Two rules follow:
+
+- **Ask for the same steps every time.** Whatever may differ belongs into a function that you call: the time, random
+  numbers, a request to another service. A workflow that asks for other steps fails with `replay_mismatch`.
+- **Do the work in steps.** Any other line runs several times, also one that prints or writes.
+
+A step is known by its name: that of its function or event, with a number when it comes again (`charge_2`). `name=` chooses another.
+What stops the function is no `Exception`, so `except Exception` does not catch it. `finally` and `with` blocks do run each time.
+
+An error of the function itself is tried again 3 times by default, and goes on after the last step. The results of all
+steps have 16 MiB at most. Python has this now.
 
 ## Starting one
 

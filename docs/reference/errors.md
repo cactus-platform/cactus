@@ -47,7 +47,9 @@ What `cactus.enqueue` can fail with, or a [Run](../runs.md) can end with.
 | `function_status` | the function answered with a status of 400 or more |
 | `wait_timeout` | the event that a step of a [workflow](../workflows.md) waited for did not come |
 | `expression_error` | an expression of a workflow failed, such as one that reads a field that is not there |
-| `workflow_timeout`, `workflow_max_steps` | a limit of workflows |
+| `workflow_timeout`, `workflow_max_steps`, `workflow_too_large` | a limit of workflows |
+| `replay_mismatch` | a [workflow in code](../workflows.md#a-function-with-steps) did not ask for the same steps as before |
+| `workflow_as_step` | a workflow cannot be a step of another one |
 | `run_not_found`, `run_finished`, `run_not_workflow`, `run_is_step`, `too_many_events` | an event, a cancel or a restart that does not fit the Run |
 | `result_unknown` | the function was tried several times, and each time its result was lost |
 
