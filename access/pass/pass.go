@@ -40,6 +40,16 @@ type Pass struct {
 	Trace   string `json:"t,omitempty"`
 	Debug   bool   `json:"d,omitempty"` // calls made with it get an X-ray too
 	Expires int64  `json:"x"`           // Unix seconds
+	// Chain is set when the call works for a Run, or was made by one that does.
+	Chain
+}
+
+// Chain is where a Run stands among those that led to it. It is signed, so that the
+// code that creates Runs cannot begin a new count.
+type Chain struct {
+	Root  string `json:"r,omitempty"` // the first Run
+	Depth int    `json:"n,omitempty"` // how many are between the two
+	Since int64  `json:"s,omitempty"` // when Root was created, in Unix seconds; delays do not count
 }
 
 // Keys sign and check passes. Previous stays valid for checking only, so that

@@ -52,6 +52,9 @@ maximum. It warns when an admin's value replaces one of the file.
 | `session.max_size` | 64KiB | largest session of one connection, as JSON |
 | `session.project_share` | 50% | how much of the store the sessions of a project may fill before its new connections are refused |
 | `session.refuse_above` | 80% | how full of sessions the store may be before every new connection is refused |
+| `runs.max_depth` | 10 | Runs that may lead to one another, one after the other |
+| `runs.timeout` | 1h | how long Runs may go on leading to others; requested delays do not count |
+| `runs.max_total` | 1000 | Runs that one may lead to, counting every branch |
 | `telemetry.calls_keep` | 0s | how long the history of calls and their traces is kept; 0s keeps none |
 | `telemetry.logs_keep` | 0s | how long the output of functions is kept; 0s keeps only the last lines, in memory |
 | `telemetry.traces_sample` | 0% | how many traces are kept, besides failed and slow calls; 0% keeps none at all |

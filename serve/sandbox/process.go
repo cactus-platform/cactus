@@ -32,7 +32,7 @@ const maxLine = 64 << 20
 
 type request struct {
 	ID       string            `json:"id"`
-	Entry    string            `json:"entry,omitempty"` // only of a WebSocket function
+	Entry    string            `json:"entry,omitempty"` // only of a WebSocket function or a Run
 	Payload  json.RawMessage   `json:"payload,omitempty"`
 	Headers  map[string]string `json:"headers,omitempty"`
 	Params   map[string]string `json:"params,omitempty"`   // path parameters
@@ -43,6 +43,7 @@ type request struct {
 	Stream      bool `json:"stream,omitempty"` // parts of a reply are welcome
 
 	HTTP *endpoint.HTTPRequest `json:"http,omitempty"`
+	Run  *endpoint.Run         `json:"run,omitempty"`
 }
 
 type response struct {
@@ -369,10 +370,10 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 	i.current.Store(ev.ID)
 	defer i.current.Store("")
 	entry := ""
-	if ev.Entry == endpoint.EntryWebSocket {
+	if ev.Entry == endpoint.EntryWebSocket || ev.Run != nil {
 		entry = ev.Entry
 	}
-	b, err := json.Marshal(request{ID: ev.ID, Entry: entry, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Identity: ev.Identity, Debug: ev.Debug, MaxResponse: ev.MaxResponse, Stream: ev.Stream != nil, HTTP: ev.HTTP})
+	b, err := json.Marshal(request{ID: ev.ID, Entry: entry, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Identity: ev.Identity, Debug: ev.Debug, MaxResponse: ev.MaxResponse, Stream: ev.Stream != nil, HTTP: ev.HTTP, Run: ev.Run})
 	if err != nil {
 		return endpoint.Result{}, err
 	}

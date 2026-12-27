@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cactus-platform/cactus/access"
+	"github.com/cactus-platform/cactus/access/pass"
 	"github.com/cactus-platform/cactus/catalog"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/serve/endpoint"
@@ -28,6 +29,8 @@ type Caller struct {
 	// Invocation, Trace and Debug are those of the pass of a calling function.
 	Invocation, Trace string
 	Debug             bool
+	// Chain is that of the pass of a calling function, or of the Run.
+	Chain pass.Chain
 }
 
 // ErrNoFunction is returned by Identity when the function no longer exists.

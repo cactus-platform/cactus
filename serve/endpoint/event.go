@@ -20,6 +20,9 @@ const (
 	EntryWebhook = "webhook"
 	EntryQueue   = "queue"
 	EntryGRPC    = "grpc"
+	// EntryFunction is a Run that names its function: a destination, or one that
+	// someone started by hand.
+	EntryFunction = "function"
 )
 
 // Event is the normalized invocation input, whatever the entry point was.
@@ -36,6 +39,8 @@ type Event struct {
 	// MaxResponse limits a reply that is not streamed, in bytes. Zero leaves it to
 	// the shim.
 	MaxResponse int `json:"max_response,omitempty"`
+	// Run is set when the call is an attempt at a Run.
+	Run *Run `json:"run,omitempty"`
 	// HTTP describes the request of an HTTP entry.
 	HTTP *HTTPRequest `json:"http,omitempty"`
 	// Stream, when set, receives a reply that the function sends in parts. Without
@@ -46,6 +51,14 @@ type Event struct {
 	// Seen, when set, takes the measurements of the call. Only the goroutine that
 	// runs the call writes to it.
 	Seen *telemetry.Observation `json:"-"`
+}
+
+// Run is what a function may know about the Run it works for.
+type Run struct {
+	ID          string `json:"id"`      // the same for every attempt
+	Attempt     int    `json:"attempt"` // from 1
+	Queue       string `json:"queue,omitempty"`
+	ScheduledAt string `json:"scheduled_at,omitempty"` // RFC 3339
 }
 
 // Stream receives a reply while a function writes it. An error ends the call.

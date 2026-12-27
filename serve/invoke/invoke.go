@@ -153,6 +153,9 @@ type Request struct {
 	Payload func() (json.RawMessage, error)
 	// Connection is the WebSocket that the call belongs to.
 	Connection string
+	// Work, when set, is the Run that the call is an attempt at. Method, Path and
+	// Function are then ignored.
+	Work *Work
 }
 
 // Response is the outcome of Invoke.
@@ -163,6 +166,10 @@ type Response struct {
 	Cached *Cached
 	// Seen is set for debug calls: what their X-ray is made of.
 	Seen *telemetry.Observation
+	// Refused says that the function was not reached: trying again does no harm.
+	Refused bool
+	// Target is the function that a Run reached.
+	Target *endpoint.Target
 }
 
 func fail(status int, code, msg string) Response {
@@ -187,9 +194,14 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 func (i *Invoker) serve(ctx context.Context, req Request, o *telemetry.Observation) (Response, error) {
 	f, refused := i.find(ctx, &req, o)
 	if refused != nil {
+		refused.Refused = true
 		return *refused, nil
 	}
-	return i.run(ctx, req, f, o)
+	resp, err := i.run(ctx, req, f, o)
+	if req.Work != nil {
+		resp.Target = &f.target
+	}
+	return resp, err
 }
 
 // found is the function that a request or a trigger starts.
@@ -221,6 +233,9 @@ func (i *Invoker) find(ctx context.Context, req *Request, o *telemetry.Observati
 		return no(fail(502, "unavailable", "release cannot be served"))
 	}
 
+	if req.Work != nil {
+		return i.findWork(alias, release, table, req, o)
+	}
 	var m endpoint.MatchResult
 	if req.Function != "" {
 		m.Route = table.Function(req.Function)
@@ -316,7 +331,9 @@ func (i *Invoker) run(ctx context.Context, req Request, f found, o *telemetry.Ob
 	o.Enter(telemetry.StageEnv)
 	key, newSpec, err := i.instance(ctx, req.Project, req.Alias, f.target, set)
 	if err != nil {
-		return fail(502, "unavailable", "environment cannot be resolved"), nil
+		r := fail(502, "unavailable", "environment cannot be resolved")
+		r.Refused = true
+		return r, nil
 	}
 	c := &call{req: req, release: f.release, target: f.target, ev: ev, set: set, key: key, newSpec: newSpec}
 	if c.shared() {
@@ -369,6 +386,7 @@ func (i *Invoker) execute(ctx context.Context, c *call) (endpoint.Result, error)
 		ev.Identity, err = i.Passes.Sign(pass.Pass{
 			Project: req.Project.ID.String(), Environment: req.Alias, Function: target.Spec.Name,
 			User: req.Caller.User, Invocation: ev.ID, Trace: req.trace(), Debug: ev.Seen != nil && ev.Seen.Debug, Expires: i.now().Add(timeout + passGrace).Unix(),
+			Chain: req.Caller.Chain,
 		})
 		if err != nil {
 			return endpoint.Result{}, err
