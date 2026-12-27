@@ -7,7 +7,7 @@ description: Every route of the API, how to authenticate, and the OpenAPI docume
 Every installation describes itself: `/docs` is a page to try calls on, and `/openapi.json` is the OpenAPI document. The document of the current version is also
 [in the repository](https://github.com/cactus-platform/cactus/blob/main/docs/reference/openapi.json).
 
-For Go, use the [SDK](https://github.com/cactus-platform/saguaro/tree/main/sdk/go).
+For Go, use the [SDK](https://docs.cactus.bluepelicansoft.com/saguaro/go-sdk/get-started).
 
 ## Authenticate
 
