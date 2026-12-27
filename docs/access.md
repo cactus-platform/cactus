@@ -263,7 +263,7 @@ address they get in `CACTUS_API`.
 | `project.list` | x | | | x | x | `GET /repositories` |
 | `project.get` | x | | | x | x | `GET /repositories/{id}` |
 | `project.create` | | | | | | `POST /repositories` |
-| `project.update` | | | | x | x | `PATCH /repositories/{id}` |
+| `project.update` | | | | x | x | `PATCH /repositories/{id}`, and changes to its domains |
 | `project.deploy` | | | | x | x | `POST /repositories`, with source; `POST …/environments/{environment}/rollback` and `/promote` |
 | `project.delete` | | | | | x | `DELETE /repositories/{id}` |
 | `binding.get` | x | | | x | x | `GET /bindings/{id}` |

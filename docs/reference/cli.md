@@ -66,6 +66,7 @@ out, and its line `!.env` sends that file anyway.
 | `cactus rollback [48] [--env prod]` | [serve an earlier one again](../deploy/releases-and-aliases.md#go-back), without building |
 | `cactus promote staging` | [serve in the next stage](../deploy/releases-and-aliases.md#promote) what this one serves |
 | `cactus environment list`, `show`, `retire` | environments, tags and previews |
+| `cactus domain list`, `add <domain> [--env name]`, `verify`, `remove` | the [domains](../build/addresses.md) of the project |
 | `cactus function list` | functions of an environment |
 | `cactus function show orders` | what a call goes through: access, cache, instance, `auth`, middlewares, handler |
 

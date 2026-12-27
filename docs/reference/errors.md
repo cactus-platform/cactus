@@ -25,6 +25,9 @@ An error of the platform looks like this. An answer that the function chose is s
 | 429 | `too_many_requests` | `max_concurrency`, or too many streams or connections |
 | 500 | `handler_error` | the function failed. The details are in its log |
 | 502 | `unavailable` | the instance could not start, or stopped |
+| 401 | `invalid_signature` | a [webhook](../runs.md#webhooks) that is not signed with the secret, or too old |
+| 400 | `invalid_webhook` | a signed webhook that is not JSON, or has no id |
+| 403 | `foreign_origin` | a page of another site wants a WebSocket, with cookies |
 | 502 | `response_too_large` | above `call.max_response` |
 | 502 | `bad_response` | the function chose an invalid status |
 | 503 | `unavailable` | access, settings or the database could not be read |
@@ -61,6 +64,9 @@ What `cactus.enqueue` can fail with, or a [Run](../runs.md) can end with.
 
 401 means that the token is missing, wrong, expired or revoked. 403 means that the caller lacks the right; `cactus access check` says why.
 
+`domain_not_verified` means that the TXT record of a [domain](../build/addresses.md#a-domain-of-your-own) is not there yet, and `domain_taken` that another project has the
+domain.
+
 ## CLI
 
 The exit code is 0, 1 when a command fails, and 2 when it is used wrongly.
@@ -73,6 +79,7 @@ They are in the API's log and, for Git, in the commit status.
 |---|---|
 | `CFG100` | `cactus.yaml` is not valid YAML, or has an unknown field |
 | `CFG101` to `CFG125` | a field has a wrong value; the message names it |
+| `CFG114` | *warning:* `routing` and `domain` have no effect: see [Addresses](../build/addresses.md) |
 | `CFG130` | `middlewares` in `cactus.yaml`: declare them in code |
 | `CFG131` | *warning:* the file names a function that does not exist |
 | `CFG132` | *warning:* the file overrides the code |

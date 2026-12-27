@@ -66,6 +66,7 @@ Only the SHA-256 of a token is stored. Functions never receive the token of thei
 - With the Docker sandbox, Python functions run as root inside their container. Use pods for code you do not trust.
 - With the default chart, OpenBao's unseal key is in a Kubernetes Secret.
 - The admin token cannot be limited. Keep it out of daily use.
+- Names below one [wildcard domain](../build/addresses.md#a-wildcard-domain) are one site for browsers.
 - Any function with `visibility: public`, the default, is open to whoever reaches the API.
 
 [Access control](../access.md#threats-considered) lists the threats that identities and scopes answer.

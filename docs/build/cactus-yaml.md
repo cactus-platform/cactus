@@ -136,8 +136,8 @@ These pass validation and change nothing today:
 | Field | Note |
 |---|---|
 | `project` | the name comes from `--name` or `cactus project edit` |
-| `routing` | functions are always served by path |
-| `environments.*`: `domain`, `debug`, `entries`, `optimize`, `routing` | |
+| `routing`, `environments.*`: `domain`, `routing` | a deploy warns: [domains](addresses.md) are given with `cactus domain add` |
+| `environments.*`: `debug`, `entries`, `optimize` | |
 | `previews.entries` | |
 | `isolation`, `optimize` | instances are always containers or pods |
 | `network: scoped` or `none` | behave as `isolated` |

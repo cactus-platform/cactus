@@ -67,6 +67,16 @@ erDiagram
 | `provider`, `owner`, `name` | text, UQ together | |
 | `created_at`, `updated_at` | time | |
 
+**`domains`**: the [domains](../build/addresses.md) that projects say are theirs.
+
+| Column | Type | About |
+|---|---|---|
+| `project_id`, `host` | uuid, text, PK together | one verified row per host |
+| `environment` | text | where it leads |
+| `token` | text | what the TXT record has to say |
+| `verified_at` | time | empty until then: the domain leads nowhere |
+| `created_by`, `created_at` | text, time | |
+
 ## Catalog
 
 ```mermaid

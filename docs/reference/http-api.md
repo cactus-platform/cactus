@@ -77,6 +77,10 @@ More fields are optional:
 | `GET /api/v1/repositories/{id}/environments/{environment}` | Get one environment, tag or preview and its functions |  |  |
 | `POST /api/v1/repositories/{id}/environments/{environment}/rollback` | Serve an earlier deployment of an environment again, without building |  | `deployment` |
 | `POST /api/v1/repositories/{id}/environments/{environment}/promote` | Serve in an environment what the stage before it serves, without building |  | `from`, `deployment` |
+| `GET /api/v1/repositories/{id}/domains` | List the domains of a project |  |  |
+| `POST /api/v1/repositories/{id}/domains` | Let a domain lead to an environment, once its DNS shows whose it is; only an administrator may trust it without |  | `host`, `environment`, `trust` |
+| `POST /api/v1/repositories/{id}/domains/{host}/verify` | Read the DNS record of a domain, and open the domain |  |  |
+| `DELETE /api/v1/repositories/{id}/domains/{host}` | Take a domain from a project |  |  |
 | `GET /api/v1/repositories/{id}/deployments` | List the deployments of a project, newest first | `environment`, `limit`, `before` |  |
 | `GET /api/v1/repositories/{id}/deployments/{deployment}` | Get a deployment, with its diagnostics and the end of the output of a failed build |  |  |
 
@@ -215,4 +219,5 @@ Functions put work in a queue with `POST /runs`: see [schedules and queues](../r
 |---|---|
 | `ANY /run/{project id}/{alias}/...` | call a function by its route. See [Call functions](../build/calling-functions.md) |
 | `ANY /run/{project id}/preview/{owner}/{project name}/{number}/...` | the same, for a preview |
+| `ANY /a/{project}/{alias}/...`, `ANY /a/{project}/preview/{owner}/{project name}/{number}/...` | the same, with the name or the id of the project. See [Addresses](../build/addresses.md) |
 | `GET /healthz` | whether the API answers |

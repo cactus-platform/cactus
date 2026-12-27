@@ -14,7 +14,7 @@ in Go.
 _Avoid_: annotation, registration
 
 **Trigger**:
-What starts a Function or a Workflow: a request, a Schedule, a message in a Queue.
+What starts a Function or a Workflow: a request, a Schedule, a message in a Queue, a Webhook.
 _Avoid_: entry, event source
 
 **Destination**:
@@ -24,6 +24,14 @@ _Avoid_: exit, then, hook
 **Run**:
 One piece of work that a Schedule, a Queue or another Run started, with its input, attempts and result.
 _Avoid_: job, task, execution
+
+**Webhook**:
+A Trigger for what another service sends and signs.
+_Avoid_: callback, hook
+
+**Domain**:
+A host of a Project that leads to one of its Environments, once its DNS shows whose it is.
+_Avoid_: route, custom URL
 
 **Schedule**:
 A Trigger that starts a Function at set times.

@@ -52,6 +52,8 @@ function endpoints (`/run/...`) and the webhook on one port, so exposing it expo
 | Ingress (TLS with your controller) | `ingress.enabled=true`, `ingress.className`, `ingress.host`, `ingress.tls.*` |
 | Cloud load balancer, no ingress controller | `service.type=LoadBalancer` (`service.annotations`) |
 | Just try it | `kubectl -n cactus port-forward svc/cactus-api 8080:80` |
+| Functions at `<project>--<environment>.fn.example.com` | `functionsDomain`, `ingress.functionsTlsSecretName` |
+| Domains of projects (`cactus domain add`) | `ingress.domains`, a list of `host` and `secretName` |
 
 `CMAESTRO_PUBLIC_URL` defaults to `https://<ingress.host>`; set `publicUrl` otherwise. GitHub can
 only call the webhook if the API is reachable from the internet; locally that takes a tunnel.

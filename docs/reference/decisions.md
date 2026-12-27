@@ -34,3 +34,5 @@ Each page records one decision, with its reasons and what was given up.
 | 0024 | [Runs are delivered at least once](../adr/0024-runs-are-delivered-at-least-once.md) |
 | 0025 | [Functions share no memory](../adr/0025-functions-share-no-memory.md) |
 | 0026 | [A workflow is a graph or code](../adr/0026-two-ways-to-write-a-workflow.md) |
+| 0027 | [A domain belongs to who can change its DNS](../adr/0027-an-own-domain-is-proven-in-the-dns.md) |
+| 0028 | [Webhooks are checked by the platform and become Runs](../adr/0028-webhooks-are-checked-by-the-platform.md) |
