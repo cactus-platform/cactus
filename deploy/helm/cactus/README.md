@@ -83,15 +83,22 @@ nothing about a call is kept before an admin turns on the telemetry settings: se
 [docs/observability.md](https://github.com/cactus-platform/cactus/blob/main/docs/observability.md). `telemetry.usage_every` needs the cluster's
 metrics-server.
 
+## Schedules and queues
+
+`scheduler.enabled=true` installs the scheduler, which starts functions with `cron` and `queue` triggers. Without it a
+deploy refuses them. Build its image from the
+[cmaestro-scheduler](https://github.com/cactus-platform/cmaestro-scheduler) repository, and name it in `scheduler.image`. It uses the
+Postgres of the API, in a schema of its own, and only the API can reach it.
+
 ## Credentials
 
-Generated at first install (`<release>-credentials`: admin token, pass key, passwords of Postgres, the store and ClickHouse, S3 keys) and
+Generated at first install (`<release>-credentials`: admin token, pass key, passwords of Postgres, the store and ClickHouse, the scheduler's token, S3 keys) and
 reused on upgrade. The Secret is **kept on `helm uninstall`**, because the volumes that
 outlive the release hold data protected by those passwords: delete it, the PVCs and the
 namespaces together for a clean start. `helm template` and GitOps tools that cannot `lookup`
 the cluster would generate new values on every render: for those, create the Secret yourself and
 set `credentials.existingSecret` (keys `admin-token`, `pass-key` (32 characters or more), `postgres-password`, `store-password`,
-`s3-access-key`, `s3-secret-key`, and `clickhouse-password` with `clickhouse.enabled`).
+`s3-access-key`, `s3-secret-key`, `clickhouse-password` with `clickhouse.enabled`, and `scheduler-token` with `scheduler.enabled`).
 
 ## OpenBao
 

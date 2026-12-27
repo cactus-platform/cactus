@@ -7,6 +7,9 @@
 #   ./run.sh down     stop the backing services, keeping their data
 #   ./run.sh reset    stop them and DELETE their data
 #
+# With the scheduler (cron and queues): it is built from ../scheduler, or from the
+# directory in CACTUS_SCHEDULER_SRC. Without one, the API runs without.
+#
 # Needs docker with compose, go, python3, curl, openssl and portless with its
 # proxy running (portless proxy start). It does not read .env or touch any cluster.
 set -euo pipefail
@@ -30,7 +33,7 @@ case "${1:-up}" in
   --history) COMPOSE_PROFILES=history; export COMPOSE_PROFILES ;;
   down) compose --profile history down; exit 0 ;;
   reset) compose --profile history down -v; rm -rf "$STATE"; exit 0 ;;
-  help | -h | --help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  help | -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) die "unknown command '$1' (try ./run.sh help)" ;;
 esac
 
@@ -59,7 +62,12 @@ unalias() {
   portless alias --remove openbao.cactus >/dev/null 2>&1 || true
   [ -z "${COMPOSE_PROFILES:-}" ] || portless alias --remove clickhouse.cactus >/dev/null 2>&1 || true
 }
-trap unalias EXIT
+SCHEDULER_PID=""
+finish() {
+  [ -z "$SCHEDULER_PID" ] || kill "$SCHEDULER_PID" 2>/dev/null || true
+  unalias
+}
+trap finish EXIT
 portless alias seaweedfs.cactus "$(published seaweedfs 8333)" --force >/dev/null
 portless alias openbao.cactus "$(published openbao 8200)" --force >/dev/null
 
@@ -103,6 +111,23 @@ export CMAESTRO_ADMIN_TOKEN CMAESTRO_PASS_KEY
 
 log "building the API"
 (cd "$ROOT/cmaestro-api" && go build -o "$STATE/api" ./cmd/api)
+
+SCHEDULER_SRC="${CACTUS_SCHEDULER_SRC:-$ROOT/../scheduler}/cmaestro-scheduler"
+if [ -d "$SCHEDULER_SRC/cmd/scheduler" ]; then
+  SCHEDULER="$(portless get scheduler.cactus)"
+  log "building and starting the scheduler (its output is in .cactus-dev/scheduler.log)"
+  (cd "$SCHEDULER_SRC" && go build -o "$STATE/scheduler" ./cmd/scheduler)
+  if [ ! -s "$STATE/scheduler-token" ]; then
+    (umask 077 && openssl rand -hex 32 >"$STATE/scheduler-token")
+  fi
+  CMAESTRO_SCHEDULER_TOKEN="$(cat "$STATE/scheduler-token")"
+  export CMAESTRO_SCHEDULER_TOKEN CMAESTRO_SCHEDULER_URL="$SCHEDULER"
+  # Both ways go through portless. It tries again until the API answers.
+  CMAESTRO_API_URL="$API" CMAESTRO_SQL_DATABASE="${CMAESTRO_SQL_DATABASE:-platform.cmaestro}" portless scheduler.cactus "$STATE/scheduler" >"$STATE/scheduler.log" 2>&1 &
+  SCHEDULER_PID=$!
+else
+  log "no scheduler in $SCHEDULER_SRC: functions with cron or queue triggers cannot be deployed"
+fi
 
 cat <<INFO
 

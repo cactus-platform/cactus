@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end smoke test: upload a ZIP -> build images -> call the functions.
 # Needs docker (with compose), go, curl, zip, python3 and node. Everything it starts is
-# removed on exit. Usage: devtools/smoke/smoke.sh [--keep]
+# removed on exit. The scheduler is built from ../scheduler, or from CACTUS_SCHEDULER_SRC. Usage: devtools/smoke/smoke.sh [--keep]
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,6 +17,9 @@ BAO="$(portless get openbao.cactus-smoke)"
 GITHUB="$(portless get github.cactus-smoke)"
 HISTORY="$(portless get clickhouse.cactus-smoke)"
 METRICS="$(portless get metrics.cactus-smoke)"
+SCHEDULER="$(portless get scheduler.cactus-smoke)"
+SCHEDULER_SRC="${CACTUS_SCHEDULER_SRC:-$ROOT/../scheduler}/cmaestro-scheduler"
+[ -d "$SCHEDULER_SRC/cmd/scheduler" ] || { echo "SMOKE FAILED: no scheduler in $SCHEDULER_SRC (set CACTUS_SCHEDULER_SRC)" >&2; exit 1; }
 compose() { portless compose -f "$HERE/docker-compose.yaml" "$@"; }
 # another smoke test may hold the name: stop here rather than test against it
 if portless list 2>/dev/null | grep -qF "$API "; then
@@ -27,13 +30,16 @@ API_PID=""
 ADMIN="smoke-admin-token-$$-0123456789abcdef"
 AUTHH="Authorization: Bearer $ADMIN"
 export CACTUS_TOKEN="$ADMIN"
+SCHEDULER_TOKEN="smoke-scheduler-token-$$-0123456789"
 GH_PID=""
+SCHEDULER_PID=""
 
 log() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nSMOKE FAILED: %s\n' "$*" >&2; [ -f "$WORK/api.log" ] && { echo '--- api log (tail) ---' >&2; tail -40 "$WORK/api.log" >&2; }; exit 1; }
 
 cleanup() {
   if [ -n "$GH_PID" ]; then kill "$GH_PID" 2>/dev/null || true; fi
+  if [ -n "$SCHEDULER_PID" ]; then kill "$SCHEDULER_PID" 2>/dev/null || true; fi
   if [ -n "$API_PID" ]; then kill "$API_PID" 2>/dev/null || true; wait "$API_PID" 2>/dev/null || true; fi
   portless alias --remove metrics.cactus-smoke >/dev/null 2>&1 || true
   if [ "$KEEP" = 0 ]; then
@@ -82,11 +88,23 @@ log "building and starting the API"
   export CMAESTRO_REGISTRY_ENDPOINT=localhost:15000
   export CMAESTRO_OPENBAO_ADDR="$BAO" CMAESTRO_ADMIN_TOKEN="$ADMIN" CMAESTRO_GITHUB_API="$GITHUB" CMAESTRO_OPENBAO_TOKEN=smoke CMAESTRO_ENV_REFRESH=1s
   export CMAESTRO_PASS_KEY="smoke-pass-key-$$-0123456789abcdef0123456789"
+  export CMAESTRO_SCHEDULER_URL="$SCHEDULER" CMAESTRO_SCHEDULER_TOKEN="$SCHEDULER_TOKEN"
   # shellcheck disable=SC2016 # PORT is given by portless
   exec portless api.cactus-smoke sh -c 'CMAESTRO_FUNCTIONS_API="http://host.docker.internal:$PORT" exec ./api' >api.log 2>&1
 ) &
 API_PID=$!
 wait_for api curl -sf "$API/healthz"
+
+log "building and starting the scheduler"
+(cd "$SCHEDULER_SRC" && go build -o "$WORK/scheduler" ./cmd/scheduler)
+(
+  export CMAESTRO_API_URL="$API" CMAESTRO_SCHEDULER_TOKEN="$SCHEDULER_TOKEN" SCHEDULER_POLL=2s
+  export CMAESTRO_SQL_ENDPOINT=127.0.0.1 CMAESTRO_SQL_PORT=15432 CMAESTRO_SQL_USER=smoke CMAESTRO_SQL_PASSWD=smoke
+  export CMAESTRO_SQL_DATABASE="${CMAESTRO_SQL_DATABASE:-platform.cmaestro}"
+  exec portless scheduler.cactus-smoke "$WORK/scheduler" >"$WORK/scheduler.log" 2>&1
+) &
+SCHEDULER_PID=$!
+wait_for scheduler curl -sf "$SCHEDULER/healthz"
 CLI="$("$ROOT/devtools/cli.sh")" && cp "$CLI" "$WORK/cactus" || fail "no cactus command line"
 
 log "uploading the sample app"
@@ -180,6 +198,23 @@ printf '%s' "$OUT" | grep -q '"name":"ada"' || fail "the values of parallel chec
 OUT="$(curl -sf -X PUT "$NODE_RUN/web/a%20b")" || fail "the raw function failed"
 [ "$OUT" = "PUT /a%20b" ] || fail "unexpected raw response: $OUT"
 echo "Node.js: input, statuses, routes, auth, middlewares and raw HTTP work"
+
+log "schedules and queues"
+RUNS="$("$WORK/cactus" --api "$API" project create "smoke-runs-$$" 2>/dev/null)" || fail "project create"
+cp -R "$HERE/runs" "$WORK/runs"
+"$WORK/cactus" --api "$API" deploy "$WORK/runs" --project "$RUNS" >"$WORK/runs.out" 2>&1 || { cat "$WORK/runs.out"; fail "deploy of runs"; }
+[ "$(code "$API/run/$RUNS/prod/tick")" = 404 ] || fail "a function without a request trigger has no address"
+for id in good bad; do curl -sf -X POST -d "{\"id\":\"$id\"}" "$API/run/$RUNS/prod/order" >/dev/null || fail "enqueue $id"; done
+run_ended() { # run_ended <function> <state>
+  curl -sf -H "$AUTHH" "$API/api/v1/runs/$RUNS?environment=prod&function=$1&state=$2" | python3 -c 'import json,sys; sys.exit(not json.load(sys.stdin)["data"])'
+}
+for _ in $(seq 1 60); do run_ended send succeeded && break; sleep 1; done
+run_ended send succeeded || { tail -20 "$WORK/scheduler.log"; fail "the queue did not start its function"; }
+for _ in $(seq 1 80); do run_ended tick succeeded && break; sleep 1; done
+run_ended tick succeeded || { tail -20 "$WORK/scheduler.log"; fail "the schedule did not start its function"; }
+for _ in $(seq 1 120); do run_ended alert succeeded && break; sleep 1; done # after 3 retries
+run_ended send failed && run_ended alert succeeded || { tail -20 "$WORK/scheduler.log"; fail "on_error did not start its function"; }
+echo "a queue, a schedule, retries and on_error work"
 
 log "caching, event streams and WebSockets"
 RT="$("$WORK/cactus" --api "$API" project create "smoke-realtime-$$" 2>/dev/null)" || fail "project create"

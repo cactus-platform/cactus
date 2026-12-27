@@ -52,6 +52,16 @@
         "external": { "type": "object", "properties": { "url": { "type": "string", "pattern": "^(https?://.+)?$" } } }
       }
     },
+    "scheduler": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "replicas": { "type": "integer", "minimum": 1 },
+        "workers": { "type": "integer", "minimum": 1 },
+        "perProject": { "type": "integer", "minimum": 1 },
+        "keep": { "type": "string", "pattern": "^([0-9]+(h|m|s))+$" }
+      }
+    },
     "telemetry": {
       "type": "object",
       "properties": {

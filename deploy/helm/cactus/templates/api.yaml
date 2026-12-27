@@ -29,6 +29,7 @@ spec:
         cactus.dev/platform-client: "true"
         cactus.dev/store-client: "true"
         cactus.dev/clickhouse-client: "true"
+        cactus.dev/scheduler-client: "true"
     spec:
       serviceAccountName: {{ $fn }}-api
       {{- with .Values.api.imagePullSecrets }}
@@ -108,6 +109,13 @@ spec:
             - name: CMAESTRO_STORE_PASSWORD
               valueFrom:
                 secretKeyRef: { name: {{ .Values.store.external.existingSecret }}, key: {{ .Values.store.external.passwordKey }} }
+            {{- end }}
+            {{- if .Values.scheduler.enabled }}
+            - name: CMAESTRO_SCHEDULER_URL
+              value: "http://{{ $fn }}-scheduler:8081"
+            - name: CMAESTRO_SCHEDULER_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ $cred }}, key: scheduler-token }
             {{- end }}
             {{- with include "cactus.clickhouse.url" . }}
             - name: CMAESTRO_CLICKHOUSE_URL
