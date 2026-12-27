@@ -28,3 +28,4 @@ Each page records one decision, with its reasons and what was given up.
 | 0018 | [Every attempt to deploy is recorded, and a rollback moves the alias](../adr/0018-every-attempt-to-deploy-is-recorded.md) |
 | 0019 | [Stages are environments in an order, and promotion reuses the release](../adr/0019-stages-promote-one-release.md) |
 | 0020 | [Triggers start a function, destinations receive its result](../adr/0020-triggers-start-destinations-receive.md) |
+| 0021 | [One decorator for functions and classes](../adr/0021-one-decorator-for-functions-and-classes.md) |

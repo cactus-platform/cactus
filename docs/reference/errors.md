@@ -59,10 +59,15 @@ They are in the API's log and, for Git, in the commit status.
 | `CFG133` | `attributes` contradict each other |
 | `CFG134`, `CFG135` | `visibility` or `scopes` are invalid, or name an unknown project |
 | `CFG136`, `CFG137` | *warnings:* open to every project; a scope beyond the limit |
+| `CFG138` | *warning:* a method is more visible than its class |
 | `CFG140`, `CFG141` | `settings`: a problem; a *warning* that an admin's value wins |
 | `CFG142`, `CFG143` | `cache` does not fit the function; as a default, a *warning* |
 | `CFG144` | a WebSocket is combined with something it does not support |
 | `TRG101`, `TRG102` | a trigger that does not exist, or that Cactus does not support yet |
 | `TRG103` | a trigger lacks a parameter, or has an unknown one |
-| `TRG104` | `exits`, `on_error`, `pre`, `post` or `then`: they never had an effect |
+| `TRG104` | `on_error`: it is not supported yet |
+| `PY004` | an option that does not exist, was removed, or belongs on a method and not on its class |
+| `PY007` | both `triggers` and `entries`, its former name |
+| `PY008` | something decorated that Cactus cannot deploy from where it is; a *warning* inside of a function, and for a method that a class inherits |
+| `PY009` | *warning:* a decorated class without decorated methods |
 | `PY...`, `JS...`, `GO...` | a declaration in code. See the guides of [Python](https://github.com/qerdinger/cactuskit/blob/main/docs/python.md), [Node.js](https://github.com/qerdinger/cactuskit/blob/main/docs/node.md) and [Go](https://github.com/qerdinger/cactuskit/blob/main/docs/go.md) |

@@ -21,6 +21,10 @@ _Avoid_: entry, event source
 Where the result of a queued call goes: `on_success` and `on_error`.
 _Avoid_: exit, then, hook
 
+**Controller**:
+A class that groups Functions, and sets their prefix and defaults.
+_Avoid_: service, module, namespace
+
 **Handler**:
 The user's code inside a Declaration.
 _Avoid_: callback
