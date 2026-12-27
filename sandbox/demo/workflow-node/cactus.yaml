@@ -1,0 +1,4 @@
+version: 1
+project: workflow-node
+environments:
+  prod: { branch: main }

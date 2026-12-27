@@ -1,0 +1,21 @@
+description: Charge, ask for approval when it is expensive, then ship. Refund when that fails.
+triggers:
+  - http: POST /
+steps:
+  charge:
+    call: charge
+    retries: 3
+  approval:
+    after: charge
+    if: input.amount > 1000
+    wait_for: { event: approval, timeout: 1d }
+  ship:
+    after: approval
+    call: ship
+    input: { order: "${input.order}" }
+    retries: 0
+    on_error: refund
+  refund:
+    call: refund
+    input: { payment: "${steps.charge.id}", why: "${error.message}" }
+output: { payment: "${steps.charge.id}", parcel: "${steps.ship}" }

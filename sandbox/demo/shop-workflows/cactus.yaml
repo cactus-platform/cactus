@@ -1,0 +1,4 @@
+version: 1
+project: shop-workflows
+environments:
+  prod: { branch: main }

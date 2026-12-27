@@ -1,0 +1,7 @@
+version: 1
+project: webhooks
+environments:
+  prod: { branch: main }
+env:
+  prod:
+    GITHUB_SECRET: { secret: true }    # set with: cactus env set GITHUB_SECRET
