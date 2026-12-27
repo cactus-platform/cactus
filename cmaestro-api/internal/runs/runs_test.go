@@ -245,3 +245,21 @@ func TestWorkflow(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowInCode(t *testing.T) {
+	s, f := fixture(t, nil)
+	f.target.Spec.Workflow = &lookup.Workflow{Code: true}
+	release := crn.New(crn.ServiceRelease, "", crn.Nil, crn.TypeRelease)
+	for want, res := range map[string]endpoint.Result{
+		Suspended: {Status: 200, Suspended: true, Steps: []endpoint.NewStep{{Name: "a", Kind: "call", Target: "send"}}},
+		Never:     {Status: 500, Final: true, Error: &endpoint.Error{Code: "replay_mismatch"}},
+		Failed:    {Status: 500, Error: &endpoint.Error{Code: "handler_error"}},
+		Done:      {Status: 200},
+	} {
+		f.resp = invoke.Response{Target: f.target, Release: release, Result: res}
+		out := s.Execute(context.Background(), Call{Kind: "function", Function: "send", Steps: []endpoint.PastStep{{Name: "b"}}})
+		if out.Outcome != want || !out.Workflow.Code || out.Release != release.String() || len(out.Steps) != len(res.Steps) || f.req.Work.Steps[0].Name != "b" {
+			t.Errorf("%s: %+v", want, out)
+		}
+	}
+}

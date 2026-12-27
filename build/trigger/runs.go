@@ -225,7 +225,7 @@ func Retries(s lookup.Spec, kind string) int {
 		return 0 // its steps are tried again, not the whole
 	case s.Retries != nil:
 		return *s.Retries
-	case kind == Queue:
+	case kind == Queue, s.Workflow != nil: // which goes on after its last step
 		return DefaultRetries
 	}
 	return 0

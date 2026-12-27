@@ -59,3 +59,15 @@ fine = list(other([1], [2])) + list(itertools.chain([1]))
 		}
 	}
 }
+
+func TestWorkflowInCode(t *testing.T) {
+	src := "from cactuskit import cactuize\n@cactuize(workflow=True)\ndef order(id): ...\n@cactuize(workflow=False)\ndef plain(): ...\n"
+	res, err := Analyzer{}.Analyze(t.Context(), fstest.MapFS{"app.py": {Data: []byte(src)}}, ".")
+	if err != nil || len(res.Diagnostics) != 0 {
+		t.Fatal(err, res.Diagnostics)
+	}
+	f := res.Functions()
+	if s := f[0]; s.Workflow == nil || !s.Workflow.Code || s.Graph() || s.Entries[0].Params["method"] != "POST" || f[1].Workflow != nil {
+		t.Errorf("%+v", f)
+	}
+}

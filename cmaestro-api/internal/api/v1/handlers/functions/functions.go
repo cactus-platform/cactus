@@ -156,6 +156,10 @@ func settingsOf(f invoke.Served) *settings {
 			out.Retries = &n
 		}
 	}
+	if s.Workflow != nil && s.Workflow.Code {
+		n := trigger.Retries(s, "")
+		out.Retries = &n
+	}
 	if len(out.Visibility) == 0 {
 		out.Visibility = []string{"public"}
 	}

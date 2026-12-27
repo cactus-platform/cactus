@@ -214,6 +214,8 @@ type Call struct {
 	Since       time.Time       `json:"since"`
 	// Release is set for a step: the one that its workflow began with.
 	Release string `json:"release"`
+	// Steps are what became of those that a workflow asked for so far.
+	Steps []endpoint.PastStep `json:"steps"`
 }
 
 // How a call went, for the scheduler.
@@ -224,6 +226,8 @@ const (
 	Never  = "never"  // it cannot work, whatever the number of attempts
 	// Workflow means that nothing ran: the scheduler goes through the steps itself.
 	Workflow = "workflow"
+	// Suspended means that a workflow stopped until one of its steps is done.
+	Suspended = "suspended"
 )
 
 // Limits hold for Runs that lead to one another.
@@ -249,6 +253,8 @@ type Outcome struct {
 	// Workflow and Release are those of a workflow that begins.
 	Workflow *lookup.Workflow `json:"workflow,omitempty"`
 	Release  string           `json:"release,omitempty"`
+	// Steps are those that a workflow asks for now.
+	Steps []endpoint.NewStep `json:"steps,omitempty"`
 }
 
 // Execute runs the function of a Run, if the environment still serves it.
@@ -256,7 +262,7 @@ func (s *Service) Execute(ctx context.Context, c Call) Outcome {
 	project := projectCRN(c.Project)
 	req := invoke.Request{
 		Project: project, Alias: c.Environment, Settings: s.Invoker.ReadSettings(ctx, project),
-		Work:  &invoke.Work{Kind: c.Kind, Function: c.Function, Trigger: c.Trigger, Run: endpoint.Run{ID: c.Run.String(), Attempt: c.Attempt, Queue: c.Queue}},
+		Work:  &invoke.Work{Kind: c.Kind, Function: c.Function, Trigger: c.Trigger, Run: endpoint.Run{ID: c.Run.String(), Attempt: c.Attempt, Queue: c.Queue}, Steps: c.Steps},
 		Event: endpoint.Event{ID: crn.NewUUID().String(), Payload: c.Input},
 		Caller: invoke.Caller{
 			Subject: access.Subject{Function: &access.Function{ID: creator(c.Creator)}},
@@ -282,8 +288,11 @@ func (s *Service) Execute(ctx context.Context, c Call) Outcome {
 	if t := resp.Target; t != nil {
 		p := policyOf(t.Spec, c.Kind)
 		out.Function, out.Policy = t.Spec.Name, &p
+		if t.Spec.Workflow != nil {
+			out.Workflow, out.Release = plan(*t.Spec.Workflow), resp.Release.String()
+		}
 		if t.Spec.Graph() {
-			out.Outcome, out.Invocation, out.Workflow, out.Release = Workflow, "", plan(*t.Spec.Workflow), resp.Release.String()
+			out.Outcome, out.Invocation = Workflow, ""
 		}
 	}
 	if set, err := req.Settings(); err == nil {
@@ -376,6 +385,13 @@ func outcome(resp invoke.Response, err error) Outcome {
 		out.Outcome = Never
 	case res.Error != nil || out.Status >= 400:
 		out.Outcome = Failed
+	}
+	switch {
+	case out.Outcome == Done && res.Suspended:
+		out.Outcome, out.Steps = Suspended, res.Steps
+		return out
+	case out.Outcome == Failed && res.Final:
+		out.Outcome = Never
 	}
 	if out.Outcome != Done {
 		if out.Error == nil {

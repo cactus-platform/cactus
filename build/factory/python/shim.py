@@ -21,8 +21,11 @@ A WebSocket function gets "entry": "websocket", and a payload with "type" (conne
 message, disconnect), "connection", "text" or "data" (base64), "session", "query" and
 "headers". Its output has "session" when the function changed it, "data" instead of a
 payload for bytes, and "close": {"code", "reason"} to end the connection.
-A Run gets "entry": "cron", "queue" or "function", its input as the payload, no "http", and
+A Run gets "entry": "cron", "queue", "function" or "step", its input as the payload, no "http", and
 "run": {"id", "attempt", "queue", "scheduled_at"}. Neither auth nor middlewares are about it.
+A workflow gets "workflow": {"steps": [...]}, what became of its steps so far. Its output has
+"suspended": true and "steps", the new ones, when it needs the result of a step. "final": true
+says that trying again would change nothing. See cactuskit.step.
 A stateful one gets a single event, of type connect, and more lines during its call:
   in : {"id": "...", "message": {"text": "..."} or {"data": "..."}}, any number
        {"id": "...", "close": {"code": 1000, "reason": ""}} once the client left
@@ -51,7 +54,7 @@ RSS_UNIT = 1 if sys.platform == "darwin" else 1024  # what ru_maxrss counts in
 DEBUG = os.environ.get("CACTUS_DEBUG") == "1"
 # Tells cactuskit what this shim runs: it refuses to load a function whose
 # middlewares would be skipped.
-os.environ["CACTUS_SHIM_FEATURES"] = "middlewares,websocket,class-auth,runs"
+os.environ["CACTUS_SHIM_FEATURES"] = "middlewares,websocket,class-auth,runs,workflow"
 
 
 def load(target):
@@ -395,7 +398,7 @@ class Reply:
             self.part(data)
 
 
-RUNS = ("cron", "queue", "function")
+RUNS = ("cron", "queue", "function", "step")
 
 
 def work(fn, chain, ev, reply):
@@ -677,6 +680,14 @@ def encode_raw(response):
 
 def answer(fn, chain, ev, out):
     """The fields of the reply to a request."""
+    if ev.get("workflow") is not None:
+        # The function only loaded because cactuskit knows workflows.
+        replay = sys.modules["cactuskit.step"]._replay
+        return replay(ev["workflow"].get("steps") or [], lambda: fields_of(fn, chain, ev, out))
+    return fields_of(fn, chain, ev, out)
+
+
+def fields_of(fn, chain, ev, out):
     reply = Reply(out, ev)
     result = invoke(fn, chain, ev, reply)
     if reply.streamed:
@@ -721,7 +732,8 @@ def main():
         try:
             fields = sockets.invoke(ev) if sockets is not None else answer(fn, chain, ev, out)
             res = fields
-            res["id"], res["error"] = ev.get("id"), None
+            res["id"] = ev.get("id")
+            res.setdefault("error", None)
         except Exception as e:  # sanitized unless debug is on
             err = {"code": "handler_error", "message": "function raised an exception"}
             if DEBUG or ev.get("debug"):

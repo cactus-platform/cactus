@@ -44,6 +44,8 @@ type request struct {
 
 	HTTP *endpoint.HTTPRequest `json:"http,omitempty"`
 	Run  *endpoint.Run         `json:"run,omitempty"`
+
+	Workflow *endpoint.Replay `json:"workflow,omitempty"`
 }
 
 type response struct {
@@ -65,6 +67,10 @@ type response struct {
 	Session json.RawMessage `json:"session"`
 	Data    *[]byte         `json:"data"`
 	Close   *endpoint.Close `json:"close"`
+
+	Suspended bool               `json:"suspended"`
+	Steps     []endpoint.NewStep `json:"steps"`
+	Final     bool               `json:"final"`
 
 	// A line with one of these is a part of the reply, and others follow.
 	Stream *struct {
@@ -373,7 +379,7 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 	if ev.Entry == endpoint.EntryWebSocket || ev.Run != nil {
 		entry = ev.Entry
 	}
-	b, err := json.Marshal(request{ID: ev.ID, Entry: entry, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Identity: ev.Identity, Debug: ev.Debug, MaxResponse: ev.MaxResponse, Stream: ev.Stream != nil, HTTP: ev.HTTP, Run: ev.Run})
+	b, err := json.Marshal(request{ID: ev.ID, Entry: entry, Payload: ev.Payload, Headers: ev.Headers, Params: ev.Params, Identity: ev.Identity, Debug: ev.Debug, MaxResponse: ev.MaxResponse, Stream: ev.Stream != nil, HTTP: ev.HTTP, Run: ev.Run, Workflow: ev.Workflow})
 	if err != nil {
 		return endpoint.Result{}, err
 	}
@@ -432,7 +438,8 @@ func (i *procInstance) Invoke(ctx context.Context, ev endpoint.Event) (endpoint.
 				}
 			}
 			i.drainLogs(ev.ID)
-			return endpoint.Result{ID: r.ID, Status: r.Status, Payload: r.Payload, Error: r.Error, HTTP: r.HTTP, Session: r.Session, Data: r.Data, Close: r.Close, Streamed: streaming}, nil
+			return endpoint.Result{ID: r.ID, Status: r.Status, Payload: r.Payload, Error: r.Error, HTTP: r.HTTP, Session: r.Session, Data: r.Data, Close: r.Close, Streamed: streaming,
+				Suspended: r.Suspended, Steps: r.Steps, Final: r.Final}, nil
 		case <-ctx.Done():
 			i.kill() // a late answer could be mistaken for the next call's
 			return endpoint.Result{ID: ev.ID, Status: 504, Streamed: streaming, Error: &endpoint.Error{Code: "timeout", Message: "function timed out"}}, nil

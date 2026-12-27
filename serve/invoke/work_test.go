@@ -153,6 +153,17 @@ func TestWorkflows(t *testing.T) {
 	if r := f.work("prod", Work{Kind: "step", Function: "send", Release: old.ID}, "{}"); !r.Result.OK() || r.Release != old.ID || len(f.runner.events) != 1 {
 		t.Errorf("%+v", r)
 	}
+	code := queued("code")
+	code.Spec.Workflow = &lookup.Workflow{Code: true}
+	next := catalog.Release{ID: crn.New(crn.ServiceRelease, "", crn.Nil, crn.TypeRelease), Project: f.project}
+	f.inv.Releases, f.inv.Versions = releases{next.ID: next, other.ID: other}, byRelease{next.ID: {code}}
+	r = f.work("prod", Work{Kind: "function", Function: "code", Release: next.ID, Steps: []endpoint.PastStep{{Name: "a"}}}, "{}")
+	if ev := f.runner.events[len(f.runner.events)-1]; !r.Result.OK() || ev.Workflow == nil || ev.Workflow.Steps[0].Name != "a" {
+		t.Errorf("%+v", ev)
+	}
+	if r := f.work("prod", Work{Kind: "step", Function: "code", Release: next.ID}, "{}"); !r.Refused || r.Result.Error.Code != "workflow_as_step" {
+		t.Errorf("%+v", r)
+	}
 	for _, id := range []crn.CRN{other.ID, crn.New(crn.ServiceRelease, "", crn.Nil, crn.TypeRelease)} {
 		if r := f.work("prod", Work{Kind: "step", Function: "send", Release: id}, "{}"); !r.Refused || r.Result.Error.Code != "function_gone" {
 			t.Errorf("neither one of another project nor one that is gone: %+v", r)

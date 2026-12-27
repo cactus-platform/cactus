@@ -29,6 +29,8 @@ type Work struct {
 	// Release is set for a step of a workflow: that of the Run it belongs to, whatever
 	// the environment serves by now.
 	Release crn.CRN
+	// Steps are what became of those that a workflow asked for so far.
+	Steps []endpoint.PastStep
 }
 
 // Start is a workflow that a request asks for.
@@ -180,6 +182,12 @@ func (i *Invoker) findWork(ctx context.Context, alias catalog.Alias, release cat
 	}
 	if len(req.Event.Payload) == 0 {
 		req.Event.Payload = json.RawMessage("{}")
+	}
+	if t.Spec.Workflow != nil {
+		if w.Kind == endpoint.EntryStep {
+			return no("workflow_as_step", "a workflow cannot be a step of another one")
+		}
+		req.Event.Workflow = &endpoint.Replay{Steps: append([]endpoint.PastStep{}, w.Steps...)}
 	}
 	run := w.Run
 	req.Event.Run = &run

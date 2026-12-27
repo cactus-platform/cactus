@@ -43,6 +43,8 @@ type Event struct {
 	MaxResponse int `json:"max_response,omitempty"`
 	// Run is set when the call is an attempt at a Run.
 	Run *Run `json:"run,omitempty"`
+	// Workflow is set when the function is a workflow: what became of its steps.
+	Workflow *Replay `json:"workflow,omitempty"`
 	// HTTP describes the request of an HTTP entry.
 	HTTP *HTTPRequest `json:"http,omitempty"`
 	// Stream, when set, receives a reply that the function sends in parts. Without
@@ -61,6 +63,31 @@ type Run struct {
 	Attempt     int    `json:"attempt"` // from 1
 	Queue       string `json:"queue,omitempty"`
 	ScheduledAt string `json:"scheduled_at,omitempty"` // RFC 3339
+}
+
+// Replay is what a function with steps gets every time it runs, in the order they began.
+type Replay struct {
+	Steps []PastStep `json:"steps"`
+}
+
+// PastStep is a step that the function asked for before.
+type PastStep struct {
+	Name   string          `json:"name"`
+	Kind   string          `json:"kind"`             // call, wait or sleep
+	Target string          `json:"target,omitempty"` // the function or the event
+	State  string          `json:"state"`            // running, succeeded or failed
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *Error          `json:"error,omitempty"`
+}
+
+// NewStep is one that the function asks for now.
+type NewStep struct {
+	Name    string          `json:"name"`
+	Kind    string          `json:"kind"`
+	Target  string          `json:"target,omitempty"`
+	Input   json.RawMessage `json:"input,omitempty"`
+	Retries *int            `json:"retries,omitempty"` // those that the function says when nil
+	Timeout float64         `json:"timeout,omitempty"` // seconds
 }
 
 // Stream receives a reply while a function writes it. An error ends the call.
@@ -116,6 +143,12 @@ type Result struct {
 	Session json.RawMessage `json:"session,omitempty"`
 	Data    *[]byte         `json:"data,omitempty"`
 	Close   *Close          `json:"close,omitempty"`
+	// Suspended says that a workflow stopped until one of its steps is done. Steps are
+	// those that it asks for now.
+	Suspended bool      `json:"suspended,omitempty"`
+	Steps     []NewStep `json:"steps,omitempty"`
+	// Final says that the error comes again whenever the function is tried again.
+	Final bool `json:"final,omitempty"`
 	// Streamed says that the reply, or its beginning, went to Event.Stream.
 	Streamed bool `json:"-"`
 }

@@ -28,8 +28,8 @@ func (s *Service) Register(r chi.Router) {
 			write(w, map[string]any{"triggers": list, "skipped": skipped})
 		})
 		r.Post("/execute", func(w http.ResponseWriter, r *http.Request) {
-			var c Call
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2*MaxData)).Decode(&c); err != nil {
+			var c Call // with the results of all steps, for a workflow
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*MaxData)).Decode(&c); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}

@@ -141,7 +141,7 @@ SHARED = {"auth", "middlewares", "resources", "warm", "isolation", "network", "v
           "optimize", "retries", "on_success", "on_error"}
 OPTIONS = {
     "function": SHARED | UNUSED | {"protocol", "stateful", "method", "triggers", "entries", "concurrency", "id",
-                                   "renamed_from", "cache", "vary"},
+                                   "renamed_from", "cache", "vary", "workflow"},
     "class": SHARED | {"prefix"},
 }
 # In this order when they are not written by name. The former name of the decorator of a
@@ -206,8 +206,8 @@ def misread(option, v):
         return None if ref_name(v).upper() in METHODS else f"unknown method '{ref_name(v)}'"
     if option == "protocol":
         return None if ref_name(v) in ("HTTP", "WS") else "'protocol' must be ApiProtocol.HTTP or ApiProtocol.WS"
-    if option == "stateful":
-        return None if isinstance(v, bool) else "'stateful' must be True or False"
+    if option in ("stateful", "workflow"):
+        return None if isinstance(v, bool) else f"'{option}' must be True or False"
     if option in ("on_success", "on_error"):
         fine = all(d is not None for d in map(destination, v if isinstance(v, list) else [v]))
         return None if fine else f"'{option}' must be a list of queue(\"name\") and functions"
@@ -367,7 +367,7 @@ def build_spec(fn, cdec, path, diags, functions, controller=None):
     if not entries:
         m = kw.get("method")
         # A function taking the request serves every method and path by default.
-        method = ref_name(m) if m else ("ANY" if raw else "GET")
+        method = ref_name(m) if m else ("ANY" if raw else "POST" if kw.get("workflow") else "GET")
         entries = [{"kind": "http", "params": {"method": method.upper(), "path": "/{path...}" if raw else "/"}}]
     if raw:
         for e in entries:
@@ -388,6 +388,8 @@ def build_spec(fn, cdec, path, diags, functions, controller=None):
         "renamed_from": kw.get("renamed_from") or "",
         "id": kw.get("id") or "",
     }
+    if kw.get("workflow"):
+        spec["workflow"] = {"code": True}
     if kw.get("concurrency") and "max_concurrency" not in spec["resources"]:
         spec["resources"]["max_concurrency"] = kw["concurrency"]
     return spec
