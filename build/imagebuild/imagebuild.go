@@ -15,6 +15,9 @@ type Request struct {
 	Repository string               // e.g. "localhost:5001/t-0192/shop/orders-create"
 	Context    factory.BuildContext // rendered by factory.Runtime
 	Logs       io.Writer            // build output, streamed as it happens; may be nil
+	// Rebuild builds although an image of the same content exists: its base image or
+	// its dependencies may be newer now.
+	Rebuild bool
 }
 
 // Result identifies the pushed image.
@@ -57,8 +60,10 @@ type Idempotent struct {
 func (i Idempotent) Build(ctx context.Context, req Request) (Result, error) {
 	image := req.Repository + ":" + Tag(req.Context.Hash)
 	switch d, err := i.Index.Find(ctx, req.Repository, req.Context.Hash); {
+	case req.Rebuild:
 	case err == nil:
-		return Result{Image: image, Digest: d, Reused: true}, nil
+		// After a rebuild, hosts may still have the earlier image under this tag.
+		return Result{Image: image + "@" + d, Digest: d, Reused: true}, nil
 	case !errors.Is(err, ErrNotFound):
 		return Result{}, fmt.Errorf("imagebuild: index lookup: %w", err)
 	}
@@ -68,6 +73,9 @@ func (i Idempotent) Build(ctx context.Context, req Request) (Result, error) {
 	}
 	if err := i.Index.Save(ctx, req.Repository, req.Context.Hash, res.Digest); err != nil {
 		return Result{}, fmt.Errorf("imagebuild: index save: %w", err)
+	}
+	if req.Rebuild {
+		res.Image += "@" + res.Digest
 	}
 	return res, nil
 }

@@ -102,11 +102,14 @@ func (a Adapter) Render(in factory.Input) (factory.BuildContext, error) {
 			}
 			return nil
 		}
+		rel := strings.TrimPrefix(strings.TrimPrefix(p, root), "/")
+		if in.Omit[rel] {
+			return nil
+		}
 		data, err := fs.ReadFile(in.Source, p)
 		if err != nil {
 			return err
 		}
-		rel := strings.TrimPrefix(strings.TrimPrefix(p, root), "/")
 		files = append(files, factory.File{Path: path.Join("app", rel), Mode: 0o644, Data: data})
 		return nil
 	})

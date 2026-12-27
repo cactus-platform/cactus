@@ -161,6 +161,9 @@ func (a Adapter) Render(in factory.Input) (factory.BuildContext, error) {
 			}
 			return nil
 		}
+		if in.Omit[rel] {
+			return nil
+		}
 		data, err := fs.ReadFile(in.Source, p)
 		if err != nil {
 			return err
