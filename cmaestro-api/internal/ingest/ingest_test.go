@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/cactus-platform/cactus/source/change"
 	"github.com/cactus-platform/cmaestro-core/models"
 	coreRepositories "github.com/cactus-platform/cmaestro-core/repositories"
+	"github.com/cactus-platform/cmaestro-core/storage/sql"
 	"github.com/google/uuid"
 )
 
@@ -80,6 +83,30 @@ func TestBuildsIndex(t *testing.T) {
 	}
 }
 
+// A rebuild is what later deploys reuse. It needs a Postgres, see deployments.TestStores.
+func TestBuildsKeepTheLatest(t *testing.T) {
+	port, _ := strconv.Atoi(os.Getenv("CACTUS_TEST_POSTGRES"))
+	if port == 0 {
+		t.Skip("CACTUS_TEST_POSTGRES is not set")
+	}
+	db, err := sql.New(sql.Config{Endpoint: "127.0.0.1", Port: port, Username: "test", Password: "test", Database: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.FunctionBuild{}); err != nil {
+		t.Fatal(err)
+	}
+	b, repository := Builds{Repo: coreRepositories.NewFunctionBuildRepository(db), DB: db}, uuid.NewString()
+	for _, digest := range []string{"sha256:1", "sha256:2"} {
+		if err := b.Save(context.Background(), repository, "h", digest); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := b.Find(context.Background(), repository, "h"); err != nil || got != digest {
+			t.Fatalf("%q %v", got, err)
+		}
+	}
+}
+
 func TestImageRepository(t *testing.T) {
 	id := uuid.New()
 	got := ImageRepository("localhost:5001", ProjectCRN(id), "orders-create")
@@ -93,7 +120,7 @@ type fakeProcessor struct {
 	out pipeline.Outcome
 }
 
-func (f fakeProcessor) Process(context.Context, crn.CRN, string, change.Source) (pipeline.Outcome, error) {
+func (f fakeProcessor) Process(context.Context, crn.CRN, string, change.Source, ...pipeline.Option) (pipeline.Outcome, error) {
 	return f.out, f.err
 }
 

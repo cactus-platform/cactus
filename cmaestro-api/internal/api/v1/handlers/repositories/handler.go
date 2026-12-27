@@ -54,6 +54,7 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 									"platform.cactus.deployment.commit":      {Type: "string"},
 									"platform.cactus.deployment.ref":         {Type: "string"},
 									"platform.cactus.deployment.dirty":       {Type: "string"},
+									"platform.cactus.deployment.rebuild":     {Type: "string"},
 								},
 							},
 						},

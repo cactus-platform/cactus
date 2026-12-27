@@ -1078,6 +1078,9 @@
                       "platform.cactus.deployment.environment": {
                         "type": "string"
                       },
+                      "platform.cactus.deployment.rebuild": {
+                        "type": "string"
+                      },
                       "platform.cactus.deployment.ref": {
                         "type": "string"
                       },

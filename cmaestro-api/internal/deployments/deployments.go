@@ -62,6 +62,11 @@ type Deployment struct {
 	Diagnostics []string `gorm:"serializer:json"`
 	Output      string   // the end of what a failed build wrote
 
+	// Changed and Unchanged are the functions of the release, compared with what the
+	// alias served before. Both are empty for a rollback or a promotion.
+	Changed   []string `gorm:"serializer:json"`
+	Unchanged []string `gorm:"serializer:json"`
+
 	Release string // its CRN, empty until there is one
 	// Of cactus.yaml: its settings, its stages in order, and the main environment
 	// of the project, which both belong to.

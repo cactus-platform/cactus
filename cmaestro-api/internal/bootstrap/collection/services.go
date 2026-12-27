@@ -162,7 +162,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Discovery: discovery.Runtime{Detectors: []discovery.Detector{discovery.Go{}, discovery.Python{}, discovery.Node{}}},
 		Lookup:    lookup.New(goanalyzer.Analyzer{}, pyanalyzer.Analyzer{}, nodeanalyzer.Analyzer{}),
 		Factory:   factory.New(gofactory.Adapter{}, pyfactory.Adapter{BaseImage: baseImage(registry)}, nodefactory.Adapter{}),
-		Builder:   imagebuild.Idempotent{Index: ingest.Builds{Repo: repos.FunctionBuild}, Next: imagebuild.Docker{}},
+		Builder:   imagebuild.Idempotent{Index: ingest.Builds{Repo: repos.FunctionBuild, DB: conns.SQL}, Next: imagebuild.Docker{}},
 		Repository: func(project crn.CRN, _ string, function string) string {
 			return ingest.ImageRepository(registry, project, function)
 		},

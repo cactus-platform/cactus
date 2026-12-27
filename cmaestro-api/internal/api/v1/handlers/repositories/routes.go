@@ -357,7 +357,8 @@ func uploadTarget(r *http.Request, cfg *repositoriesConfig.Config) (ingest.Targe
 	plain := func(s string) bool {
 		return len(s) <= 255 && utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
 	}
-	switch dirty := r.FormValue(cfg.DirtyFieldName); {
+	dirty, rebuild := r.FormValue(cfg.DirtyFieldName), r.FormValue(cfg.RebuildFieldName)
+	switch {
 	case t.Commit != "" && !commitID.MatchString(t.Commit):
 		return t, errors.New("the commit must be a full commit id")
 	case !plain(t.Ref):
@@ -366,8 +367,10 @@ func uploadTarget(r *http.Request, cfg *repositoriesConfig.Config) (ingest.Targe
 		return t, errors.New("the environment is not valid")
 	case dirty != "" && dirty != "true" && dirty != "false":
 		return t, errors.New("dirty must be true or false")
+	case rebuild != "" && rebuild != "true" && rebuild != "false":
+		return t, errors.New("rebuild must be true or false")
 	default:
-		t.Dirty = dirty == "true"
+		t.Dirty, t.Rebuild = dirty == "true", rebuild == "true"
 	}
 	return t, nil
 }

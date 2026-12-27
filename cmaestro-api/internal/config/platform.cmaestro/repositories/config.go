@@ -22,6 +22,7 @@ type Config struct {
 	CommitFieldName      string `json:"commitFieldName"`
 	RefFieldName         string `json:"refFieldName"`
 	DirtyFieldName       string `json:"dirtyFieldName"`
+	RebuildFieldName     string `json:"rebuildFieldName"`
 
 	MaxUploadSize int64 `json:"maxUploadSize"`
 
@@ -47,6 +48,7 @@ func Load() *Config {
 		CommitFieldName:         "platform.cactus.deployment.commit",
 		RefFieldName:            "platform.cactus.deployment.ref",
 		DirtyFieldName:          "platform.cactus.deployment.dirty",
+		RebuildFieldName:        "platform.cactus.deployment.rebuild",
 		MaxUploadSize:           10 << 20,
 
 		Errors: &Errors{
