@@ -194,6 +194,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 	pool := &sandbox.Pool{Provider: sandbox.ProcessProvider{}}
 	invoker := &invoke.Invoker{
 		Aliases:  catalog.Catalog{Store: store},
+		Releases: catalog.Catalog{Store: store},
 		Versions: invoke.CatalogTargets{Store: store},
 		Runner:   pool,
 		Launch:   launcher(),
@@ -248,6 +249,8 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		invoker.Maintain(warmCtx, warmInterval)
 	}()
 
+	work := &runs.Service{Scheduler: scheduler, Invoker: invoker, Environments: environments(repositorySvc, repos.Project)}
+	invoker.Start = work.Start
 	return &Services{
 		close: func() {
 			stop()
@@ -269,7 +272,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Invoker:    invoker,
 		Sockets:    openSockets(ctx, conns),
 		Logs:       logs,
-		Runs:       &runs.Service{Scheduler: scheduler, Invoker: invoker, Environments: environments(repositorySvc, repos.Project)},
+		Runs:       work,
 		Hooks: &hooks.Service{
 			Controllers: syncRegistry(),
 			Bindings:    repos.Binding,
@@ -294,7 +297,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 func newScheduler() (runs.Scheduler, error) {
 	s := runs.Scheduler{URL: strings.TrimRight(os.Getenv("CMAESTRO_SCHEDULER_URL"), "/"), Token: os.Getenv("CMAESTRO_SCHEDULER_TOKEN")}
 	if s.URL == "" {
-		log.Printf("Scheduler: none (CMAESTRO_SCHEDULER_URL is not set): functions with cron or queue triggers cannot be deployed")
+		log.Printf("Scheduler: none (CMAESTRO_SCHEDULER_URL is not set): schedules, queues and workflows cannot be deployed")
 		return s, nil
 	}
 	if len(s.Token) < 24 {

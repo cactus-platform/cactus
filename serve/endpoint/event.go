@@ -23,6 +23,8 @@ const (
 	// EntryFunction is a Run that names its function: a destination, or one that
 	// someone started by hand.
 	EntryFunction = "function"
+	// EntryStep is a Run that a workflow asked for.
+	EntryStep = "step"
 )
 
 // Event is the normalized invocation input, whatever the entry point was.

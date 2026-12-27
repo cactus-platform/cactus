@@ -9,6 +9,7 @@ import (
 	"cmaestro-api/internal/runs"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"slices"
@@ -44,6 +45,9 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, base string) {
 		Responses: map[string]docs.Response{"200": {Description: "Canceled, or about to be"}, "404": gone, "409": {Description: "It is over"}}})
 	docs.Register("POST", base+"/{project}/{id}/restart", docs.RouteMeta{ID: "RestartRun", Summary: "Begin a run that is over again, with the same input",
 		Responses: map[string]docs.Response{"202": {Description: "The id of the new run"}, "404": gone, "409": {Description: "It is not over"}}})
+	docs.Register("POST", base+"/{project}/{id}/events/{event}", docs.RouteMeta{ID: "SendEvent", Summary: "Send an event to a workflow, which waits for it or will",
+		RequestBody: &docs.RequestBody{Content: map[string]docs.Content{"application/json": {Schema: docs.Schema{}}}},
+		Responses:   map[string]docs.Response{"200": {Description: "Kept"}, "404": gone, "409": {Description: "It is over, or no workflow"}}})
 	(&Handler{Runs: app.Services.Runs}).routes(r, app.Services.Guard)
 }
 
@@ -53,6 +57,7 @@ func (h *Handler) routes(r chi.Router, g auth.Guard) {
 	r.With(g.RequireScope(access.LogRead)).Get("/{project}/{id}", h.Get)
 	r.With(g.RequireScope(access.FunctionInvoke)).Post("/{project}/{id}/cancel", h.Cancel)
 	r.With(g.RequireScope(access.FunctionInvoke)).Post("/{project}/{id}/restart", h.Restart)
+	r.With(g.RequireScope(access.FunctionInvoke)).Post("/{project}/{id}/events/{event}", h.Send)
 }
 
 func fail(w http.ResponseWriter, err error) {
@@ -141,6 +146,26 @@ func (h *Handler) Cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("runs: %s canceled %s of %s", auth.From(r.Context()).Name, run.ID, run.Project)
+	response.OK(w, map[string]any{"id": run.ID})
+}
+
+// Send handles POST /runs/{project}/{id}/events/{event}. The body is the data.
+func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
+	run, ok := h.find(w, r, access.FunctionInvoke)
+	if !ok {
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, runs.MaxData+1))
+	if err != nil {
+		fail(w, &runs.Error{Status: http.StatusRequestEntityTooLarge, Code: "input_too_large", Message: "the data of an event is too large"})
+		return
+	}
+	event := chi.URLParam(r, "event")
+	if err := h.Runs.Send(r.Context(), run.Project, run.ID, event, data); err != nil {
+		fail(w, err)
+		return
+	}
+	log.Printf("runs: %s sent %s to %s of %s", auth.From(r.Context()).Name, event, run.ID, run.Project)
 	response.OK(w, map[string]any{"id": run.ID})
 }
 

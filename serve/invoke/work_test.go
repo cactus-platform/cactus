@@ -109,3 +109,59 @@ func TestOnlyEnvironmentsWork(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+type releases map[crn.CRN]catalog.Release
+
+func (r releases) Release(_ context.Context, id crn.CRN) (catalog.Release, error) {
+	if x, ok := r[id]; ok {
+		return x, nil
+	}
+	return catalog.Release{}, catalog.ErrNotFound
+}
+
+func TestWorkflows(t *testing.T) {
+	graph := queued("order", binding("http", "method", "POST", "path", "/{id}"), binding("queue", "name", "orders"))
+	graph.Spec.Workflow, graph.Spec.Visibility = &lookup.Workflow{Steps: []lookup.Step{{Name: "a", Call: "send"}}}, nil
+	f := newFixture(graph)
+
+	ask := Request{Project: f.project, Alias: "prod", Method: "POST", Path: "/order/7", Event: endpoint.Event{Payload: json.RawMessage(`{"id":1,"a":2}`)}}
+	if r, _ := f.inv.Invoke(context.Background(), ask); r.Result.Status != 503 {
+		t.Errorf("%+v", r)
+	}
+	var got Start
+	f.inv.Start = func(_ context.Context, s Start) Response {
+		got = s
+		return Response{Result: endpoint.Result{Status: 202}}
+	}
+	if r, _ := f.inv.Invoke(context.Background(), ask); r.Result.Status != 202 || got.Function != "order" || got.Environment != "prod" || string(got.Input) != `{"a":2,"id":"7"}` {
+		t.Errorf("%+v %+v", r, got)
+	}
+	ask.Event.Payload = json.RawMessage(`[1]`)
+	if r, _ := f.inv.Invoke(context.Background(), ask); r.Result.Status != 400 {
+		t.Errorf("%+v", r)
+	}
+	r := f.work("prod", Work{Kind: "queue", Run: endpoint.Run{ID: "r", Queue: "orders"}}, "{}")
+	if r.Target == nil || r.Target.Spec.Workflow == nil || r.Release == (crn.CRN{}) || len(f.runner.events) != 0 {
+		t.Errorf("nothing runs for a graph: %+v", r)
+	}
+
+	// A step runs in the release that its workflow began with.
+	old := catalog.Release{ID: crn.New(crn.ServiceRelease, "", crn.Nil, crn.TypeRelease), Project: f.project}
+	other := catalog.Release{ID: crn.New(crn.ServiceRelease, "", crn.Nil, crn.TypeRelease), Project: crn.New(crn.ServiceProject, "", crn.Nil, crn.TypeProject)}
+	f.inv.Releases = releases{old.ID: old, other.ID: other}
+	f.inv.Versions = byRelease{old.ID: {queued("send")}}
+	if r := f.work("prod", Work{Kind: "step", Function: "send", Release: old.ID}, "{}"); !r.Result.OK() || r.Release != old.ID || len(f.runner.events) != 1 {
+		t.Errorf("%+v", r)
+	}
+	for _, id := range []crn.CRN{other.ID, crn.New(crn.ServiceRelease, "", crn.Nil, crn.TypeRelease)} {
+		if r := f.work("prod", Work{Kind: "step", Function: "send", Release: id}, "{}"); !r.Refused || r.Result.Error.Code != "function_gone" {
+			t.Errorf("neither one of another project nor one that is gone: %+v", r)
+		}
+	}
+}
+
+type byRelease map[crn.CRN][]endpoint.Target
+
+func (b byRelease) Targets(_ context.Context, r catalog.Release) ([]endpoint.Target, error) {
+	return b[r.ID], nil
+}

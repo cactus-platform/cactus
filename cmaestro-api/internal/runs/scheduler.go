@@ -60,6 +60,27 @@ type Run struct {
 	FinishedAt  *time.Time      `json:"finished_at,omitempty"`
 	// History has the attempts, the newest first. Only Get returns it.
 	History []Attempt `json:"history,omitempty"`
+	// Workflow is the Run that this one is a step of, and Step its name there.
+	Workflow *uuid.UUID `json:"workflow,omitempty"`
+	Step     string     `json:"step,omitempty"`
+	// Steps are those of a workflow, in the order they began. Only Get returns them.
+	Steps []Step `json:"steps,omitempty"`
+}
+
+// Step is one call or wait of a workflow, as far as it got.
+type Step struct {
+	Name       string          `json:"name"`
+	Kind       string          `json:"kind"`  // call, wait or sleep
+	State      string          `json:"state"` // running, succeeded, failed, skipped or canceled
+	Function   string          `json:"function,omitempty"`
+	Event      string          `json:"event,omitempty"`
+	Run        *uuid.UUID      `json:"run,omitempty"` // of a call: its attempts
+	Result     json.RawMessage `json:"result,omitempty"`
+	ErrorCode  string          `json:"error_code,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	Until      *time.Time      `json:"until,omitempty"` // when a wait ends
+	StartedAt  time.Time       `json:"started_at"`
+	FinishedAt *time.Time      `json:"finished_at,omitempty"`
 }
 
 // Attempt is one try at a Run.
@@ -210,6 +231,12 @@ func (s Scheduler) Restart(ctx context.Context, project, id uuid.UUID) (uuid.UUI
 	var out struct{ ID uuid.UUID }
 	err := s.send(ctx, http.MethodPost, of(project)+"/runs/"+id.String()+"/restart", nil, &out)
 	return out.ID, err
+}
+
+// Send gives an event to the Run of a workflow.
+func (s Scheduler) Send(ctx context.Context, project, id uuid.UUID, event string, data json.RawMessage) error {
+	var out struct{}
+	return s.send(ctx, http.MethodPost, of(project)+"/runs/"+id.String()+"/events", map[string]any{"name": event, "data": data}, &out)
 }
 
 // Forget removes the Runs and schedules of a project.

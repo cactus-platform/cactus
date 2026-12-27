@@ -55,6 +55,8 @@ maximum. It warns when an admin's value replaces one of the file.
 | `runs.max_depth` | 10 | Runs that may lead to one another, one after the other |
 | `runs.timeout` | 1h | how long Runs may go on leading to others; requested delays do not count |
 | `runs.max_total` | 1000 | Runs that one may lead to, counting every branch |
+| `workflow.timeout` | 720h | how long a workflow may take, its waits included |
+| `workflow.max_steps` | 1000 | steps that one workflow may begin |
 | `telemetry.calls_keep` | 0s | how long the history of calls and their traces is kept; 0s keeps none |
 | `telemetry.logs_keep` | 0s | how long the output of functions is kept; 0s keeps only the last lines, in memory |
 | `telemetry.traces_sample` | 0% | how many traces are kept, besides failed and slow calls; 0% keeps none at all |

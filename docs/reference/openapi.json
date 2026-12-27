@@ -1791,6 +1791,57 @@
         }
       }
     },
+    "/api/v1/runs/{project}/{id}/events/{event}": {
+      "post": {
+        "operationId": "SendEvent",
+        "summary": "Send an event to a workflow, which waits for it or will",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "event",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Kept"
+          },
+          "404": {
+            "description": "No such run"
+          },
+          "409": {
+            "description": "It is over, or no workflow"
+          }
+        }
+      }
+    },
     "/api/v1/runs/{project}/{id}/restart": {
       "post": {
         "operationId": "RestartRun",
@@ -2742,6 +2793,52 @@
           },
           "409": {
             "description": "Too many runs led to one another"
+          },
+          "503": {
+            "description": "No scheduler answers"
+          }
+        }
+      }
+    },
+    "/runs/{id}/events/{event}": {
+      "post": {
+        "operationId": "SendEventFromFunction",
+        "summary": "Send an event to a workflow of the same environment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "event",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Kept"
+          },
+          "404": {
+            "description": "The environment has no such run"
+          },
+          "409": {
+            "description": "It is over, or no workflow"
           },
           "503": {
             "description": "No scheduler answers"

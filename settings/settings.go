@@ -74,6 +74,9 @@ var (
 	RunsTimeout  = Key{Name: "runs.timeout", Kind: Duration, Default: hour, Min: second, Max: 30 * 24 * hour, About: "how long Runs may go on leading to others; requested delays do not count"}
 	RunsMaxTotal = Key{Name: "runs.max_total", Kind: Count, Default: 1000, Min: 1, Max: 1000000, About: "Runs that one may lead to, counting every branch"}
 
+	WorkflowTimeout  = Key{Name: "workflow.timeout", Kind: Duration, Default: 30 * 24 * hour, Min: second, Max: 365 * 24 * hour, About: "how long a workflow may take, its waits included"}
+	WorkflowMaxSteps = Key{Name: "workflow.max_steps", Kind: Count, Default: 1000, Min: 1, Max: 100000, About: "steps that one workflow may begin"}
+
 	// Telemetry is off until an admin allows it, and a project or the admin asks for it.
 	TelemetryCallsKeep    = Key{Name: "telemetry.calls_keep", Kind: Duration, Default: 0, Min: 0, Max: 365 * 24 * hour, Locked: true, About: "how long the history of calls and their traces is kept; 0s keeps none"}
 	TelemetryLogsKeep     = Key{Name: "telemetry.logs_keep", Kind: Duration, Default: 0, Min: 0, Max: 365 * 24 * hour, Locked: true, About: "how long the output of functions is kept; 0s keeps only the last lines, in memory"}
@@ -94,6 +97,7 @@ var Keys = []Key{
 	WebSocketMaxStateful, WebSocketMaxMessage,
 	SessionMaxSize, SessionProjectShare, SessionRefuseAbove,
 	RunsMaxDepth, RunsTimeout, RunsMaxTotal,
+	WorkflowTimeout, WorkflowMaxSteps,
 	TelemetryCallsKeep, TelemetryLogsKeep, TelemetryTracesSample, TelemetryDebugKeep, TelemetrySlow, TelemetryUsageEvery,
 	EnvRefresh,
 }

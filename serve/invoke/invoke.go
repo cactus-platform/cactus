@@ -28,6 +28,11 @@ type Aliases interface {
 	Lookup(ctx context.Context, project crn.CRN, alias string) (catalog.Alias, catalog.Release, error)
 }
 
+// Releases finds a release that no alias may serve any more (catalog.Catalog).
+type Releases interface {
+	Release(ctx context.Context, id crn.CRN) (catalog.Release, error)
+}
+
 // Versions loads the function versions of a release as route targets.
 type Versions interface {
 	Targets(ctx context.Context, release catalog.Release) ([]endpoint.Target, error)
@@ -83,7 +88,12 @@ type Record struct {
 type Invoker struct {
 	Aliases  Aliases
 	Versions Versions
-	Runner   Runner
+	// Releases is for the steps of workflows, which stay on the release they began with.
+	Releases Releases
+	// Start begins the Run of a workflow that a request asked for, and answers with its
+	// id. Without it workflows cannot be started by requests.
+	Start  func(ctx context.Context, s Start) Response
+	Runner Runner
 	// Launch tells the runner how to start a version: a pool key and a spec.
 	// envNames are the variables the instance will receive (names only).
 	Launch func(t endpoint.Target, envNames []string) (key string, spec sandbox.LaunchSpec)
@@ -168,8 +178,10 @@ type Response struct {
 	Seen *telemetry.Observation
 	// Refused says that the function was not reached: trying again does no harm.
 	Refused bool
-	// Target is the function that a Run reached.
-	Target *endpoint.Target
+	// Target is the function that a Run reached, and Release the one it is of. Nothing
+	// ran when it is a workflow without code: whoever asked goes through its steps.
+	Target  *endpoint.Target
+	Release crn.CRN
 }
 
 func fail(status int, code, msg string) Response {
@@ -197,9 +209,15 @@ func (i *Invoker) serve(ctx context.Context, req Request, o *telemetry.Observati
 		refused.Refused = true
 		return *refused, nil
 	}
+	if f.target.Spec.Workflow != nil && req.Work == nil {
+		return i.start(ctx, req, f), nil
+	}
+	if f.target.Spec.Graph() {
+		return Response{Target: &f.target, Release: f.release}, nil
+	}
 	resp, err := i.run(ctx, req, f, o)
 	if req.Work != nil {
-		resp.Target = &f.target
+		resp.Target, resp.Release = &f.target, f.release
 	}
 	return resp, err
 }
@@ -209,6 +227,7 @@ type found struct {
 	release crn.CRN
 	target  endpoint.Target
 	trigger string // the kind that starts it
+	alias   catalog.AliasKind
 	// route is nil unless a request starts it. Params and path are the parts of the
 	// request that the route describes.
 	route  *endpoint.Route
@@ -234,7 +253,7 @@ func (i *Invoker) find(ctx context.Context, req *Request, o *telemetry.Observati
 	}
 
 	if req.Work != nil {
-		return i.findWork(alias, release, table, req, o)
+		return i.findWork(ctx, alias, release, table, req, o)
 	}
 	var m endpoint.MatchResult
 	if req.Function != "" {
@@ -279,7 +298,7 @@ func (i *Invoker) find(ctx context.Context, req *Request, o *telemetry.Observati
 			req.Method = "POST"
 		}
 	}
-	f := found{release: release.ID, target: target, trigger: endpoint.EntryHTTP, route: m.Route, params: m.Params, path: m.Path}
+	f := found{release: release.ID, target: target, alias: alias.Kind, trigger: endpoint.EntryHTTP, route: m.Route, params: m.Params, path: m.Path}
 	if m.Route.Method == endpoint.MethodWebSocket {
 		f.trigger = endpoint.EntryWebSocket
 	}

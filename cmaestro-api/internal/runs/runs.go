@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/cactus-platform/cactus/access/pass"
 	"github.com/cactus-platform/cactus/build/lookup"
 	"github.com/cactus-platform/cactus/build/trigger"
+	"github.com/cactus-platform/cactus/build/workflow"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/invoke"
@@ -209,6 +212,8 @@ type Call struct {
 	Root        uuid.UUID       `json:"root"`
 	Depth       int             `json:"depth"`
 	Since       time.Time       `json:"since"`
+	// Release is set for a step: the one that its workflow began with.
+	Release string `json:"release"`
 }
 
 // How a call went, for the scheduler.
@@ -217,6 +222,8 @@ const (
 	Failed = "failed" // the function failed; it can be tried again
 	Busy   = "busy"   // nothing ran: it is not an attempt
 	Never  = "never"  // it cannot work, whatever the number of attempts
+	// Workflow means that nothing ran: the scheduler goes through the steps itself.
+	Workflow = "workflow"
 )
 
 // Limits hold for Runs that lead to one another.
@@ -224,6 +231,9 @@ type Limits struct {
 	Depth   int           `json:"depth"`
 	Total   int           `json:"total"`
 	Timeout time.Duration `json:"timeout"`
+	// These are of one workflow.
+	WorkflowTimeout time.Duration `json:"workflow_timeout"`
+	Steps           int           `json:"steps"`
 }
 
 // Outcome is the answer to a Call.
@@ -236,6 +246,9 @@ type Outcome struct {
 	Invocation string          `json:"invocation,omitempty"`
 	Policy     *Policy         `json:"policy,omitempty"`
 	Limits     *Limits         `json:"limits,omitempty"`
+	// Workflow and Release are those of a workflow that begins.
+	Workflow *lookup.Workflow `json:"workflow,omitempty"`
+	Release  string           `json:"release,omitempty"`
 }
 
 // Execute runs the function of a Run, if the environment still serves it.
@@ -250,6 +263,13 @@ func (s *Service) Execute(ctx context.Context, c Call) Outcome {
 			Chain:   pass.Chain{Root: c.Root.String(), Depth: c.Depth, Since: c.Since.Unix()},
 		},
 	}
+	if c.Release != "" {
+		id, err := crn.Parse(c.Release)
+		if err != nil {
+			return Outcome{Outcome: Never, Status: http.StatusNotFound, Error: &endpoint.Error{Code: "function_gone", Message: "the release of the workflow cannot be read"}}
+		}
+		req.Work.Release = id
+	}
 	if c.ScheduledAt != nil {
 		req.Work.Run.ScheduledAt = c.ScheduledAt.UTC().Format(time.RFC3339)
 	}
@@ -262,12 +282,74 @@ func (s *Service) Execute(ctx context.Context, c Call) Outcome {
 	if t := resp.Target; t != nil {
 		p := policyOf(t.Spec, c.Kind)
 		out.Function, out.Policy = t.Spec.Name, &p
+		if t.Spec.Graph() {
+			out.Outcome, out.Invocation, out.Workflow, out.Release = Workflow, "", plan(*t.Spec.Workflow), resp.Release.String()
+		}
 	}
 	if set, err := req.Settings(); err == nil {
-		out.Limits = &Limits{Depth: set.Int(settings.RunsMaxDepth), Total: set.Int(settings.RunsMaxTotal), Timeout: set.Duration(settings.RunsTimeout)}
+		out.Limits = &Limits{Depth: set.Int(settings.RunsMaxDepth), Total: set.Int(settings.RunsMaxTotal), Timeout: set.Duration(settings.RunsTimeout),
+			WorkflowTimeout: set.Duration(settings.WorkflowTimeout), Steps: set.Int(settings.WorkflowMaxSteps)}
 	}
 	return out
 }
+
+// plan is a workflow as the scheduler reads it: it knows no days.
+func plan(w lookup.Workflow) *lookup.Workflow {
+	w.Steps = slices.Clone(w.Steps)
+	for i, s := range w.Steps {
+		if s.WaitFor == nil || s.WaitFor.Timeout == "" {
+			continue
+		}
+		if d, err := workflow.Duration(s.WaitFor.Timeout); err == nil { // checked when it was deployed
+			w.Steps[i].WaitFor = &lookup.WaitFor{Event: s.WaitFor.Event, Timeout: d.String()}
+		}
+	}
+	return &w
+}
+
+// Start begins the workflow that a request asked for, and answers with the id of its Run.
+func (s *Service) Start(ctx context.Context, w invoke.Start) invoke.Response {
+	no := func(status int, code, message string) invoke.Response {
+		return invoke.Response{Result: endpoint.Result{Status: status, Error: &endpoint.Error{Code: code, Message: message}}}
+	}
+	o := Order{Environment: Environment{Project: uuid.UUID(w.Project.ID), Name: w.Environment}, Function: w.Function, Input: w.Input, Chain: w.Caller.Chain}
+	if f := w.Caller.Subject.Function; f != nil {
+		o.By = f.ID
+	}
+	id, err := s.Create(ctx, o)
+	var refused *Error
+	switch {
+	case errors.As(err, &refused):
+		return no(refused.Status, refused.Code, refused.Message)
+	case err != nil:
+		if !errors.Is(err, ErrUnavailable) || s.Scheduler.Installed() {
+			log.Printf("runs: starting %s of %s/%s: %v", w.Function, o.Environment.Project, w.Environment, err)
+		}
+		return no(http.StatusServiceUnavailable, "scheduler_unavailable", "no scheduler answers, so the workflow did not start")
+	}
+	body, err := json.Marshal(map[string]any{"run": id})
+	if err != nil {
+		return no(http.StatusInternalServerError, "internal_error", "internal error")
+	}
+	return invoke.Response{Result: endpoint.Result{Status: http.StatusAccepted, Payload: body}}
+}
+
+// Send gives an event to the Run of a workflow, which may wait for it now or later.
+func (s *Service) Send(ctx context.Context, project, run uuid.UUID, event string, data json.RawMessage) error {
+	switch {
+	case !eventName.MatchString(event):
+		return refuse(http.StatusBadRequest, "invalid_event", "the name of an event has letters, digits, _, - and ., 64 at most")
+	case len(data) > MaxData:
+		return refuse(http.StatusRequestEntityTooLarge, "input_too_large", "the data of an event has at most %d bytes", MaxData)
+	case len(data) == 0:
+		data = json.RawMessage("null")
+	case !json.Valid(data):
+		return refuse(http.StatusBadRequest, "invalid_input", "the data of an event is JSON")
+	}
+	return s.Scheduler.Send(ctx, project, run, event, data)
+}
+
+var eventName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 func creator(s string) access.Resource {
 	parts := strings.SplitN(s, "/", 3)

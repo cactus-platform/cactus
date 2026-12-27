@@ -195,3 +195,53 @@ func TestSchedulerErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflow(t *testing.T) {
+	var path string
+	var body map[string]any
+	s, f := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		path, body = r.URL.Path, nil
+		json.NewDecoder(r.Body).Decode(&body)
+		w.Write([]byte(`{}`))
+	})
+	release := crn.New(crn.ServiceRelease, "", crn.Nil, crn.TypeRelease)
+	f.target.Spec.Workflow = &lookup.Workflow{Steps: []lookup.Step{{Name: "ok", WaitFor: &lookup.WaitFor{Event: "approval", Timeout: "3d"}}}}
+	f.resp = invoke.Response{Target: f.target, Release: release}
+	project := uuid.New()
+
+	out := s.Execute(context.Background(), Call{Project: project, Environment: "prod", Kind: "queue", Queue: "mail"})
+	if out.Outcome != Workflow || out.Release != release.String() || out.Workflow.Steps[0].WaitFor.Timeout != "72h0m0s" || out.Policy.Retries != 2 ||
+		out.Limits.Steps != 1000 || out.Limits.WorkflowTimeout != 30*24*time.Hour {
+		t.Errorf("%+v", out)
+	}
+	if f.target.Spec.Workflow.Steps[0].WaitFor.Timeout != "3d" {
+		t.Error("the deployed one is shared, and must not change")
+	}
+	s.Execute(context.Background(), Call{Project: project, Environment: "prod", Kind: "step", Function: "send", Release: release.String()})
+	if f.req.Work.Release != release {
+		t.Errorf("%+v", f.req.Work)
+	}
+	if out := s.Execute(context.Background(), Call{Project: project, Environment: "prod", Kind: "step", Function: "send", Release: "?"}); out.Outcome != Never {
+		t.Errorf("%+v", out)
+	}
+
+	r := s.Start(context.Background(), invoke.Start{Project: crn.CRN{ID: crn.UUID(project)}, Environment: "prod", Function: "send", Input: json.RawMessage(`{"a":1}`)})
+	var started struct{ Run string }
+	if json.Unmarshal(r.Result.Payload, &started); r.Result.Status != 202 || started.Run != body["id"] || body["function"] != "send" || path != "/v1/runs" {
+		t.Errorf("%+v %v", r, body)
+	}
+	if r := s.Start(context.Background(), invoke.Start{Project: crn.CRN{ID: crn.UUID(project)}, Function: "gone"}); r.Result.OK() || r.Result.Error == nil {
+		t.Errorf("%+v", r)
+	}
+
+	id := uuid.New()
+	if err := s.Send(context.Background(), project, id, "approval", nil); err != nil || path != "/v1/projects/"+project.String()+"/runs/"+id.String()+"/events" || body["name"] != "approval" {
+		t.Error(err, path, body)
+	}
+	for event, data := range map[string]string{"a b": "1", "ok": "{"} {
+		var no *Error
+		if err := s.Send(context.Background(), project, id, event, json.RawMessage(data)); !errors.As(err, &no) || no.Status != 400 {
+			t.Errorf("%s: %v", event, err)
+		}
+	}
+}

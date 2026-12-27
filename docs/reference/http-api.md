@@ -96,6 +96,7 @@ More fields are optional:
 | `GET /api/v1/runs/{project}/{id}` | Get a run with its input, result and attempts |  |  |
 | `POST /api/v1/runs/{project}/{id}/cancel` | Cancel a run; one that is running is stopped |  |  |
 | `POST /api/v1/runs/{project}/{id}/restart` | Begin a run that is over again, with the same input |  |  |
+| `POST /api/v1/runs/{project}/{id}/events/{event}` | Send an event to a workflow, which waits for it or will |  |  |
 
 Functions put work in a queue with `POST /runs`: see [schedules and queues](../runs.md#queues).
 

@@ -6,6 +6,7 @@ import (
 	"cmaestro-api/internal/runs"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"time"
@@ -23,6 +24,58 @@ func (h *Handler) registerRuns(r chi.Router) {
 		Responses: map[string]docs.Response{"202": {Description: "The id of the run"}, "404": {Description: "No function of the environment takes this queue"},
 			"409": {Description: "Too many runs led to one another"}, "503": {Description: "No scheduler answers"}}})
 	r.Post("/runs", h.enqueue)
+	docs.Register("POST", "/runs/{id}/events/{event}", docs.RouteMeta{ID: "SendEventFromFunction", Summary: "Send an event to a workflow of the same environment",
+		RequestBody: &docs.RequestBody{Content: map[string]docs.Content{"application/json": {Schema: docs.Schema{}}}},
+		Responses: map[string]docs.Response{"200": {Description: "Kept"}, "404": {Description: "The environment has no such run"},
+			"409": {Description: "It is over, or no workflow"}, "503": {Description: "No scheduler answers"}}})
+	r.Post("/runs/{id}/events/{event}", h.sendEvent)
+}
+
+// sendEvent lets a function end a wait of a workflow. Like a queue, a workflow is open to
+// the functions of its own environment and to no other.
+func (h *Handler) sendEvent(w http.ResponseWriter, r *http.Request) {
+	missing := &runs.Error{Status: http.StatusNotFound, Code: "run_not_found", Message: "this environment has no such run"}
+	from := auth.From(r.Context()).Caller().Subject.Function
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if from == nil || err != nil {
+		h.noRun(w, missing)
+		return
+	}
+	project, err := uuid.Parse(from.ID.Project)
+	if err != nil {
+		h.noRun(w, missing)
+		return
+	}
+	run, err := h.Runs.Scheduler.Get(r.Context(), project, id)
+	if err == nil && run.Environment != from.ID.Environment {
+		err = missing
+	}
+	if err != nil {
+		h.noRun(w, err)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, runs.MaxData+1))
+	if err != nil {
+		h.noRun(w, &runs.Error{Status: http.StatusRequestEntityTooLarge, Code: "input_too_large", Message: "the data of an event is too large"})
+		return
+	}
+	if err := h.Runs.Send(r.Context(), project, id, chi.URLParam(r, "event"), data); err != nil {
+		h.noRun(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+}
+
+func (h *Handler) noRun(w http.ResponseWriter, err error) {
+	var no *runs.Error
+	if errors.As(err, &no) {
+		writeError(w, no.Status, no.Code, no.Message)
+		return
+	}
+	if !errors.Is(err, runs.ErrUnavailable) || h.Runs.Scheduler.Installed() {
+		log.Printf("gateway: runs: %v", err)
+	}
+	writeError(w, http.StatusServiceUnavailable, "scheduler_unavailable", "no scheduler answers")
 }
 
 func (h *Handler) enqueue(w http.ResponseWriter, r *http.Request) {
@@ -58,16 +111,9 @@ func (h *Handler) enqueue(w http.ResponseWriter, r *http.Request) {
 		Environment: runs.Environment{Project: project, Name: from.ID.Environment}, Queue: in.Queue, Input: in.Input,
 		Delay: time.Duration(in.Delay * float64(time.Second)), By: from.ID, Chain: p.Pass.Chain,
 	})
-	var no *runs.Error
-	switch {
-	case errors.As(err, &no):
-		writeError(w, no.Status, no.Code, no.Message)
-	case err != nil:
-		if !errors.Is(err, runs.ErrUnavailable) || h.Runs.Scheduler.Installed() {
-			log.Printf("gateway: creating a run: %v", err)
-		}
-		writeError(w, http.StatusServiceUnavailable, "scheduler_unavailable", "no scheduler answers, so the run was not created")
-	default:
-		writeJSON(w, http.StatusAccepted, map[string]any{"id": id})
+	if err != nil {
+		h.noRun(w, err)
+		return
 	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"id": id})
 }

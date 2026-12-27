@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"log"
 	"strings"
 
 	"github.com/cactus-platform/cactus/build/lookup"
@@ -24,6 +26,51 @@ type Work struct {
 	Kind     string
 	Function string // unless it is a queue that says so
 	Trigger  string // the id of the cron trigger
+	// Release is set for a step of a workflow: that of the Run it belongs to, whatever
+	// the environment serves by now.
+	Release crn.CRN
+}
+
+// Start is a workflow that a request asks for.
+type Start struct {
+	Project     crn.CRN
+	Environment string
+	Function    string
+	Input       json.RawMessage
+	Caller      Caller
+}
+
+// start begins a workflow. Its input is what a function would get: the fields of the
+// body or of the query, and the parameters of the path, which win.
+func (i *Invoker) start(ctx context.Context, req Request, f found) Response {
+	switch {
+	case i.Start == nil:
+		return fail(503, "scheduler_unavailable", "this Cactus does not run workflows")
+	case f.alias != catalog.AliasEnv:
+		return fail(409, "not_an_environment", "only environments run workflows, not tags or previews")
+	}
+	input := req.Event.Payload
+	if req.Payload != nil {
+		var err error
+		if input, err = req.Payload(); err != nil {
+			return fail(503, "unavailable", "the input cannot be loaded")
+		}
+	}
+	fields := map[string]json.RawMessage{}
+	if len(input) > 0 && json.Unmarshal(input, &fields) != nil {
+		return fail(400, "invalid_json", "the input of a workflow is a JSON object")
+	}
+	if fields == nil { // null
+		fields = map[string]json.RawMessage{}
+	}
+	for name, value := range f.params {
+		fields[name], _ = json.Marshal(value)
+	}
+	input, err := json.Marshal(fields)
+	if err != nil {
+		return fail(400, "invalid_json", "the input of a workflow is a JSON object")
+	}
+	return i.Start(ctx, Start{Project: req.Project, Environment: req.Alias, Function: f.target.Spec.Name, Input: input, Caller: req.Caller})
 }
 
 // Schedule is a cron trigger that an environment serves.
@@ -92,7 +139,7 @@ func worker(table *endpoint.Table, queue, function string) *endpoint.Target {
 }
 
 // findWork is find for a Run.
-func (i *Invoker) findWork(alias catalog.Alias, release catalog.Release, table *endpoint.Table, req *Request, o *telemetry.Observation) (found, *Response) {
+func (i *Invoker) findWork(ctx context.Context, alias catalog.Alias, release catalog.Release, table *endpoint.Table, req *Request, o *telemetry.Observation) (found, *Response) {
 	no := func(code, msg string) (found, *Response) {
 		r := fail(404, code, msg)
 		return found{}, &r
@@ -100,6 +147,17 @@ func (i *Invoker) findWork(alias catalog.Alias, release catalog.Release, table *
 	w := req.Work
 	if alias.Kind != catalog.AliasEnv {
 		return no("not_an_environment", "only environments run queued work")
+	}
+	if w.Release != (crn.CRN{}) && w.Release != release.ID {
+		var err error
+		if release, table, err = i.pinned(ctx, req.Project, w.Release); err != nil {
+			log.Printf("invoke: the release %s of a workflow: %v", w.Release, err)
+			if errors.Is(err, catalog.ErrNotFound) {
+				return no("function_gone", "the release that the workflow began with does not exist any more")
+			}
+			r := fail(502, "unavailable", "release cannot be served")
+			return found{}, &r
+		}
 	}
 	t := worker(table, w.Run.Queue, w.Function)
 	if t == nil {
@@ -125,5 +183,21 @@ func (i *Invoker) findWork(alias catalog.Alias, release catalog.Release, table *
 	}
 	run := w.Run
 	req.Event.Run = &run
-	return found{release: release.ID, target: *t, trigger: w.Kind}, nil
+	return found{release: release.ID, target: *t, trigger: w.Kind, alias: alias.Kind}, nil
+}
+
+// pinned returns a release of a project by its id.
+func (i *Invoker) pinned(ctx context.Context, project, id crn.CRN) (catalog.Release, *endpoint.Table, error) {
+	if i.Releases == nil {
+		return catalog.Release{}, nil, errors.New("there is nowhere to find it")
+	}
+	r, err := i.Releases.Release(ctx, id)
+	if err != nil {
+		return r, nil, err
+	}
+	if r.Project.ID != project.ID {
+		return r, nil, catalog.ErrNotFound
+	}
+	table, err := i.table(ctx, r)
+	return r, table, err
 }
