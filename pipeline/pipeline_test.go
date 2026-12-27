@@ -325,3 +325,45 @@ func TestOnlyWhatChanged(t *testing.T) {
 		t.Errorf("the rebuilt images stay: %q", versions)
 	}
 }
+
+func TestWorkflows(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	files := map[string]string{
+		"cactus.yaml":          "defaults:\n  cache: 5m\n  warm: 2\n",
+		"app.py":               "from cactuskit import cactuize, chain, cron\n@cactuize(method='POST')\ndef charge(id=0): ...\nnightly = chain(charge, triggers=[cron('@daily')])\n",
+		"workflows/order.yaml": "triggers: [{http: POST /}]\nsteps: {pay: {call: charge}}\n",
+	}
+	builder := &fakeBuilder{}
+	p := newPipeline(builder)
+	project := crn.New(crn.ServiceProject, "", crn.NewUUID(), crn.TypeProject)
+	if _, err := p.Process(t.Context(), project, "shop", zipOf(t, files)); !errors.Is(err, ErrInvalid) {
+		t.Fatal("without a scheduler nothing would run it", err)
+	}
+	p.Scheduler = true
+	out, err := p.Process(t.Context(), project, "shop", zipOf(t, files))
+	if err != nil {
+		t.Fatal(err, out.Diagnostics)
+	}
+	if len(out.Functions) != 3 || builder.n != 1 {
+		t.Fatalf("only the function has an image: %d, %+v", builder.n, out.Functions)
+	}
+	first := map[string]Built{}
+	for _, f := range out.Functions {
+		first[f.Spec.Name] = f
+	}
+	if w := first["nightly"].Spec; w.Warm != 0 || w.Cache != "" || !slices.Equal(w.Visibility, []string{"private"}) {
+		t.Errorf("%+v", w)
+	}
+	files["workflows/order.yaml"] += "output: 1\n"
+	out, err = p.Process(t.Context(), project, "shop", zipOf(t, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range out.Functions {
+		if changed := f.ContentHash != first[f.Spec.Name].ContentHash; changed != (f.Spec.Name == "order") {
+			t.Errorf("%s changed: %v", f.Spec.Name, changed)
+		}
+	}
+}

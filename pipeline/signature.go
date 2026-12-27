@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/cactus-platform/cactus/build/lookup"
+	"github.com/cactus-platform/cactus/build/workflow"
 	"github.com/cactus-platform/cactus/source/projectconfig"
 )
 
@@ -48,9 +49,22 @@ func omitted(fsys fs.FS, cfg *projectconfig.Config, root string, res lookup.Resu
 			config[rel] = true
 		}
 	}
+	// So are the workflows, which Cactus itself runs.
+	files, err := fs.Glob(fsys, path.Join(root, workflow.Dir, "*"))
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, f := range files {
+		if rel, ok := below(root, f); ok && !included[rel] && slices.Contains([]string{".yaml", ".yml", ".json"}, path.Ext(f)) {
+			config[rel] = true
+		}
+	}
 	out := map[string]map[string]bool{}
 	whole := map[string][]string{} // reason -> functions
 	for _, s := range res.Functions() {
+		if s.Graph() {
+			continue // it has no image
+		}
 		if _, done := out[s.File]; !done {
 			omit := maps.Clone(config)
 			if files, unknown := res.Files(s.File); unknown == "" {

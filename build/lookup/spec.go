@@ -2,7 +2,11 @@
 // Language analyzers emit the language-neutral Spec defined here.
 package lookup
 
-import "github.com/cactus-platform/cactus/id/crn"
+import (
+	"encoding/json"
+
+	"github.com/cactus-platform/cactus/id/crn"
+)
 
 // Param is one argument of a function.
 type Param struct {
@@ -74,7 +78,46 @@ type Spec struct {
 	Resources   Resources      `json:"resources,omitempty"`
 	RenamedFrom string         `json:"renamed_from,omitempty"`
 	ID          string         `json:"id,omitempty"` // explicit uuid pinned in code
+	// Workflow makes a workflow of the function. One without Code has no image: Cactus
+	// itself goes through its steps.
+	Workflow *Workflow `json:"workflow,omitempty"`
 }
+
+// Workflow is several calls whose progress is saved.
+type Workflow struct {
+	// Code says that the function decides about the steps while it runs.
+	Code  bool   `json:"code,omitempty"`
+	Steps []Step `json:"steps,omitempty"`
+	// Output is the result: a value with ${expressions} in it.
+	Output json.RawMessage `json:"output,omitempty"`
+}
+
+// Step is one call or wait of a workflow.
+type Step struct {
+	Name string `json:"name"`
+	Line int    `json:"line,omitempty"`
+	// After are the steps that must be done first.
+	After []string `json:"after,omitempty"`
+	// If is an expression. The step is skipped, and counts as done, when it is false.
+	If string `json:"if,omitempty"`
+	// Call is a function of the project, and Input a value with ${expressions} in it.
+	// Without one the function gets the input of the workflow.
+	Call    string          `json:"call,omitempty"`
+	Input   json.RawMessage `json:"input,omitempty"`
+	Retries *int            `json:"retries,omitempty"`
+	WaitFor *WaitFor        `json:"wait_for,omitempty"`
+	// OnError is the step that runs when this one fails, and only then.
+	OnError string `json:"on_error,omitempty"`
+}
+
+// WaitFor is an event that someone sends to the Run of a workflow.
+type WaitFor struct {
+	Event   string `json:"event"`
+	Timeout string `json:"timeout,omitempty"` // that of the workflow when empty
+}
+
+// Graph reports whether the spec is a workflow without code of its own.
+func (s Spec) Graph() bool { return s.Workflow != nil && !s.Workflow.Code }
 
 // Controller is a class whose methods are functions, or one function of no class.
 type Controller struct {

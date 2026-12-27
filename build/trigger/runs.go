@@ -93,6 +93,9 @@ func checkRuns(s lookup.Spec) []lookup.Diagnostic {
 	if s.Retries != nil && *s.Retries > MaxRetries {
 		report(lookup.SeverityError, CodeParams, "retries: %d is more than %d", *s.Retries, MaxRetries)
 	}
+	if s.Workflow != nil && len(kinds) == 0 {
+		return out // always a Run, whatever starts it
+	}
 	if len(kinds) == 0 {
 		if s.Retries != nil && own(lookup.OptionRetries) || s.OnSuccess != nil && own(lookup.OptionOnSuccess) || s.OnError != nil && own(lookup.OptionOnError) {
 			report(lookup.SeverityWarning, CodeNoEffect, "retries, on_success and on_error are about Runs: they do nothing for requests, only when the function is itself a destination or run by hand")
@@ -151,9 +154,12 @@ func CheckProject(specs []lookup.Spec, on Platform) []lookup.Diagnostic {
 				Severity: lookup.SeverityError, Code: code, File: s.File, Line: s.Line, Message: s.Name + ": " + fmt.Sprintf(format, args...),
 			})
 		}
+		if s.Workflow != nil && !IsQueued(s) && !on.Scheduler {
+			report(CodeScheduler, "this Cactus has no scheduler, which workflows need; an admin can install one")
+		}
 		if IsQueued(s) {
 			switch {
-			case !slices.Contains(languages, on.Language):
+			case !s.Graph() && !slices.Contains(languages, on.Language):
 				report(CodeUnsupported, "cron and queue are not supported in %s yet", on.Language)
 			case !on.Scheduler:
 				report(CodeScheduler, "this Cactus has no scheduler, so nothing would start it; an admin can install one")

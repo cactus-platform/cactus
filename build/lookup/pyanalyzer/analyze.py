@@ -393,6 +393,124 @@ def build_spec(fn, cdec, path, diags, functions, controller=None):
     return spec
 
 
+# What a chain can say besides its steps.
+CHAIN_OPTIONS = {"triggers", "visibility", "description", "on_success", "on_error", "id", "renamed_from"}
+
+
+def imported(tree):
+    """How a file names what it imports: {"send": "cactuskit.chain"}."""
+    out = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            out.update({a.asname or a.name: f"{node.module}.{a.name}" for a in node.names})
+        elif isinstance(node, ast.ImportFrom):
+            out.update({a.asname or a.name: f".{a.name}" for a in node.names})
+        elif isinstance(node, ast.Import):
+            out.update({a.asname or a.name: a.name for a in node.names})
+    return out
+
+
+def is_workflow(node, names):
+    """Whether node is a call of cactuskit's chain. Others have one too, such as itertools."""
+    if not isinstance(node, ast.Call):
+        return False
+    f = node.func
+    if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
+        return names.get(f.value.id) == "cactuskit" and f.attr == "chain"
+    return isinstance(f, ast.Name) and names.get(f.id) == "cactuskit.chain"
+
+
+def build_chain(name, call, rel, diags, names):
+    """The workflow of ``name = chain("a", parallel("b", "c"))``: each step gets the result of the one before."""
+    def error(code, node, message):
+        diags.append({"severity": "error", "code": code, "message": f"{name}: {message}", "file": rel, "line": node.lineno})
+
+    def called(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name):
+            return names.get(node.id, node.id).split(".")[-1]
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            of = node.value.id
+            # Class.method is the name of a method, and module.function that of a function.
+            return node.attr if of in names and not of[:1].isupper() else f"{names.get(of, of).split('.')[-1]}.{node.attr}"
+        error("PY005", node, "the steps of a chain are functions, their names, or parallel(...) of them")
+        return None
+
+    kw = {}
+    for k in call.keywords:
+        if k.arg not in CHAIN_OPTIONS:
+            error("PY004", k.value, f"unknown option '{k.arg}' of chain" if k.arg else "options must be written out: **options cannot be read")
+            continue
+        try:
+            v = ev(k.value)
+        except Unresolved:
+            v = None
+        problem = misread(k.arg, v)
+        if problem:
+            error("PY005", k.value, problem)
+        else:
+            kw[k.arg] = v
+
+    steps, taken = [], set()
+    before, given = [], None  # the names of the last steps, and the input that they make
+    for arg in call.args:
+        together = isinstance(arg, ast.Call) and getattr(arg.func, "id", getattr(arg.func, "attr", "")) == "parallel"
+        members = arg.args if together else [arg]
+        if not members or together and arg.keywords:
+            error("PY005", arg, "parallel takes the functions that run at the same time")
+        group = []
+        for m in members:
+            function = called(m)
+            if function is None:
+                continue
+            base = step = "".join(c if c.isalnum() or c == "_" else "_" for c in function)
+            n = 2
+            while step in taken:
+                step, n = f"{base}_{n}", n + 1
+            taken.add(step)
+            group.append(step)
+            s = {"name": step, "line": m.lineno, "call": function}
+            if before:
+                s.update(after=before, input=given)
+            steps.append(s)
+        if group:
+            before = group
+            given = {g: "${steps.%s}" % g for g in group} if together else "${steps.%s}" % group[0]
+    spec = {
+        "name": name, "file": rel, "line": call.lineno, "args": [], "entries": bindings(kw.get("triggers")),
+        "description": kw.get("description") or "", "visibility": listed(kw.get("visibility")),
+        "on_success": destinations(kw.get("on_success")), "on_error": destinations(kw.get("on_error")),
+        "id": kw.get("id") or "", "renamed_from": kw.get("renamed_from") or "", "workflow": {"steps": steps},
+    }
+    if given is not None:
+        spec["workflow"]["output"] = given
+    return spec
+
+
+def chains(tree, rel, controllers, diags):
+    names, deployed = imported(tree), set()
+    for node in tree.body:
+        target = None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+        elif isinstance(node, ast.AnnAssign):
+            target = node.target
+        if isinstance(target, ast.Name) and is_workflow(node.value, names):
+            deployed.add(id(node.value))
+            controllers.append({"name": "", "children": [build_chain(target.id, node.value, rel, diags, names)]})
+
+    def visit(node, inside):
+        for child in ast.iter_child_nodes(node):
+            if is_workflow(child, names) and id(child) not in deployed:
+                diags.append({"severity": "warning" if inside else "error", "code": "PY008", "file": rel, "line": child.lineno,
+                              "message": "a chain must be assigned to a name at the top level of its file, such as order = chain(...)"
+                                         + (", so it is not deployed" if inside else "")})
+            visit(child, inside or is_function(child))
+
+    visit(tree, False)
+
+
 def decoration(node, *names):
     """The first of its decorators that has one of the names, with that name."""
     for name in names:
@@ -439,6 +557,7 @@ def analyze_file(path, rel, controllers, diags, classes, known, modules):
             call, _ = decoration(node, "cactuize")
             if call is not None:
                 controllers.append({"name": "", "children": [build_spec(node, call, rel, diags, functions)]})
+    chains(tree, rel, controllers, diags)
     modules[rel] = needs_of(tree, rel, known)
     out_of_reach(tree, rel, diags)
     remember_classes(tree, rel, classes)

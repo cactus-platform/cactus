@@ -19,6 +19,7 @@ import (
 	"github.com/cactus-platform/cactus/build/imagebuild"
 	"github.com/cactus-platform/cactus/build/lookup"
 	"github.com/cactus-platform/cactus/build/trigger"
+	"github.com/cactus-platform/cactus/build/workflow"
 	"github.com/cactus-platform/cactus/id/crn"
 	"github.com/cactus-platform/cactus/source/change"
 	"github.com/cactus-platform/cactus/source/projectconfig"
@@ -135,7 +136,16 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 	}
 
 	functions := res.Functions()
+	declared, found, err := workflow.Find(fsys, root)
+	if err != nil {
+		return out, err
+	}
+	functions = append(functions, declared...)
 	broken := false
+	for _, d := range append(found, workflow.Check(functions)...) {
+		out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
+		broken = broken || d.Severity == lookup.SeverityError
+	}
 	for _, c := range res.Controllers {
 		for _, d := range exposed(c) {
 			out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
@@ -188,6 +198,10 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 		return out, ErrInvalid
 	}
 	for _, spec := range functions {
+		if spec.Graph() {
+			out.Functions = append(out.Functions, Built{Spec: spec, ContentHash: signature("workflow", "", spec)})
+			continue
+		}
 		bc, err := p.Factory.Render(factory.Input{Source: fsys, Runtime: rt, Spec: spec, Omit: omit[spec.File]})
 		if err != nil {
 			return out, fmt.Errorf("render %s: %w", spec.Name, err)

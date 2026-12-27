@@ -1,0 +1,31 @@
+{
+  "vars": {
+    "input": {"order_id": "o-1", "amount": 1500, "rate": 1.5, "tags": ["a", "b"], "big": 9007199254740993},
+    "steps": {"charge": {"id": "ch_1", "ok": true}, "skipped": null},
+    "error": {"code": "handler_error", "message": "no", "step": "ship"},
+    "run": {"id": "r-1"}
+  },
+  "cases": [
+    {"value": "${input.order_id}", "want": "o-1"},
+    {"value": "${input.amount}", "want": 1500},
+    {"value": "${input.big}", "want": 9007199254740993},
+    {"value": "${input.amount > 1000}", "want": true},
+    {"value": "${input.rate > 1 && input.amount + 1 == 1501}", "want": true},
+    {"value": "order ${input.order_id}: ${input.amount} ${input.tags}", "want": "order o-1: 1500 [\"a\",\"b\"]"},
+    {"value": "costs $${input.amount} and $5", "want": "costs ${input.amount} and $5"},
+    {"value": {"payment": "${steps.charge.id}", "all": ["${input.tags}", 1, null]}, "want": {"payment": "ch_1", "all": [["a", "b"], 1, null]}},
+    {"value": "${ {\"a\": input.tags.map(t, t + '}')} }", "want": {"a": ["a}", "b}"]}},
+    {"value": "${steps.skipped == null ? 'none' : steps.skipped.x}", "want": "none"},
+    {"value": "${has(input.missing) ? input.missing : 0}", "want": 0},
+    {"value": "${error.code}: ${run.id}", "want": "handler_error: r-1"},
+    {"value": "plain", "want": "plain"},
+    {"value": "", "want": ""},
+    {"value": "${input.missing}", "error": "no such key"},
+    {"value": "${steps.skipped.x}", "error": "no such key"},
+    {"value": "${input.amount", "error": "no closing }"},
+    {"value": "${input.}", "error": "Syntax error"},
+    {"value": "${other}", "error": "undeclared reference"},
+    {"value": "${timestamp('2026-01-01T00:00:00Z')}", "error": "has no JSON form"},
+    {"value": "${[1,2,3,4,5,6,7,8,9,10].map(a, [1,2,3,4,5,6,7,8,9,10].map(b, [1,2,3,4,5,6,7,8,9,10].map(c, [1,2,3,4,5,6,7,8,9,10].map(d, [1,2,3,4,5,6,7,8,9,10].map(e, [1,2,3,4,5,6,7,8,9,10].map(f, [1,2,3,4,5,6,7,8,9,10].map(g, a+b+c+d+e+f+g)))))))}", "error": "cost limit"}
+  ]
+}

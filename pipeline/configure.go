@@ -62,6 +62,21 @@ func (c *settings) function(s *lookup.Spec) {
 	list := func(v []string) bool { return v != nil }
 	type config = projectconfig.FunctionConfig
 
+	if !s.Graph() { // Cactus itself runs a workflow without code: it has no instance
+		c.instance(s, text)
+	}
+	inherited := s.Cache == ""
+	if s.Workflow == nil {
+		pick(c, s, "cache", &s.Cache, text(s.Cache), func(f config) (string, bool) { return f.Cache, text(f.Cache) })
+		pick(c, s, "vary", &s.Vary, list(s.Vary), func(f config) ([]string, bool) { return f.Vary, list(f.Vary) })
+	}
+	pick(c, s, "visibility", &s.Visibility, list(s.Visibility), func(f config) ([]string, bool) { return f.Visibility, list(f.Visibility) })
+	pick(c, s, "scopes", &s.Scopes, list(s.Scopes), func(f config) ([]string, bool) { return f.Scopes, list(f.Scopes) })
+	c.finish(s, inherited)
+}
+
+func (c *settings) instance(s *lookup.Spec, text func(string) bool) {
+	type config = projectconfig.FunctionConfig
 	pick(c, s, "network", &s.Network, text(s.Network), func(f config) (string, bool) { return f.Network, text(f.Network) })
 	pick(c, s, "isolation", &s.Isolation, text(s.Isolation), func(f config) (string, bool) { return f.Isolation, text(f.Isolation) })
 	pick(c, s, "optimize", &s.Optimize, text(s.Optimize), func(f config) (string, bool) { return f.Optimize, text(f.Optimize) })
@@ -78,12 +93,10 @@ func (c *settings) function(s *lookup.Spec) {
 		}
 		return *f.Warm, true
 	})
-	inherited := s.Cache == ""
-	pick(c, s, "cache", &s.Cache, text(s.Cache), func(f config) (string, bool) { return f.Cache, text(f.Cache) })
-	pick(c, s, "vary", &s.Vary, list(s.Vary), func(f config) ([]string, bool) { return f.Vary, list(f.Vary) })
-	pick(c, s, "visibility", &s.Visibility, list(s.Visibility), func(f config) ([]string, bool) { return f.Visibility, list(f.Visibility) })
-	pick(c, s, "scopes", &s.Scopes, list(s.Scopes), func(f config) ([]string, bool) { return f.Scopes, list(f.Scopes) })
+}
 
+// finish checks what the code and cactus.yaml say together.
+func (c *settings) finish(s *lookup.Spec, inherited bool) {
 	if err := c.attributes(s); err != nil {
 		c.report(lookup.SeverityError, "CFG133", "%s: %v", s.Name, err)
 	}
