@@ -17,6 +17,7 @@ The chart's defaults give a platform that works, not one that is hardened.
 - [ ] **Handle OpenBao's keys**, see below.
 - [ ] **Back up** Postgres, SeaweedFS and OpenBao, and [try a restore](upgrades-and-backups.md#back-up).
 - [ ] **Give people their own tokens** and roles, and keep the admin token for emergencies.
+- [ ] **Give functions a domain** that is not that of the API: see [Addresses](../build/addresses.md).
 - [ ] **Review public functions.** `public` is the default. `GET /api/v1/functions` lists what exists.
 
 ## The builder
@@ -59,6 +60,7 @@ name it in `credentials.existingSecret`:
 | `postgres-password`, `store-password` | |
 | `s3-access-key`, `s3-secret-key` | |
 | `clickhouse-password` | only with `clickhouse.enabled` |
+| `scheduler-token` | 24 or more; only with `scheduler.enabled` |
 
 To replace `pass-key` without refusing calls in progress, put the old one in `pass-key-previous` and restart the API.
 

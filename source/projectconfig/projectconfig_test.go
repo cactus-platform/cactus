@@ -34,8 +34,9 @@ func TestParseAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ds := c.Validate("cactus.yaml"); len(ds) != 0 {
-		t.Fatalf("unexpected diagnostics: %+v", ds)
+	ds := c.Validate("cactus.yaml")
+	if len(ds) != 2 || ds[0].Code != "CFG114" || ds[0].Severity != "warning" || ds[1].Code != "CFG114" {
+		t.Fatalf("only routing and domain have no effect: %+v", ds)
 	}
 	if c.Env["prod"]["LOG_LEVEL"].Literal != "info" || c.Env["prod"]["LOG_LEVEL"].IsRef() {
 		t.Fatal("literal env not parsed")

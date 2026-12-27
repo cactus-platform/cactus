@@ -138,5 +138,136 @@
     ],
     "resources": {},
     "stateful": true
+  },
+  {
+    "name": "admin.remove",
+    "controller": "admin",
+    "prefix": "manage",
+    "network": "cactus",
+    "visibility": [
+      "private"
+    ],
+    "args": [
+      {
+        "name": "id",
+        "type": "string",
+        "required": true
+      }
+    ],
+    "entries": [
+      {
+        "kind": "http",
+        "params": {
+          "method": "DELETE",
+          "path": "/{id}"
+        }
+      }
+    ],
+    "resources": {
+      "memory": "256Mi"
+    },
+    "warm": 1,
+    "warm_declared": true,
+    "retries": 2,
+    "on_error": [
+      {
+        "kind": "queue",
+        "params": {
+          "name": "alerts"
+        }
+      }
+    ],
+    "inherited": [
+      "retries",
+      "on_error"
+    ],
+    "description": "Removes someone.",
+    "attributes": {
+      "owner": {
+        "team": "core"
+      },
+      "kind": "admin"
+    }
+  },
+  {
+    "name": "admin.clean",
+    "controller": "admin",
+    "prefix": "manage",
+    "network": "cactus",
+    "visibility": [
+      "private"
+    ],
+    "args": [],
+    "entries": [
+      {
+        "kind": "cron",
+        "params": {
+          "schedule": "0 3 * * *",
+          "timezone": "Europe/Paris"
+        }
+      },
+      {
+        "kind": "cron",
+        "params": {
+          "schedule": "@daily"
+        }
+      },
+      {
+        "kind": "queue",
+        "params": {
+          "name": "clean"
+        }
+      },
+      {
+        "kind": "webhook",
+        "params": {
+          "provider": "github",
+          "secret": "CLEAN_SECRET",
+          "path": "/"
+        }
+      }
+    ],
+    "resources": {
+      "memory": "64Mi"
+    },
+    "warm_declared": true,
+    "retries": 0,
+    "on_success": [
+      {
+        "kind": "function",
+        "params": {
+          "name": "create"
+        }
+      }
+    ],
+    "on_error": [],
+    "attributes": {
+      "owner": {
+        "team": "core"
+      }
+    }
+  },
+  {
+    "name": "buy",
+    "args": [
+      {
+        "name": "id",
+        "type": "string",
+        "required": true
+      }
+    ],
+    "entries": [
+      {
+        "kind": "http",
+        "params": {
+          "method": "POST",
+          "path": "/"
+        }
+      }
+    ],
+    "resources": {},
+    "workflow": {
+      "code": true
+    }
   }
 ]

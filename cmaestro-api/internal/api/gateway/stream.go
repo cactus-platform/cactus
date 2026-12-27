@@ -17,6 +17,7 @@ type stream struct {
 	w          http.ResponseWriter
 	out        *http.ResponseController
 	invocation string
+	own        bool                 // the host is only for functions
 	beat       func() time.Duration // how often to write when the function does not
 
 	mu     sync.Mutex
@@ -35,7 +36,7 @@ func (s *stream) Open(ctx context.Context, status int, header map[string][]strin
 		return errors.New("gateway: the function returned an invalid status")
 	}
 	h := s.w.Header()
-	setHeader(h, header)
+	setHeader(h, header, s.own)
 	s.events = strings.HasPrefix(strings.ToLower(h.Get("Content-Type")), "text/event-stream")
 	if s.events && h.Get("Cache-Control") == "" {
 		h.Set("Cache-Control", "no-cache")

@@ -33,7 +33,7 @@ const (
 
 // Processor is implemented by pipeline.Pipeline.
 type Processor interface {
-	Process(ctx context.Context, project crn.CRN, name string, src change.Source) (pipeline.Outcome, error)
+	Process(ctx context.Context, project crn.CRN, name string, src change.Source, opts ...pipeline.Option) (pipeline.Outcome, error)
 }
 
 // Publisher is implemented by catalog.Catalog.
@@ -86,6 +86,8 @@ type Target struct {
 	Commit string
 	Dirty  bool // the directory had changes that are not in Commit
 	By     string
+	// Rebuild builds every image again, also of functions that did not change.
+	Rebuild bool
 
 	// Notify, when set, receives the progress of the run (commit statuses). The
 	// description is short and never contains secret values.
@@ -238,7 +240,11 @@ func (r *Runner) run(repository *models.Repository, src change.Source, srcErr er
 		fail(problem, problem)
 		return
 	}
-	out, err := r.Processor.Process(ctx, ProjectCRN(repository.ID), repository.Name, src)
+	var opts []pipeline.Option
+	if target.Rebuild {
+		opts = append(opts, pipeline.Rebuild())
+	}
+	out, err := r.Processor.Process(ctx, ProjectCRN(repository.ID), repository.Name, src, opts...)
 	rec.Diagnostics = out.Diagnostics
 	for _, d := range out.Diagnostics {
 		log.Printf("ingest %s: %s", repository.ID, d)
@@ -353,7 +359,31 @@ func (r *Runner) publish(ctx context.Context, repository *models.Repository, out
 		rec.Settings, rec.Stages = out.Config.SettingValues(), out.Config.Stages
 	}
 	defer r.lock(repository.ID, alias)()
+	r.compare(ctx, project, out, rel, rec)
 	return r.serve(ctx, rec, rel, target.TTL)
+}
+
+// compare notes which functions differ from what the alias serves until now. The
+// others keep their version, and with it their warm instances.
+func (r *Runner) compare(ctx context.Context, project crn.CRN, out pipeline.Outcome, rel catalog.Release, rec *deployments.Deployment) {
+	before := map[crn.CRN]bool{}
+	if c, ok := r.Catalog.(interface {
+		Resolve(ctx context.Context, project crn.CRN, name string) (catalog.Release, error)
+	}); ok {
+		if old, err := c.Resolve(ctx, project, rec.Alias); err == nil { // else this is the first one
+			for _, v := range old.Versions {
+				before[v] = true
+			}
+		}
+	}
+	rec.Changed, rec.Unchanged = nil, nil
+	for i, v := range rel.Versions { // in the order of the builds
+		if name := out.Functions[i].Spec.Name; before[v] {
+			rec.Unchanged = append(rec.Unchanged, name)
+		} else {
+			rec.Changed = append(rec.Changed, name)
+		}
+	}
 }
 
 // serve makes the alias of a deployment serve its release, with everything that

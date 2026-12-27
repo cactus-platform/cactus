@@ -23,6 +23,10 @@ func NewRouter(app *bootstrap.App) *chi.Mux {
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 
+	functions := &gateway.Handler{Invoker: app.Services.Invoker, Guard: app.Services.Guard, ProjectID: app.Services.ProjectID, Sockets: app.Services.Sockets,
+		Runs: app.Services.Runs, Addresses: app.Services.Addresses}
+	r.Use(functions.Hosts) // hosts that are only for functions, before any route of Cactus
+
 	// API docs
 	r.Get("/openapi.json", docs.JSON(r))
 	r.Get("/docs", docs.UI)
@@ -34,8 +38,11 @@ func NewRouter(app *bootstrap.App) *chi.Mux {
 		})
 	})
 
-	// function invocations: /run/{project}/{alias}/..., and by name at /call
-	(&gateway.Handler{Invoker: app.Services.Invoker, Guard: app.Services.Guard, ProjectID: app.Services.ProjectID, Sockets: app.Services.Sockets}).Register(r)
+	// function invocations: /run/{project}/{alias}/... and /a/{project}/{alias}/..., and by name at /call
+	functions.Register(r)
+
+	// what the scheduler asks
+	app.Services.Runs.Register(r)
 
 	// healthcheck
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {

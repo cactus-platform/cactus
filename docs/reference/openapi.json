@@ -1078,10 +1078,16 @@
                       "platform.cactus.deployment.environment": {
                         "type": "string"
                       },
+                      "platform.cactus.deployment.rebuild": {
+                        "type": "string"
+                      },
                       "platform.cactus.deployment.ref": {
                         "type": "string"
                       },
                       "platform.cactus.repository.id": {
+                        "type": "string"
+                      },
+                      "platform.cactus.repository.manifest": {
                         "type": "string"
                       },
                       "platform.cactus.repository.source": {
@@ -1296,6 +1302,165 @@
         }
       }
     },
+    "/api/v1/repositories/{id}/domains": {
+      "get": {
+        "operationId": "ListDomains",
+        "summary": "List the domains of a project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Domains"
+          },
+          "400": {
+            "description": "Not a domain"
+          },
+          "404": {
+            "description": "No such project or domain"
+          },
+          "409": {
+            "description": "Another project has the domain, or the DNS record is not there yet"
+          }
+        }
+      },
+      "post": {
+        "operationId": "AddDomain",
+        "summary": "Let a domain lead to an environment, once its DNS shows whose it is; only an administrator may trust it without",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "environment": {
+                    "type": "string"
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "trust": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "host",
+                  "environment"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The domain, and the DNS record it needs"
+          },
+          "400": {
+            "description": "Not a domain"
+          },
+          "404": {
+            "description": "No such project or domain"
+          },
+          "409": {
+            "description": "Another project has the domain, or the DNS record is not there yet"
+          }
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/domains/{host}": {
+      "delete": {
+        "operationId": "RemoveDomain",
+        "summary": "Take a domain from a project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed"
+          },
+          "400": {
+            "description": "Not a domain"
+          },
+          "404": {
+            "description": "No such project or domain"
+          },
+          "409": {
+            "description": "Another project has the domain, or the DNS record is not there yet"
+          }
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/domains/{host}/verify": {
+      "post": {
+        "operationId": "VerifyDomain",
+        "summary": "Read the DNS record of a domain, and open the domain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The domain"
+          },
+          "400": {
+            "description": "Not a domain"
+          },
+          "404": {
+            "description": "No such project or domain"
+          },
+          "409": {
+            "description": "Another project has the domain, or the DNS record is not there yet"
+          }
+        }
+      }
+    },
     "/api/v1/repositories/{id}/environments": {
       "get": {
         "operationId": "ListEnvironments",
@@ -1465,6 +1630,54 @@
         }
       }
     },
+    "/api/v1/repositories/{id}/missing-files": {
+      "post": {
+        "operationId": "FindMissingFiles",
+        "summary": "Ask which files an upload has to contain, because the project never had them",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "environment": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "files"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The paths of the missing files"
+          },
+          "400": {
+            "description": "Invalid manifest"
+          },
+          "404": {
+            "description": "Repository not found"
+          }
+        }
+      }
+    },
     "/api/v1/roles": {
       "get": {
         "operationId": "ListRoles",
@@ -1547,6 +1760,278 @@
           },
           "403": {
             "description": "Not allowed"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{project}": {
+      "get": {
+        "operationId": "ListRuns",
+        "summary": "List the runs of a project, the newest first, without their data",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "description": "only of this environment",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "function",
+            "in": "query",
+            "required": false,
+            "description": "only of this function",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "waiting, running, succeeded, failed or canceled",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "id of a run: only older ones",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "50 by default, 500 at most",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Runs"
+          },
+          "503": {
+            "description": "No scheduler answers"
+          }
+        }
+      },
+      "post": {
+        "operationId": "StartRun",
+        "summary": "Run a function now or later, without waiting for it",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "delay": {
+                    "type": "string"
+                  },
+                  "environment": {
+                    "type": "string"
+                  },
+                  "function": {
+                    "type": "string"
+                  },
+                  "input": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "environment",
+                  "function"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The id of the run"
+          },
+          "404": {
+            "description": "No such function"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{project}/{id}": {
+      "get": {
+        "operationId": "GetRun",
+        "summary": "Get a run with its input, result and attempts",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run"
+          },
+          "404": {
+            "description": "No such run"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{project}/{id}/cancel": {
+      "post": {
+        "operationId": "CancelRun",
+        "summary": "Cancel a run; one that is running is stopped",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Canceled, or about to be"
+          },
+          "404": {
+            "description": "No such run"
+          },
+          "409": {
+            "description": "It is over"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{project}/{id}/events/{event}": {
+      "post": {
+        "operationId": "SendEvent",
+        "summary": "Send an event to a workflow, which waits for it or will",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "event",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Kept"
+          },
+          "404": {
+            "description": "No such run"
+          },
+          "409": {
+            "description": "It is over, or no workflow"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{project}/{id}/restart": {
+      "post": {
+        "operationId": "RestartRun",
+        "summary": "Begin a run that is over again, with the same input",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The id of the new run"
+          },
+          "404": {
+            "description": "No such run"
+          },
+          "409": {
+            "description": "It is not over"
           }
         }
       }
@@ -2426,6 +2911,96 @@
           },
           "404": {
             "description": "No such function, or you may not call it"
+          }
+        }
+      }
+    },
+    "/runs": {
+      "post": {
+        "operationId": "Enqueue",
+        "summary": "Put work in a queue, for a function of the same environment",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "delay": {
+                    "type": "number"
+                  },
+                  "input": {
+                    "type": "object"
+                  },
+                  "queue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "queue"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The id of the run"
+          },
+          "404": {
+            "description": "No function of the environment takes this queue"
+          },
+          "409": {
+            "description": "Too many runs led to one another"
+          },
+          "503": {
+            "description": "No scheduler answers"
+          }
+        }
+      }
+    },
+    "/runs/{id}/events/{event}": {
+      "post": {
+        "operationId": "SendEventFromFunction",
+        "summary": "Send an event to a workflow of the same environment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "event",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Kept"
+          },
+          "404": {
+            "description": "The environment has no such run"
+          },
+          "409": {
+            "description": "It is over, or no workflow"
+          },
+          "503": {
+            "description": "No scheduler answers"
           }
         }
       }

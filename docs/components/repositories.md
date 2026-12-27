@@ -11,7 +11,7 @@ description: The repositories around Cactus, and what is ready.
 | [saguaro](https://github.com/cactus-platform/saguaro) | the Go SDK of the API and the CLI | in use; a terminal and a web interface are planned |
 | [cactuskit](https://github.com/qerdinger/cactuskit) | libraries for Python, Node.js and Go, their guides, and the contract they share | in use |
 | [mcpizer](https://github.com/cactus-platform/mcpizer) | offers functions, and Cactus itself, to assistants through MCP | in use, installed as an ordinary project |
-| [cmaestro-scheduler](https://github.com/cactus-platform/cmaestro-scheduler) | would run functions from events | early: it starts and connects, nothing more |
+| [cmaestro-scheduler](https://github.com/cactus-platform/cmaestro-scheduler) | decides when schedules, queues and retries run | optional, started next to the API |
 
 ## Which one to change
 

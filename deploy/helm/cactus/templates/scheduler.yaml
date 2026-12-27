@@ -1,0 +1,114 @@
+{{- if .Values.scheduler.enabled }}
+{{- $fn := include "cactus.fullname" . }}
+{{- $cred := include "cactus.credentials" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-scheduler
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "scheduler") | nindent 4 }}
+spec:
+  selector:
+    {{- include "cactus.selector" (dict "root" . "component" "scheduler") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+---
+# It holds the inputs and results of runs: only the API may ask for them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fn }}-scheduler
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "scheduler") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "scheduler") | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              cactus.dev/scheduler-client: "true"
+      ports:
+        - port: 8081
+          protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-scheduler
+  labels:
+    {{- include "cactus.labels" (dict "root" . "component" "scheduler") | nindent 4 }}
+spec:
+  replicas: {{ .Values.scheduler.replicas }}
+  selector:
+    matchLabels:
+      {{- include "cactus.selector" (dict "root" . "component" "scheduler") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cactus.selector" (dict "root" . "component" "scheduler") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false # it starts nothing itself
+      {{- with .Values.scheduler.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: scheduler
+          image: "{{ .Values.scheduler.image.repository }}:{{ .Values.scheduler.image.tag }}"
+          imagePullPolicy: {{ .Values.scheduler.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8081
+          env:
+            - name: PORT
+              value: "8081"
+            - name: CMAESTRO_API_URL
+              value: "http://{{ $fn }}-api:{{ .Values.service.port }}"
+            - name: CMAESTRO_SCHEDULER_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ $cred }}, key: scheduler-token }
+            - name: SCHEDULER_WORKERS
+              value: {{ .Values.scheduler.workers | quote }}
+            - name: SCHEDULER_PER_PROJECT
+              value: {{ .Values.scheduler.perProject | quote }}
+            - name: SCHEDULER_KEEP
+              value: {{ .Values.scheduler.keep | quote }}
+            - name: CMAESTRO_SQL_ENDPOINT
+              value: {{ include "cactus.sql.host" . | quote }}
+            - name: CMAESTRO_SQL_PORT
+              value: {{ include "cactus.sql.port" . | quote }}
+            - name: CMAESTRO_SQL_DATABASE
+              value: {{ .Values.postgres.database | quote }}
+            - name: CMAESTRO_SQL_USER
+              value: {{ .Values.postgres.user | quote }}
+            - name: CMAESTRO_SQL_PASSWD
+              valueFrom:
+                {{- if .Values.postgres.enabled }}
+                secretKeyRef: { name: {{ $cred }}, key: postgres-password }
+                {{- else }}
+                secretKeyRef:
+                  name: {{ required "postgres.external.existingSecret is required when postgres.enabled=false" .Values.postgres.external.existingSecret }}
+                  key: {{ .Values.postgres.external.passwordKey }}
+                {{- end }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.scheduler.resources | nindent 12 }}
+{{- end }}

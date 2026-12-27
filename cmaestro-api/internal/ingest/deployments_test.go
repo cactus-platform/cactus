@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,7 @@ type builder struct {
 	block chan struct{}
 }
 
-func (b *builder) Process(ctx context.Context, _ crn.CRN, _ string, src change.Source) (pipeline.Outcome, error) {
+func (b *builder) Process(ctx context.Context, _ crn.CRN, _ string, src change.Source, _ ...pipeline.Option) (pipeline.Outcome, error) {
 	if b.block != nil {
 		<-b.block
 	}
@@ -122,8 +123,11 @@ func TestDeploymentsKeepWhyTheyFailed(t *testing.T) {
 	if len(s.set) != 0 {
 		t.Fatal("dev changed the settings of the project")
 	}
+	if !slices.Equal(d.Changed, []string{"f"}) || d.Unchanged != nil {
+		t.Fatalf("the first deployment: %v %v", d.Changed, d.Unchanged)
+	}
 	// The same content from another commit is another deployment.
-	if d = s.deploy(stagedConfig, Target{Env: "dev", Commit: "def"}); d.Commit != "def" || d.Number != 2 {
+	if d = s.deploy(stagedConfig, Target{Env: "dev", Commit: "def"}); d.Commit != "def" || d.Number != 2 || d.Changed != nil || !slices.Equal(d.Unchanged, []string{"f"}) {
 		t.Fatalf("%+v", d)
 	}
 

@@ -29,6 +29,7 @@ spec:
         cactus.dev/platform-client: "true"
         cactus.dev/store-client: "true"
         cactus.dev/clickhouse-client: "true"
+        cactus.dev/scheduler-client: "true"
     spec:
       serviceAccountName: {{ $fn }}-api
       {{- with .Values.api.imagePullSecrets }}
@@ -109,6 +110,13 @@ spec:
               valueFrom:
                 secretKeyRef: { name: {{ .Values.store.external.existingSecret }}, key: {{ .Values.store.external.passwordKey }} }
             {{- end }}
+            {{- if .Values.scheduler.enabled }}
+            - name: CMAESTRO_SCHEDULER_URL
+              value: "http://{{ $fn }}-scheduler:8081"
+            - name: CMAESTRO_SCHEDULER_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ $cred }}, key: scheduler-token }
+            {{- end }}
             {{- with include "cactus.clickhouse.url" . }}
             - name: CMAESTRO_CLICKHOUSE_URL
               value: {{ . | quote }}
@@ -164,6 +172,10 @@ spec:
             {{- end }}
             {{- with include "cactus.publicUrl" . }}
             - name: CMAESTRO_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.functionsDomain }}
+            - name: CMAESTRO_FUNCTIONS_DOMAIN
               value: {{ . | quote }}
             {{- end }}
             {{- with .Values.api.extraEnv }}
@@ -233,6 +245,18 @@ spec:
       {{- with .Values.ingress.tls.secretName }}
       secretName: {{ . }}
       {{- end }}
+    {{- with .Values.functionsDomain }}
+    - hosts: [{{ printf "*.%s" . | quote }}]
+      {{- with $.Values.ingress.functionsTlsSecretName }}
+      secretName: {{ . }}
+      {{- end }}
+    {{- end }}
+    {{- range .Values.ingress.domains }}
+    - hosts: [{{ .host | quote }}]
+      {{- with .secretName }}
+      secretName: {{ . }}
+      {{- end }}
+    {{- end }}
   {{- end }}
   rules:
     - {{- with .Values.ingress.host }}
@@ -247,4 +271,28 @@ spec:
                 name: {{ $fn }}-api
                 port:
                   name: http
+    {{- with .Values.functionsDomain }}
+    - host: {{ printf "*.%s" . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fn }}-api
+                port:
+                  name: http
+    {{- end }}
+    {{- range .Values.ingress.domains }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fn }}-api
+                port:
+                  name: http
+    {{- end }}
 {{- end }}

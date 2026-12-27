@@ -212,6 +212,8 @@ if it does not contain "cactus"). Selector labels are `app.kubernetes.io/{name,i
 | `service.type` / `.port` / `.annotations` | `ClusterIP` / `80` | how the API Service is exposed |
 | `ingress.enabled` / `.className` / `.host` / `.tls.*` | `false` | Ingress; empty host matches any host |
 | `publicUrl` | `""` | `CMAESTRO_PUBLIC_URL`; defaults to `https://<ingress.host>` |
+| `functionsDomain`, `ingress.functionsTlsSecretName` | `""` | `CMAESTRO_FUNCTIONS_DOMAIN`, and a rule for every name below it |
+| `ingress.domains` | `[]` | hosts of projects that the ingress lets through |
 | `credentials.existingSecret` | `""` | bring your own credentials Secret |
 | `persistence.storageClass` | `""` | cluster default |
 | `<service>.enabled` | `true` | `false` to use `<service>.external` instead |

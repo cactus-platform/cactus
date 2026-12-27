@@ -160,6 +160,11 @@ type shimRun struct {
 
 func runShim(t *testing.T, pythonPath, target string, events ...string) shimRun {
 	t.Helper()
+	return runModule(t, chainModule, pythonPath, target, events...)
+}
+
+func runModule(t *testing.T, module, pythonPath, target string, events ...string) shimRun {
+	t.Helper()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available")
 	}
@@ -167,7 +172,7 @@ func runShim(t *testing.T, pythonPath, target string, events ...string) shimRun 
 	if err := os.WriteFile(filepath.Join(dir, "shim.py"), shim, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "app.py"), []byte(chainModule), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "app.py"), []byte(module), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("python3", "shim.py")
@@ -254,6 +259,80 @@ func TestChain(t *testing.T) {
 				t.Errorf("error leaked: %v", res)
 			}
 		})
+	}
+}
+
+const classModule = `
+from cactuskit import cactuize
+
+def has_key(request):
+    return request.headers.get("x-key") == "k"
+
+@cactuize(prefix="admin", auth=has_key)
+class Admin:
+    @cactuize()
+    def inherits(self):
+        print("handler ran"); return {"ok": True}
+
+    @cactuize(auth=lambda: True)
+    def own(self):
+        return {"ok": True}
+`
+
+// The check of a class runs for the methods that have none.
+func TestAuthOfClass(t *testing.T) {
+	kit := kitPath(t)
+	if b, err := os.ReadFile(filepath.Join(kit, "cactuskit", "declare.py")); err != nil || !strings.Contains(string(b), "_cactus_auth") {
+		t.Skip("needs a cactuskit whose classes have an auth")
+	}
+	const get = `{"id":"1","payload":{}}`
+	run := runModule(t, classModule, kit, "Admin.inherits", get, `{"id":"2","payload":{},"headers":{"x-key":"k"}}`)
+	if len(run.Results) != 2 || run.Results[0]["status"] != 401.0 || run.Results[1]["status"] != 200.0 {
+		t.Fatalf("%+v", run)
+	}
+	if n := strings.Count(run.Logs, "handler ran"); n != 1 {
+		t.Errorf("the handler ran %d times", n)
+	}
+	if run := runModule(t, classModule, kit, "Admin.own", get); len(run.Results) != 1 || run.Results[0]["status"] != 200.0 {
+		t.Errorf("its own check wins: %+v", run)
+	}
+}
+
+const runsModule = `
+from cactuskit import cactuize, cron, current_run, queue
+
+@cactuize(prefix="jobs", auth=lambda: False)
+class Jobs:
+    @cactuize(triggers=[queue("mail")])
+    async def send(self, to: str, copy: str = ""):
+        run = current_run()
+        return {"to": to, "run": run and [run.id, run.attempt, run.queue]}
+
+    @cactuize(triggers=[cron("@daily")])
+    def clean(self):
+        yield "a"
+        yield current_run().scheduled_at.hour
+`
+
+// A Run is no request: its function is called without the check of the class.
+func TestRuns(t *testing.T) {
+	kit := kitPath(t)
+	if _, err := os.Stat(filepath.Join(kit, "cactuskit", "runs.py")); err != nil {
+		t.Skip("needs a cactuskit with Runs")
+	}
+	run := runModule(t, runsModule, kit, "Jobs.send",
+		`{"id":"1","entry":"queue","payload":{"to":"ada","other":1},"run":{"id":"r1","attempt":2,"queue":"mail"}}`,
+		`{"id":"2","entry":"queue","payload":{}}`,
+		`{"id":"3","entry":"http","payload":{"to":"ada"}}`)
+	if len(run.Results) != 3 || sprint(run.Results[0]["payload"]) != `{"run":["r1",2,"mail"],"to":"ada"}` {
+		t.Fatalf("%+v", run)
+	}
+	if run.Results[1]["status"] != 400.0 || run.Results[2]["status"] != 401.0 {
+		t.Errorf("a missing argument, and a request that the check refuses: %+v", run.Results)
+	}
+	run = runModule(t, runsModule, kit, "Jobs.clean", `{"id":"1","entry":"cron","payload":{},"run":{"id":"r1","attempt":1,"scheduled_at":"2026-06-01T03:00:00Z"}}`)
+	if len(run.Results) != 1 || run.Results[0]["status"] != 200.0 {
+		t.Fatalf("%+v", run)
 	}
 }
 

@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      # The tests of the Python shim need the library, and are skipped without it.
+      # The tests of the Python and Go shims need the library, and are skipped without it.
       - uses: actions/checkout@v4
         with:
           repository: qerdinger/cactuskit
@@ -43,3 +43,4 @@ jobs:
         working-directory: ${{ matrix.module }}
         env:
           CACTUSKIT_PYTHON: ${{ github.workspace }}/.cactuskit/python
+          CACTUSKIT_GO: ${{ github.workspace }}/.cactuskit/go

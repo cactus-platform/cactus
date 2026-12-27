@@ -42,9 +42,6 @@ func Merge(base, over FunctionConfig) FunctionConfig {
 	if over.Precedence != "" {
 		out.Precedence = over.Precedence
 	}
-	if len(over.Exits.OnError) > 0 {
-		out.Exits.OnError = over.Exits.OnError
-	}
 	return out
 }
 

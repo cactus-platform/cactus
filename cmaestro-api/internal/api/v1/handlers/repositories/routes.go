@@ -11,7 +11,6 @@ import (
 	"cmaestro-api/internal/ingest"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"mime/multipart"
 	"net/http"
@@ -216,7 +215,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	artifact.CreatedAt = now
 	artifact.UpdatedAt = now
 
-	var archive bytes.Buffer
+	var archive []byte
 
 	_, err = request.WithMultipartFile(
 		r,
@@ -229,7 +228,12 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 			defer file.Close()
 
-			hasher := dbutil.NewHasherReader(io.TeeReader(file, &archive))
+			var err error
+			archive, err = complete(r.Context(), h.App.Services.Sources, repository.ID, r.FormValue(cfg.ManifestFieldName), file, cfg.MaxUploadSize)
+			if err != nil {
+				return nil, err
+			}
+			hasher := dbutil.NewHasherReader(bytes.NewReader(archive))
 			revision := uuid.NewString()
 
 			key := fmt.Sprintf(
@@ -241,7 +245,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			object, err := h.App.Connections.ArtifactStore.UploadZip(
 				r.Context(),
 				hasher,
-				header.Size,
+				int64(len(archive)),
 				key,
 			)
 
@@ -275,6 +279,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 
+	if refuse(w, err) {
+		return
+	}
 	if err != nil {
 		log.Printf(
 			"upload failed: %v",
@@ -335,9 +342,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	remember(r.Context(), h.App.Services.Sources, repository.ID, archive)
+
 	// The build runs in the background; clients follow it through the ingest status.
 	answer := createResponse{Status: models.IngestStatusPending, Repository: repository}
-	if id := h.App.Services.Ingestor.Start(repository, archive.Bytes(), target); id != uuid.Nil {
+	if id := h.App.Services.Ingestor.Start(repository, archive, target); id != uuid.Nil {
 		answer.Deployment = &id
 	}
 	response.Created(w, answer)
@@ -357,7 +366,8 @@ func uploadTarget(r *http.Request, cfg *repositoriesConfig.Config) (ingest.Targe
 	plain := func(s string) bool {
 		return len(s) <= 255 && utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
 	}
-	switch dirty := r.FormValue(cfg.DirtyFieldName); {
+	dirty, rebuild := r.FormValue(cfg.DirtyFieldName), r.FormValue(cfg.RebuildFieldName)
+	switch {
 	case t.Commit != "" && !commitID.MatchString(t.Commit):
 		return t, errors.New("the commit must be a full commit id")
 	case !plain(t.Ref):
@@ -366,8 +376,10 @@ func uploadTarget(r *http.Request, cfg *repositoriesConfig.Config) (ingest.Targe
 		return t, errors.New("the environment is not valid")
 	case dirty != "" && dirty != "true" && dirty != "false":
 		return t, errors.New("dirty must be true or false")
+	case rebuild != "" && rebuild != "true" && rebuild != "false":
+		return t, errors.New("rebuild must be true or false")
 	default:
-		t.Dirty = dirty == "true"
+		t.Dirty, t.Rebuild = dirty == "true", rebuild == "true"
 	}
 	return t, nil
 }

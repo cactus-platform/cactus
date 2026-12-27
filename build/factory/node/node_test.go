@@ -133,7 +133,7 @@ func project(t *testing.T, source string) func(t *testing.T, function string) *e
 
 func TestShimSuite(t *testing.T) {
 	shimtest.Run(t, project(t, `
-import { cactuize, cactus, events as eventsOf } from "cactuskit";
+import { cactuize, cactus, cron, events as eventsOf, queue, step } from "cactuskit";
 
 export const events = cactuize({ raw: true }, () => eventsOf(["one", "é"]));
 export const broken = cactuize({ raw: true }, () => eventsOf((async function* () {
@@ -167,6 +167,13 @@ export const hold = cactuize({ websocket: true, stateful: true }, async (socket)
   console.log("the end", socket.closed);
 });
 
+export const job = cactuize({ triggers: [queue("mail"), cron("@daily")] }, ({ name = "" }: { name?: string }, { run }) =>
+  [name, run?.id ?? "", run?.attempt ?? 0, run?.queue ?? "", run?.scheduledAt?.getUTCFullYear() ?? 0]);
+export const flow = cactuize({ workflow: true }, async ({ name }: { name: string }) => {
+  const payment = await step.call("charge", { id: name }, { retries: 3 });
+  await step.sleep("1h");
+  return payment.id;
+});
 export const greet = cactuize({}, ({ name }: { name: string }) => ({ hello: name }));
 export const created = cactuize({}, async () => Response.json({ ok: true }, { status: 201 }));
 export const boom = cactuize({}, () => { throw new Error("secret detail"); });
@@ -209,6 +216,10 @@ export const silent = cactuize({ middlewares: [((_r, next) => { next(_r); }) as 
 export const replaced = cactuize(
   { middlewares: [(r, next) => next(new Request(r, { method: "POST", body: JSON.stringify({ a: 2 }) }))] },
   ({ a }: { a: number }, ctx) => ({ a, seen: ctx.request.method }));
+export const Admin = cactuize({ auth: async (r) => has(r, "x-key"), middlewares: [outer] }, {
+  list: cactuize({}, () => ["ada"]),
+  open: cactuize({ auth: () => true, middlewares: [guard] }, () => "in"),
+});
 export const input = cactuize({}, async (fields, ctx) => [fields, ctx.params, ctx.request.method, await ctx.request.text()]);
 export const nothing = cactuize({}, () => {});
 export const text = cactuize({}, () => new Response("hi", { headers: { "content-type": "text/plain" } }));
@@ -254,6 +265,12 @@ func TestCalls(t *testing.T) {
 		{"group", `{"id":"1","headers":{"x-no-quota":"1"}}`, 429, `"payload":{"status":429}`, "user done cactus-done"},
 		{"allowed", `{"id":"1","headers":{"x-key":"1"}}`, 200, `"payload":"in"`, ""},
 		{"allowed", `{"id":"1"}`, 401, `"error":"unauthorized"`, ""},
+		{"Admin.list", `{"id":"1"}`, 401, `"error":"unauthorized"`, ""},
+		{"Admin.list", `{"id":"1","headers":{"x-key":"1"}}`, 200, `"x-outer":["1"]`, "outer in outer out"},
+		{"Admin.open", `{"id":"1"}`, 403, `"x-outer":["1"]`, "outer in outer out"},
+		// Nobody sent a request, so nothing checks one.
+		{"Admin.list", `{"id":"1","entry":"function","payload":{},"run":{"id":"r"}}`, 200, `"payload":["ada"]`, ""},
+		{"url", `{"id":"1","entry":"function","payload":{},"run":{"id":"r"}}`, 500, "handler_error", "needs a request"},
 		{"badAuth", `{"id":"1"}`, 500, "handler_error", "auth must return"},
 		{"silent", `{"id":"1"}`, 500, "handler_error", "must return next(request)"},
 		{"replaced", `{"id":"1","payload":{"a":1}}`, 200, `"payload":{"a":2,"seen":"POST"}`, ""},
@@ -281,7 +298,7 @@ func TestCalls(t *testing.T) {
 		} else if tc.function == "group" && !strings.Contains(strings.Split(logs, "\x1f")[0], "user done") {
 			t.Errorf("group: work outlived the call: %q", logs)
 		}
-		if tc.function == "url" {
+		if tc.function == "url" && tc.status == 200 {
 			raw, _ := replies[0]["http"].(map[string]any)["body"].(string)
 			var body []byte
 			_ = json.Unmarshal([]byte(`"`+raw+`"`), &body)

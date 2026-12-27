@@ -13,6 +13,54 @@ What makes a piece of code a Function: a decorator in Python, a `cactuize` call 
 in Go.
 _Avoid_: annotation, registration
 
+**Trigger**:
+What starts a Function or a Workflow: a request, a Schedule, a message in a Queue, a Webhook.
+_Avoid_: entry, event source
+
+**Destination**:
+Where the result of a queued call goes: `on_success` and `on_error`.
+_Avoid_: exit, then, hook
+
+**Run**:
+One piece of work that a Schedule, a Queue or another Run started, with its input, attempts and result.
+_Avoid_: job, task, execution
+
+**Webhook**:
+A Trigger for what another service sends and signs.
+_Avoid_: callback, hook
+
+**Domain**:
+A host of a Project that leads to one of its Environments, once its DNS shows whose it is.
+_Avoid_: route, custom URL
+
+**Schedule**:
+A Trigger that starts a Function at set times.
+_Avoid_: timer, cron job
+
+**Queue**:
+A name in an environment that work is sent to, and that one Function takes it from.
+_Avoid_: topic, channel, stream
+
+**Workflow**:
+Several calls whose progress is saved. It is a graph, from a file or `chain()`, or a Function that decides while it runs.
+_Avoid_: pipeline, saga, orchestration
+
+**Step**:
+One call or wait of a Workflow. A call is a Run of its own.
+_Avoid_: task, node, activity
+
+**Event**:
+Data with a name that someone sends to the Run of a Workflow, for the Step that waits for it.
+_Avoid_: signal, message
+
+**Scheduler**:
+The program that keeps Runs and decides when each begins.
+_Avoid_: worker, dispatcher
+
+**Controller**:
+A class that groups Functions, and sets their prefix and defaults.
+_Avoid_: service, module, namespace
+
 **Handler**:
 The user's code inside a Declaration.
 _Avoid_: callback

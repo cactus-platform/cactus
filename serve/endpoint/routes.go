@@ -3,6 +3,7 @@ package endpoint
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -27,11 +28,16 @@ type Route struct {
 	mount    int // number of segments of the function's route prefix
 	Target   Target
 	Raw      bool // the function takes the raw request
+	// Webhook is set when the request starts a Run, once its signature is checked.
+	Webhook *lookup.Binding
 }
 
-// Table is an immutable route table for one release.
+// Table is what one release serves, and does not change: every function, whatever
+// starts it, and an index of those that requests reach.
 type Table struct {
-	routes []Route
+	functions []Target
+	names     map[string]int // of functions
+	routes    []Route
 }
 
 // Conflict is returned when two functions claim the same method and path shape.
@@ -44,18 +50,23 @@ func (c Conflict) Error() string {
 	return fmt.Sprintf("endpoint: %s %s is declared by both %s and %s", c.Method, c.Pattern, c.A, c.B)
 }
 
-// Compile builds the HTTP route table of a release. Routes are
+// Compile builds the table of a release. Routes are
 // /<controller prefix>/<entry path>; module-level functions use their name as
 // prefix. Conflicting routes are an error so a bad release never goes live.
 func Compile(targets []Target) (*Table, error) {
 	var routes []Route
 	shapes := map[string]string{}
-	for _, t := range targets {
+	names := map[string]int{}
+	for i, t := range targets {
+		names[t.Spec.Name] = i
 		for _, e := range t.Spec.Entries {
 			method := strings.ToUpper(e.Params["method"])
+			var hook *lookup.Binding
 			switch {
 			case e.Kind == EntryWebSocket:
 				method = MethodWebSocket
+			case e.Kind == EntryWebhook:
+				method, hook = "POST", &e
 			case e.Kind != EntryHTTP:
 				continue
 			case method == "":
@@ -79,26 +90,25 @@ func Compile(targets []Target) (*Table, error) {
 			shapes[key] = t.Spec.Name
 			routes = append(routes, Route{
 				Method: method, Pattern: pattern, segments: segments, Target: t,
-				Raw: e.Params[ParamRequest] == RequestRaw, mount: len(split(prefix)),
+				Raw: e.Params[ParamRequest] == RequestRaw, mount: len(split(prefix)), Webhook: hook,
 			})
 		}
 	}
 	// The most specific route wins, stable otherwise.
 	sort.SliceStable(routes, func(i, j int) bool { return moreSpecific(routes[i], routes[j]) })
-	return &Table{routes: routes}, nil
+	return &Table{functions: slices.Clone(targets), names: names, routes: routes}, nil
 }
 
-// Targets returns each function of the table once.
-func (t *Table) Targets() []Target {
-	seen := map[string]bool{}
-	var out []Target
-	for _, r := range t.routes {
-		if id := r.Target.Version.String(); !seen[id] {
-			seen[id] = true
-			out = append(out, r.Target)
-		}
+// Targets returns every function of the release, also those without a route.
+func (t *Table) Targets() []Target { return slices.Clone(t.functions) }
+
+// Target returns the function of a name, nil when the release has none.
+func (t *Table) Target(name string) *Target {
+	i, ok := t.names[name]
+	if !ok {
+		return nil
 	}
-	return out
+	return &t.functions[i]
 }
 
 // Routes returns the compiled routes, most specific first.

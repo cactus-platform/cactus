@@ -112,3 +112,21 @@ func TestEventAndResultJSON(t *testing.T) {
 		t.Fatal("Result.OK")
 	}
 }
+
+// A function that no request reaches is still part of the release.
+func TestFunctionsWithoutRoute(t *testing.T) {
+	nightly := Target{Spec: lookup.Spec{Name: "nightly", Entries: []lookup.Binding{{Kind: EntryCron, Params: map[string]string{"schedule": "0 3 * * *"}}}}}
+	table, err := Compile([]Target{anyTarget("item", "GET", "/"), nightly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(table.Targets()); n != 2 {
+		t.Errorf("%d functions, want 2", n)
+	}
+	if got := table.Target("nightly"); got == nil || got.Spec.Name != "nightly" {
+		t.Errorf("got %+v", got)
+	}
+	if table.Target("gone") != nil || table.Function("nightly") != nil || table.Match("GET", "/nightly").Route != nil {
+		t.Error("nothing else reaches it")
+	}
+}

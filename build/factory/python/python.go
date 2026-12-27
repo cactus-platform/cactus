@@ -18,7 +18,7 @@ import (
 var shim []byte
 
 // ShimVersion is part of every content hash, so shim changes rebuild images.
-const ShimVersion = "10"
+const ShimVersion = "12"
 
 // Shim returns the shim source, for providers that run functions without an image.
 func Shim() []byte { return append([]byte(nil), shim...) }
@@ -84,6 +84,9 @@ func (a Adapter) Render(in factory.Input) (factory.BuildContext, error) {
 			return nil
 		}
 		rel := strings.TrimPrefix(strings.TrimPrefix(p, root), "/")
+		if in.Omit[rel] {
+			return nil
+		}
 		data, err := fs.ReadFile(in.Source, p)
 		if err != nil {
 			return err

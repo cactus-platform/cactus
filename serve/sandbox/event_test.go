@@ -19,6 +19,7 @@ func TestTheShimReceivesTheWholeEvent(t *testing.T) {
 	ev := endpoint.Event{
 		ID: "1", Payload: json.RawMessage(`{"a":1}`), Headers: map[string]string{"h": "v"}, Params: map[string]string{"p": "q"},
 		Identity: "cactp_x", Debug: true, HTTP: &endpoint.HTTPRequest{Method: "GET", Path: "/"},
+		Entry: "queue", Run: &endpoint.Run{ID: "r"},
 	}
 	res, err := inst.Invoke(context.Background(), ev)
 	if err != nil {
@@ -28,7 +29,7 @@ func TestTheShimReceivesTheWholeEvent(t *testing.T) {
 	if err := json.Unmarshal(res.Payload, &got); err != nil {
 		t.Fatalf("%s: %v", res.Payload, err)
 	}
-	for _, field := range []string{"id", "payload", "headers", "params", "identity", "debug", "http"} {
+	for _, field := range []string{"id", "payload", "headers", "params", "identity", "debug", "http", "entry", "run"} {
 		if len(got[field]) == 0 {
 			t.Errorf("%s does not reach the shim: %s", field, res.Payload)
 		}

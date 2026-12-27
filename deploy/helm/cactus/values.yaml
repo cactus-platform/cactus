@@ -11,9 +11,13 @@ fullnameOverride: ""
 # https://<ingress.host> when an ingress host is set.
 publicUrl: ""
 
+# A domain whose every name (*.fn.example.com) the DNS sends to the ingress. Functions then answer at
+# <project>--<environment>.fn.example.com. Use one without anything else on it. Empty: only paths.
+functionsDomain: ""
+
 # Credentials are generated on first install and kept across upgrades. To bring your own,
 # create a Secret with the keys admin-token, pass-key, postgres-password, store-password,
-# clickhouse-password (when clickhouse.enabled), s3-access-key and s3-secret-key, and name it here.
+# clickhouse-password (when clickhouse.enabled), scheduler-token (when scheduler.enabled), s3-access-key and s3-secret-key, and name it here.
 credentials:
   existingSecret: ""
 
@@ -34,6 +38,24 @@ api:
     limits: { memory: 1Gi }
   extraEnv: []
 
+# Starts functions with cron and queue triggers. Without it a deploy refuses them. Off by
+# default, because its image comes from another repository:
+# https://github.com/cactus-platform/cmaestro-scheduler (docker build cmaestro-scheduler).
+scheduler:
+  enabled: false
+  image:
+    repository: cmaestro-scheduler
+    tag: latest
+    pullPolicy: IfNotPresent
+  imagePullSecrets: []
+  replicas: 2 # they share the work, and one takes over when another is gone
+  workers: 128 # runs that one replica executes at a time
+  perProject: 32 # runs of one project at a time, in all replicas
+  keep: 720h # how long finished runs stay, with their inputs and results
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 512Mi }
+
 # How the API (function endpoints /run/... and the webhook included) is reached.
 # Private by default: nothing is exposed outside the cluster.
 service:
@@ -49,6 +71,11 @@ ingress:
   tls:
     enabled: false
     secretName: ""
+  # The certificate for *.<functionsDomain>. Without a name the controller's default one is used.
+  functionsTlsSecretName: ""
+  # Domains of projects (cactus domain add), which the ingress has to let through as well:
+  # - { host: api.example.com, secretName: api-example-com-tls }
+  domains: []
 
 postgres:
   enabled: true

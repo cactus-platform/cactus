@@ -24,6 +24,7 @@ These configure the **API**. The Helm chart and `run.sh` set them for you. What 
 | `CMAESTRO_OPENBAO_ADDR`, `_TOKEN`, `_MOUNT` | no secrets and no Git deploys. The mount is `secret` by default |
 | `CMAESTRO_STORE_ENDPOINT`, `_PASSWORD`, `_TIMEOUT` | no cache, and only `stateful` WebSockets |
 | `CMAESTRO_CLICKHOUSE_URL`, `_USER`, `_PASSWORD`, `_DATABASE`, `_READER`, `_READER_PASSWORD` | no history |
+| `CMAESTRO_SCHEDULER_URL`, `CMAESTRO_SCHEDULER_TOKEN` | no `cron`, `queue` and `webhook` triggers, and no workflows. The token has 24 characters or more, and the scheduler has the same |
 | `CMAESTRO_OTLP_ENDPOINT`, `CMAESTRO_OTLP_HEADERS` | traces are not sent elsewhere |
 | `CMAESTRO_METRICS_ADDR` | no `/metrics` |
 
@@ -32,7 +33,8 @@ These configure the **API**. The Helm chart and `run.sh` set them for you. What 
 | Variable | Default | About |
 |---|---|---|
 | `PORT` | `8080` | where it listens |
-| `CMAESTRO_PUBLIC_URL` | | its address, linked from commit statuses |
+| `CMAESTRO_PUBLIC_URL` | | its address, linked from commit statuses and shown with every environment |
+| `CMAESTRO_FUNCTIONS_DOMAIN` | | a [wildcard domain](../build/addresses.md#a-wildcard-domain) for functions, with a port if it is not the usual one |
 | `CMAESTRO_SQL_DATABASE` | `platform.cmaestro` | |
 | `CMAESTRO_REGISTRY_ENDPOINT` | `localhost:5001` | where images are pushed |
 | `CMAESTRO_SANDBOX` | `docker` | `docker` or `pod` |

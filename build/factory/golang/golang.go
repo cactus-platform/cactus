@@ -21,7 +21,7 @@ import (
 var shim embed.FS
 
 // ShimVersion is part of every content hash, so shim changes rebuild images.
-const ShimVersion = "4"
+const ShimVersion = "5"
 
 // MainDir holds the generated main package, relative to the module root. The
 // leading digit makes its packages initialise before the user's.
@@ -39,7 +39,11 @@ var _ factory.Adapter = Adapter{}
 // Language implements factory.Adapter.
 func (Adapter) Language() string { return "go" }
 
+// kitModule has the steps of workflows, which their program needs.
+const kitModule = "github.com/qerdinger/cactuskit/go"
+
 var (
+	kitRe     = regexp.MustCompile(`(?m)^[ \t]*((module|require)[ \t]+)?` + regexp.QuoteMeta(kitModule) + `([ \t]|\r?$)`)
 	moduleRe  = regexp.MustCompile(`(?m)^module[ \t]+"?([A-Za-z0-9._~/-]+)"?[ \t]*(//.*)?\r?$`)
 	versionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+|rc[0-9]+)?$`)
 	identRe   = regexp.MustCompile(`^[\p{Lu}][\p{L}\p{N}_]*$`)
@@ -83,8 +87,9 @@ import (
 var protocol = redirect.Out
 
 func invoke(ctx context.Context, req request) (any, error) {
-{{if .Socket}}	return serveSocket(ctx, req, func(ctx context.Context, s *socket) error { return target.{{.Function}}(ctx, s) })
-{{else}}	return call(ctx, req, target.{{.Function}})
+{{if .Socket}}	return serveSocket(ctx, req, func(ctx context.Context, s *socket) error { return {{.Target}}(ctx, s) })
+{{else if .Workflow}}	return advance(ctx, req, func(ctx context.Context) (any, error) { return call(ctx, req, {{.Target}}) })
+{{else}}	return call(ctx, req, {{.Target}})
 {{end}}}
 `))
 
@@ -117,7 +122,11 @@ func (a Adapter) Render(in factory.Input) (factory.BuildContext, error) {
 	var none factory.BuildContext
 	spec := in.Spec
 	dir := path.Dir(spec.File)
-	if !identRe.MatchString(spec.Name) || path.Ext(spec.File) != ".go" || (dir != "." && !dirRe.MatchString(dir)) {
+	receiver, name, isMethod := strings.Cut(spec.Name, ".")
+	if !isMethod {
+		receiver, name = "", spec.Name
+	}
+	if !identRe.MatchString(name) || isMethod && !identRe.MatchString(receiver) || path.Ext(spec.File) != ".go" || (dir != "." && !dirRe.MatchString(dir)) {
 		return none, fmt.Errorf("go: spec has no usable file or name")
 	}
 	if !versionRe.MatchString(in.Runtime.Version) {
@@ -161,6 +170,9 @@ func (a Adapter) Render(in factory.Input) (factory.BuildContext, error) {
 			}
 			return nil
 		}
+		if in.Omit[rel] {
+			return nil
+		}
 		data, err := fs.ReadFile(in.Source, p)
 		if err != nil {
 			return err
@@ -175,13 +187,23 @@ func (a Adapter) Render(in factory.Input) (factory.BuildContext, error) {
 	values := map[string]string{
 		"Base": a.base(in.Runtime.Version), "Function": spec.Name, "Runtime": in.Runtime.ID,
 		"ShimVersion": ShimVersion, "MainDir": MainDir, "Module": module, "Import": path.Join(module, dir),
-		"Handler": "", "Socket": "",
+		"Handler": "", "Socket": "", "Workflow": "", "Target": "target." + name,
+	}
+	if isMethod {
+		values["Target"] = "new(target." + receiver + ")." + name
 	}
 	if kind == shapeHandler {
 		values["Handler"] = "yes"
 	}
 	if kind == shapeSocket {
 		values["Socket"] = "yes"
+	}
+	workflow := spec.Workflow != nil && spec.Workflow.Code
+	if workflow {
+		if !kitRe.Match(gomod) {
+			return none, fmt.Errorf("go: a workflow in code needs the module %[1]s: run go get %[1]s", kitModule)
+		}
+		values["Workflow"] = "yes"
 	}
 	var dockerfile, main bytes.Buffer
 	if err := dockerfileTmpl.Execute(&dockerfile, values); err != nil {
@@ -219,6 +241,9 @@ func (a Adapter) Render(in factory.Input) (factory.BuildContext, error) {
 	}
 	if kind == shapeSocket {
 		shims["socket.go.txt"] = "socket.go"
+	}
+	if workflow {
+		shims["workflow.go.txt"] = "workflow.go"
 	}
 	for src, dst := range shims {
 		data, err := shim.ReadFile("shim/" + src)

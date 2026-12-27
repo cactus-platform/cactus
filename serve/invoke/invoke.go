@@ -28,6 +28,11 @@ type Aliases interface {
 	Lookup(ctx context.Context, project crn.CRN, alias string) (catalog.Alias, catalog.Release, error)
 }
 
+// Releases finds a release that no alias may serve any more (catalog.Catalog).
+type Releases interface {
+	Release(ctx context.Context, id crn.CRN) (catalog.Release, error)
+}
+
 // Versions loads the function versions of a release as route targets.
 type Versions interface {
 	Targets(ctx context.Context, release catalog.Release) ([]endpoint.Target, error)
@@ -83,7 +88,12 @@ type Record struct {
 type Invoker struct {
 	Aliases  Aliases
 	Versions Versions
-	Runner   Runner
+	// Releases is for the steps of workflows, which stay on the release they began with.
+	Releases Releases
+	// Start begins the Run of a workflow or a webhook that a request asked for, and answers with its
+	// id. Without it requests can start neither.
+	Start  func(ctx context.Context, s Start) Response
+	Runner Runner
 	// Launch tells the runner how to start a version: a pool key and a spec.
 	// envNames are the variables the instance will receive (names only).
 	Launch func(t endpoint.Target, envNames []string) (key string, spec sandbox.LaunchSpec)
@@ -131,6 +141,8 @@ type Invoker struct {
 	limits  map[string]chan struct{}
 	streams map[string]int // open ones, by pool key
 	sockets map[string]int // connections of stateful functions, by pool key
+	// hookSecrets are what webhooks are signed with, by "<project>/<alias>".
+	hookSecrets map[string]hookSecret
 	// flights are the calls with a cached function that run now, by cache key.
 	flights map[string]*flight
 }
@@ -153,6 +165,9 @@ type Request struct {
 	Payload func() (json.RawMessage, error)
 	// Connection is the WebSocket that the call belongs to.
 	Connection string
+	// Work, when set, is the Run that the call is an attempt at. Method, Path and
+	// Function are then ignored.
+	Work *Work
 }
 
 // Response is the outcome of Invoke.
@@ -163,6 +178,12 @@ type Response struct {
 	Cached *Cached
 	// Seen is set for debug calls: what their X-ray is made of.
 	Seen *telemetry.Observation
+	// Refused says that the function was not reached: trying again does no harm.
+	Refused bool
+	// Target is the function that a Run reached, and Release the one it is of. Nothing
+	// ran when it is a workflow without code: whoever asked goes through its steps.
+	Target  *endpoint.Target
+	Release crn.CRN
 }
 
 func fail(status int, code, msg string) Response {
@@ -185,19 +206,60 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (Response, error) {
 }
 
 func (i *Invoker) serve(ctx context.Context, req Request, o *telemetry.Observation) (Response, error) {
+	f, refused := i.find(ctx, &req, o)
+	if refused != nil {
+		refused.Refused = true
+		return *refused, nil
+	}
+	if f.route != nil && f.route.Webhook != nil {
+		return i.deliver(ctx, req, f, *f.route.Webhook), nil
+	}
+	if f.target.Spec.Workflow != nil && req.Work == nil {
+		return i.start(ctx, req, f), nil
+	}
+	if f.target.Spec.Graph() {
+		return Response{Target: &f.target, Release: f.release}, nil
+	}
+	resp, err := i.run(ctx, req, f, o)
+	if req.Work != nil {
+		resp.Target, resp.Release = &f.target, f.release
+	}
+	return resp, err
+}
+
+// found is the function that a request or a trigger starts.
+type found struct {
+	release crn.CRN
+	target  endpoint.Target
+	trigger string // the kind that starts it
+	alias   catalog.AliasKind
+	// route is nil unless a request starts it. Params and path are the parts of the
+	// request that the route describes.
+	route  *endpoint.Route
+	params map[string]string
+	path   string
+}
+
+// find resolves what a request reaches, and checks that its caller may call it.
+// The Response is the answer when it reaches nothing.
+func (i *Invoker) find(ctx context.Context, req *Request, o *telemetry.Observation) (found, *Response) {
+	no := func(r Response) (found, *Response) { return found{}, &r }
 	o.Enter(telemetry.StageResolve)
 	alias, release, err := i.Aliases.Lookup(ctx, req.Project, req.Alias)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, catalog.ErrAliasExpired):
-		return fail(404, "alias_not_found", "no such environment or version"), nil
+		return no(fail(404, "alias_not_found", "no such environment or version"))
 	case err != nil:
-		return fail(502, "unavailable", "cannot resolve alias"), nil
+		return no(fail(502, "unavailable", "cannot resolve alias"))
 	}
 	table, err := i.table(ctx, release)
 	if err != nil {
-		return fail(502, "unavailable", "release cannot be served"), nil
+		return no(fail(502, "unavailable", "release cannot be served"))
 	}
 
+	if req.Work != nil {
+		return i.findWork(ctx, alias, release, table, req, o)
+	}
 	var m endpoint.MatchResult
 	if req.Function != "" {
 		m.Route = table.Function(req.Function)
@@ -209,14 +271,17 @@ func (i *Invoker) serve(ctx context.Context, req Request, o *telemetry.Observati
 		if m.Route != nil {
 			o.Function, o.Version, o.Method, o.Route = m.Route.Target.Spec.Name, m.Route.Target.Version, m.Route.Method, m.Route.Pattern
 		}
-		o.Debug = (req.Event.Debug || req.Caller.Debug) && i.mayDebug(req, alias, release, o)
+		o.Debug = (req.Event.Debug || req.Caller.Debug) && i.mayDebug(*req, alias, release, o)
 	}
 	if m.Route == nil {
-		return i.wrongMethod(ctx, req, alias, m), nil
+		return no(i.wrongMethod(ctx, *req, alias, m))
 	}
 	o.Enter(telemetry.StageAccess)
 	target := m.Route.Target
-	d, err := i.decide(ctx, req, alias, target)
+	if m.Route.Webhook != nil {
+		return found{release: release.ID, target: target, alias: alias.Kind, trigger: endpoint.EntryWebhook, route: m.Route}, nil
+	}
+	d, err := i.decide(ctx, *req, alias, target)
 	if o != nil {
 		o.Decision = d.Reason
 		if p := req.Caller.Subject.Person; o.Debug && p != nil && p.Name != "" {
@@ -226,45 +291,55 @@ func (i *Invoker) serve(ctx context.Context, req Request, o *telemetry.Observati
 	switch {
 	case err != nil:
 		log.Printf("access: %s/%s/%s: %v", req.Project.ID, req.Alias, target.Spec.Name, err)
-		return fail(503, "unavailable", "access cannot be checked"), nil
+		return no(fail(503, "unavailable", "access cannot be checked"))
 	case !d.Allowed:
 		log.Printf("access: refused a call by %s: %s", req.Caller.Subject, d.Reason)
-		return notFound(), nil
+		return no(notFound())
 	}
 	if req.Function != "" {
 		var missing string
 		if m, missing = m.Route.Fill(req.Event.Payload); missing != "" {
-			return fail(400, "missing_parameter", "the input needs "+missing), nil
+			return no(fail(400, "missing_parameter", "the input needs "+missing))
 		}
 		req.Method = m.Route.Method
 		if req.Method == endpoint.MethodAny {
 			req.Method = "POST"
 		}
 	}
+	f := found{release: release.ID, target: target, alias: alias.Kind, trigger: endpoint.EntryHTTP, route: m.Route, params: m.Params, path: m.Path}
+	if m.Route.Method == endpoint.MethodWebSocket {
+		f.trigger = endpoint.EntryWebSocket
+	}
+	return f, nil
+}
 
+// run calls the function that was found, or answers for it from the cache.
+func (i *Invoker) run(ctx context.Context, req Request, f found, o *telemetry.Observation) (Response, error) {
 	ev := req.Event
 	ev.Seen = o
-	ev.Entry, ev.Alias, ev.Params = endpoint.EntryHTTP, req.Alias, m.Params
-	if m.Route.Method == endpoint.MethodWebSocket {
-		ev.Entry = endpoint.EntryWebSocket
-	}
-	var line endpoint.HTTPRequest
-	if ev.HTTP != nil {
-		line = *ev.HTTP
-	}
-	line.Method, line.Path, line.Raw = strings.ToUpper(req.Method), m.Path, m.Route.Raw
-	if ev.Entry == endpoint.EntryWebSocket {
-		line.Method = "GET" // what the client sent
-	}
-	if m.Route.Raw {
+	ev.Entry, ev.Alias, ev.Params = f.trigger, req.Alias, f.params
+	raw := f.route != nil && f.route.Raw
+	if raw {
 		ev.Payload = nil
-	} else {
-		if len(ev.Payload) > 0 && !json.Valid(ev.Payload) {
-			return fail(400, "invalid_json", "request body must be valid JSON"), nil
-		}
-		line.Header, line.Body = nil, nil
+	} else if len(ev.Payload) > 0 && !json.Valid(ev.Payload) {
+		return fail(400, "invalid_json", "request body must be valid JSON"), nil
 	}
-	ev.HTTP = &line
+	if f.route == nil {
+		ev.HTTP = nil
+	} else {
+		var line endpoint.HTTPRequest
+		if ev.HTTP != nil {
+			line = *ev.HTTP
+		}
+		line.Method, line.Path, line.Raw = strings.ToUpper(req.Method), f.path, raw
+		if f.trigger == endpoint.EntryWebSocket {
+			line.Method = "GET" // what the client sent
+		}
+		if !raw {
+			line.Header, line.Body = nil, nil
+		}
+		ev.HTTP = &line
+	}
 	ev.Debug = ev.Debug && o != nil && o.Debug
 
 	o.Enter(telemetry.StageSettings)
@@ -281,26 +356,28 @@ func (i *Invoker) serve(ctx context.Context, req Request, o *telemetry.Observati
 	}
 
 	o.Enter(telemetry.StageEnv)
-	key, newSpec, err := i.instance(ctx, req.Project, req.Alias, target, set)
+	key, newSpec, err := i.instance(ctx, req.Project, req.Alias, f.target, set)
 	if err != nil {
-		return fail(502, "unavailable", "environment cannot be resolved"), nil
+		r := fail(502, "unavailable", "environment cannot be resolved")
+		r.Refused = true
+		return r, nil
 	}
-	c := &call{req: req, release: release.ID, target: target, ev: ev, set: set, key: key, newSpec: newSpec}
+	c := &call{req: req, release: f.release, target: f.target, ev: ev, set: set, key: key, newSpec: newSpec}
 	if c.shared() {
 		known := ev.Headers["if-none-match"]
 		c.anonymize()
-		c.ev.Stream = nil                                    // the reply is for more than this caller
-		declared, _ := time.ParseDuration(target.Spec.Cache) // checked when it was deployed
+		c.ev.Stream = nil                                      // the reply is for more than this caller
+		declared, _ := time.ParseDuration(f.target.Spec.Cache) // checked when it was deployed
 		if ttl := min(declared, set.Duration(settings.CacheMaxTTL)); ttl > 0 && i.Cache != nil && !ev.Debug {
 			return i.throughCache(ctx, c, ttl, known)
 		}
 	}
-	res, err := i.run(ctx, c)
+	res, err := i.execute(ctx, c)
 	return Response{Result: res}, err
 }
 
-// run has an instance serve a call.
-func (i *Invoker) run(ctx context.Context, c *call) (endpoint.Result, error) {
+// execute has an instance serve a call.
+func (i *Invoker) execute(ctx context.Context, c *call) (endpoint.Result, error) {
 	req, target, set, ev := c.req, c.target, c.set, c.ev
 	redact := i.redactor(c.key)
 	release, ok := i.acquire(c.key, target.Spec.Resources.MaxConcurrency)
@@ -336,6 +413,7 @@ func (i *Invoker) run(ctx context.Context, c *call) (endpoint.Result, error) {
 		ev.Identity, err = i.Passes.Sign(pass.Pass{
 			Project: req.Project.ID.String(), Environment: req.Alias, Function: target.Spec.Name,
 			User: req.Caller.User, Invocation: ev.ID, Trace: req.trace(), Debug: ev.Seen != nil && ev.Seen.Debug, Expires: i.now().Add(timeout + passGrace).Unix(),
+			Chain: req.Caller.Chain,
 		})
 		if err != nil {
 			return endpoint.Result{}, err

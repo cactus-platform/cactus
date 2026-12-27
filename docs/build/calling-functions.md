@@ -21,6 +21,8 @@ curl "$CACTUS_API/run/$PROJECT/prod/hello?name=ada"
 curl -X POST "$CACTUS_API/run/$PROJECT/prod/echo" -d '{"a": 1}'
 ```
 
+`/a/<project name>/prod/hello` does the same with names, and an environment can have a [domain of its own](addresses.md).
+
 The JSON body is the input. Without one, the query string is, with every value as text. A path parameter wins over a field
 of the same name.
 
@@ -71,6 +73,7 @@ for the scope `cactus.v1.function.invoke@text-tools/prod/count`. See [access con
 | `Allow` | the methods that exist, with a 405 |
 
 `Set-Cookie` and connection headers from a function are not forwarded. Documents are sandboxed with a
-`Content-Security-Policy`, because functions share an address with the platform's API.
+`Content-Security-Policy`, because functions share an address with the platform's API. On an [address of their own](addresses.md#what-a-host-of-its-own-changes)
+neither applies, and cookies are for that host.
 
 [Errors](../reference/errors.md) lists every status and code.

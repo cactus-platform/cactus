@@ -49,3 +49,23 @@ type socket interface{ Send(text string) error }
 
 //cactus:function websocket=true stateful=true
 func Talk(_ context.Context, s socket) error { return s.Send("hi") }
+
+// Admin is for people who may do everything.
+//
+//cactus:controller prefix=manage visibility=private network=cactus warm=1 memory=256Mi retries=2 on_error=queue:alerts
+//cactus:attribute owner.team=core
+type Admin struct{}
+
+//cactus:function warm=0 memory=64Mi retries=0 on_success=Create on_error=
+//cactus:cron 0 3 * * * Europe/Paris
+//cactus:cron @daily
+//cactus:queue clean
+//cactus:webhook github CLEAN_SECRET
+func (*Admin) Clean(context.Context) (any, error) { return nil, nil }
+
+//cactus:function workflow=true
+func Buy(_ context.Context, in struct {
+	ID string `json:"id"`
+}) (string, error) {
+	return in.ID, nil
+}

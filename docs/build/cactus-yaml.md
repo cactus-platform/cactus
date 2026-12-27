@@ -46,6 +46,7 @@ settings:
 | `version` | `1` | version of the format; only `1` exists |
 | `runtime` | detected | such as `python3.12` or `node24` |
 | `source.root` | `.` | where the code is, below the project |
+| `source.include` | none | source files that every function gets besides those it imports, such as `plugins/*.py` or `plugins`. [Why](../architecture/life-of-a-deploy.md#why-a-second-deploy-is-quick) |
 | `environments.<name>` | | see [environments](#environments) |
 | `stages` | none | see [stages](#stages) |
 | `previews` | off | see [previews](#previews) |
@@ -105,7 +106,7 @@ Used under `defaults` and `functions.<name>`:
 | `attributes` | none | information for other projects |
 | `precedence` | `default` | `override` makes this block win over the code |
 
-In Python, a method of a class is named `Class.method`. Middlewares are declared in code only.
+A function of a class (Python), a group (Node.js) or a controller type (Go) is named `Class.method`. Middlewares are declared in code only.
 
 ## Which value wins
 
@@ -135,11 +136,10 @@ These pass validation and change nothing today:
 | Field | Note |
 |---|---|
 | `project` | the name comes from `--name` or `cactus project edit` |
-| `source.include` | |
-| `routing` | functions are always served by path |
-| `environments.*`: `domain`, `debug`, `entries`, `optimize`, `routing` | |
+| `routing`, `environments.*`: `domain`, `routing` | a deploy warns: [domains](addresses.md) are given with `cactus domain add` |
+| `environments.*`: `debug`, `entries`, `optimize` | |
 | `previews.entries` | |
-| `isolation`, `optimize`, `exits` | instances are always containers or pods |
+| `isolation`, `optimize` | instances are always containers or pods |
 | `network: scoped` or `none` | behave as `isolated` |
 
 `env_connectors` of the types `openbao` and `vault` are different: a variable that uses one **fails the deploy**, because the

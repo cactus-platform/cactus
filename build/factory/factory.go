@@ -22,6 +22,10 @@ type Input struct {
 	Source  fs.FS
 	Runtime discovery.RuntimeSpec
 	Spec    lookup.Spec
+	// Omit are files that the function does not need, relative to the root of the
+	// source. They stay out of its image, so that using one after all is an error and
+	// not old code.
+	Omit map[string]bool
 }
 
 // File is one file of a build context.

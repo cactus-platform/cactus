@@ -76,6 +76,50 @@ export const b = kit.cactuize({ raw: true, auth: () => true }, (request) => new 
 	}
 }
 
+func TestGroupsRunsAndWorkflows(t *testing.T) {
+	needNode(t)
+	res := analyze(t, map[string]string{"a.ts": `
+import { cactuize, chain, cron, http, parallel, queue } from "cactuskit";
+
+export const Admin = cactuize({ prefix: "adm", auth: isAdmin, warm: 1, retries: 4, onError: queue("alerts"), attributes: { "a.b": 1 } }, {
+  /** Removes one. */
+  remove: cactuize({ method: "DELETE", path: "/{id}", attributes: { a: { c: 2 } } }, ({ id }: { id: string }) => id),
+  clean: cactuize({ triggers: [cron("0 3 * * *", "Europe/Paris"), queue("clean")], warm: 0, retries: 0, onSuccess: ["Admin.remove"] }, () => 1),
+});
+export const Bare = cactuize({}, { get: cactuize({}, () => 1) });
+export const buy = cactuize({ workflow: true }, async ({ id }: { id: string }) => id);
+/** Orders. */
+export const order = chain(["validate", "Admin.remove", parallel("a", "b"), "validate"], { triggers: [http("post", "/"), cron("@daily")], onError: "refund" });
+`})
+	if len(res.Diagnostics) != 0 {
+		t.Fatal(res.Diagnostics)
+	}
+	found := map[string]lookup.Spec{}
+	for _, s := range res.Functions() {
+		found[s.Name] = s
+	}
+	remove, clean := found["Admin.remove"], found["Admin.clean"]
+	if remove.Controller != "Admin" || remove.Prefix != "adm" || remove.Auth != "isAdmin" || remove.Warm != 1 || *remove.Retries != 4 || remove.Description != "Removes one." ||
+		remove.OnError[0].Params["name"] != "alerts" || len(remove.Attributes["a"].(map[string]any)) != 2 || len(remove.Args) != 1 {
+		t.Errorf("remove: %+v", remove)
+	}
+	if clean.Warm != 0 || *clean.Retries != 0 || clean.OnSuccess[0].Kind != "function" || clean.Entries[0].Params["timezone"] != "Europe/Paris" || clean.Entries[1].Params["name"] != "clean" {
+		t.Errorf("clean: %+v", clean)
+	}
+	if found["Bare.get"].Prefix != "bare" {
+		t.Errorf("bare: %+v", found["Bare.get"])
+	}
+	if b := found["buy"]; b.Workflow == nil || !b.Workflow.Code || b.Entries[0].Params["method"] != "POST" || len(b.Args) != 1 {
+		t.Errorf("buy: %+v", b)
+	}
+	o := found["order"]
+	if !o.Graph() || len(o.Workflow.Steps) != 5 || o.Workflow.Steps[1].Name != "Admin_remove" || o.Workflow.Steps[4].Name != "validate_2" ||
+		!reflect.DeepEqual(o.Workflow.Steps[4].After, []string{"a", "b"}) || string(o.Workflow.Output) != `"${steps.validate_2}"` || o.Description != "Orders." ||
+		o.Entries[0].Params["method"] != "POST" || o.OnError[0].Params["name"] != "refund" {
+		t.Errorf("order: %+v %+v", o, o.Workflow)
+	}
+}
+
 func TestArgumentTypes(t *testing.T) {
 	needNode(t)
 	res := analyze(t, map[string]string{"a.ts": `
@@ -133,6 +177,19 @@ func TestDiagnostics(t *testing.T) {
 		{"JS005 'attributes'", map[string]string{"a.js": fn(`{ attributes: { ...shared } }`)}},
 		{"JS005 'attributes'", map[string]string{"a.js": fn(`{ attributes: { "a.v1": [1] } }`)}},
 		{"JS005 either", map[string]string{"a.js": fn(`{ path: "/x", entries: [http("GET")] }`)}},
+		{"JS003 in place", map[string]string{"a.js": head + "export const G = cactuize({}, { helper });"}},
+		{"JS003 at least one", map[string]string{"a.js": head + "export const G = cactuize({}, {});"}},
+		{"JS004 'method'", map[string]string{"a.js": head + `export const G = cactuize({ method: "GET" }, { f: cactuize({}, () => 1) });`}},
+		{"JS004 'prefix'", map[string]string{"a.js": fn(`{ prefix: "a" }`)}},
+		{"JS004 'description'", map[string]string{"a.js": fn(`{ description: "a" }`)}},
+		{"JS005 'triggers'", map[string]string{"a.js": fn("{ triggers: [cron(time)] }") + "import { cron } from 'cactuskit';"}},
+		{"JS005 'onError'", map[string]string{"a.js": fn("{ onError: [other] }")}},
+		{"JS005 'retries'", map[string]string{"a.js": fn("{ retries: -1 }")}},
+		{"JS006", map[string]string{"a.js": head + "export const G = cactuize({}, { _f: cactuize({}, () => 1) });"}},
+		{"JS003 chain", map[string]string{"a.js": "import { chain } from \"cactuskit\"; const c = chain([\"a\"]);"}},
+		{"JS014", map[string]string{"a.js": "import { chain } from \"cactuskit\"; export const c = chain([f]);"}},
+		{"JS014", map[string]string{"a.js": "import { chain } from \"cactuskit\"; export const c = chain([]);"}},
+		{"JS004 'method'", map[string]string{"a.js": "import { chain } from \"cactuskit\"; export const c = chain([\"a\"], { method: 1 });"}},
 		{"JS006", map[string]string{"a.js": head + "export const _f = cactuize({}, () => 1);"}},
 		{"JS007 a.js", map[string]string{"a.js": fn("{}"), "b.js": head + "export const F = cactuize({}, () => 1);"}},
 		{"JS008", map[string]string{"a.js": head + "export const f = cactuize({});"}},

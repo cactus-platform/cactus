@@ -1,7 +1,8 @@
-/** Groups checks that do not depend on each other, so they run at the same time. */
 export function parallel(...members) {
     if (members.length === 0)
         throw new TypeError("parallel() needs at least one check");
+    if (members.every((member) => typeof member === "string"))
+        return { members };
     const names = new Set();
     for (const member of members) {
         if (typeof member !== "function")
@@ -12,5 +13,5 @@ export function parallel(...members) {
             throw new TypeError(`parallel() has several checks named ${member.name}`);
         names.add(member.name);
     }
-    return { members };
+    return { members: members };
 }

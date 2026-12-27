@@ -58,6 +58,8 @@ More fields are optional:
 | `platform.cactus.deployment.environment` | an environment that `cactus.yaml` declares, instead of the main one |
 | `platform.cactus.deployment.commit`, `.ref` | the full id of the commit, and its branch, to show in the history |
 | `platform.cactus.deployment.dirty` | `true` when there were changes that are not in the commit |
+| `platform.cactus.deployment.rebuild` | `true` to build every function again, also those that did not change |
+| `platform.cactus.repository.manifest` | `{"app.py": "<sha256>", ...}` with every file of the project. The ZIP then only needs the files that `missing-files` names. The answer 409 `files_missing` means to send all of them |
 
 ## Routes
 
@@ -70,10 +72,15 @@ More fields are optional:
 | `GET /api/v1/repositories/{id}` | Get a project and its build status |  |  |
 | `PATCH /api/v1/repositories/{id}` | Rename a project |  | `name` |
 | `DELETE /api/v1/repositories/{id}` | Delete a project and everything it owns | `force` |  |
+| `POST /api/v1/repositories/{id}/missing-files` | Ask which files an upload has to contain, because the project never had them |  | `environment`, `files` |
 | `GET /api/v1/repositories/{id}/environments` | List the environments of a project and their functions |  |  |
 | `GET /api/v1/repositories/{id}/environments/{environment}` | Get one environment, tag or preview and its functions |  |  |
 | `POST /api/v1/repositories/{id}/environments/{environment}/rollback` | Serve an earlier deployment of an environment again, without building |  | `deployment` |
 | `POST /api/v1/repositories/{id}/environments/{environment}/promote` | Serve in an environment what the stage before it serves, without building |  | `from`, `deployment` |
+| `GET /api/v1/repositories/{id}/domains` | List the domains of a project |  |  |
+| `POST /api/v1/repositories/{id}/domains` | Let a domain lead to an environment, once its DNS shows whose it is; only an administrator may trust it without |  | `host`, `environment`, `trust` |
+| `POST /api/v1/repositories/{id}/domains/{host}/verify` | Read the DNS record of a domain, and open the domain |  |  |
+| `DELETE /api/v1/repositories/{id}/domains/{host}` | Take a domain from a project |  |  |
 | `GET /api/v1/repositories/{id}/deployments` | List the deployments of a project, newest first | `environment`, `limit`, `before` |  |
 | `GET /api/v1/repositories/{id}/deployments/{deployment}` | Get a deployment, with its diagnostics and the end of the output of a failed build |  |  |
 
@@ -83,6 +90,20 @@ More fields are optional:
 |---|---|---|---|
 | `GET /api/v1/functions` | List the functions that you may see or call | `project`, `environment`, `attribute`, `details` |  |
 | `GET /api/v1/functions/{project}/{environment}/{function}` | Get a function with its settings |  |  |
+
+### Runs
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/runs/{project}` | List the runs of a project, the newest first, without their data | `environment`, `function`, `state`, `before`, `limit` |  |
+| `POST /api/v1/runs/{project}` | Run a function now or later, without waiting for it |  | `delay`, `environment`, `function`, `input` |
+| `GET /api/v1/runs/{project}/{id}` | Get a run with its input, result and attempts |  |  |
+| `POST /api/v1/runs/{project}/{id}/cancel` | Cancel a run; one that is running is stopped |  |  |
+| `POST /api/v1/runs/{project}/{id}/restart` | Begin a run that is over again, with the same input |  |  |
+| `POST /api/v1/runs/{project}/{id}/events/{event}` | Send an event to a workflow, which waits for it or will |  |  |
+
+Functions put work in a queue with `POST /runs`: see [schedules and queues](../runs.md#queues). They send events to a workflow with
+`POST /runs/{id}/events/{event}`.
 
 ### Variables and environments
 
@@ -198,4 +219,5 @@ More fields are optional:
 |---|---|
 | `ANY /run/{project id}/{alias}/...` | call a function by its route. See [Call functions](../build/calling-functions.md) |
 | `ANY /run/{project id}/preview/{owner}/{project name}/{number}/...` | the same, for a preview |
+| `ANY /a/{project}/{alias}/...`, `ANY /a/{project}/preview/{owner}/{project name}/{number}/...` | the same, with the name or the id of the project. See [Addresses](../build/addresses.md) |
 | `GET /healthz` | whether the API answers |

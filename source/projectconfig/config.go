@@ -96,7 +96,6 @@ type FunctionConfig struct {
 	Cache       string   `yaml:"cache" json:",omitempty"`
 	Vary        Strings  `yaml:"vary" json:",omitempty"`
 	Middlewares []string `yaml:"middlewares"`
-	Exits       Exits    `yaml:"exits"`
 
 	// Precedence says whether the settings next to it replace those of the code
 	// (PrecedenceOverride) or only fill in what it leaves out (the default).
@@ -140,10 +139,6 @@ type Resources struct {
 	Memory         string `yaml:"memory"`
 	Timeout        string `yaml:"timeout"`
 	MaxConcurrency int    `yaml:"max_concurrency"`
-}
-
-type Exits struct {
-	OnError []map[string]string `yaml:"on_error"`
 }
 
 type Connector struct {

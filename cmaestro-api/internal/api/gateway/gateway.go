@@ -3,9 +3,11 @@
 package gateway
 
 import (
+	"cmaestro-api/internal/addresses"
 	"cmaestro-api/internal/api/transport/http/docs"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/ingest"
+	"cmaestro-api/internal/runs"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,6 +46,10 @@ type Handler struct {
 	ProjectID func(ctx context.Context, name string) (string, error)
 	// Sockets are the open WebSockets. Without them no function can have one.
 	Sockets *Sockets
+	// Runs creates queued work.
+	Runs *runs.Service
+	// Addresses finds what a name or a host leads to. Nil without any.
+	Addresses *addresses.Service
 }
 
 // ErrNoProject means that no project has a name.
@@ -67,7 +73,16 @@ func (h *Handler) Register(r chi.Router) {
 	r.HandleFunc("/run/{project}/preview/{owner}/{name}/{pr}/*", h.Serve)
 	r.HandleFunc("/run/{project}/{alias}", h.Serve)
 	r.HandleFunc("/run/{project}/{alias}/*", h.Serve)
+	if h.Addresses != nil {
+		r.HandleFunc("/a/{project}/preview/{owner}/{name}/{pr}", h.ServeNamed)
+		r.HandleFunc("/a/{project}/preview/{owner}/{name}/{pr}/*", h.ServeNamed)
+		r.HandleFunc("/a/{project}/{alias}", h.ServeNamed)
+		r.HandleFunc("/a/{project}/{alias}/*", h.ServeNamed)
+	}
 	h.registerConnections(r)
+	if h.Runs != nil {
+		h.registerRuns(r)
+	}
 }
 
 // aliasOf returns the alias a request addresses, or false for a malformed one.
@@ -110,15 +125,7 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req := invoke.Request{Project: ingest.ProjectCRN(project), Alias: alias, Method: r.Method, Path: "/" + chi.URLParam(r, "*")}
-	if h.Sockets != nil && wantsSocket(r) {
-		req.Caller = auth.From(r.Context()).Caller()
-		if route, ok := h.Invoker.SocketRoute(r.Context(), req); ok {
-			h.connect(w, r, req, route)
-			return
-		}
-	}
-	h.invoke(w, r, req)
+	h.route(w, r, invoke.Request{Project: ingest.ProjectCRN(project), Alias: alias, Method: r.Method, Path: "/" + chi.URLParam(r, "*")})
 }
 
 // Call handles a call of a function by its name. Whatever is missing, the answer
@@ -191,7 +198,7 @@ func (h *Handler) invoke(w http.ResponseWriter, r *http.Request, req invoke.Requ
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	req.Event.ID = crn.NewUUID().String()
-	out := &stream{w: w, out: http.NewResponseController(w), invocation: req.Event.ID, leave: cancel, beat: func() time.Duration {
+	out := &stream{w: w, out: http.NewResponseController(w), invocation: req.Event.ID, own: originOf(r).own, leave: cancel, beat: func() time.Duration {
 		set, _ := req.Settings() // read by now, and the default is fine otherwise
 		return set.Duration(settings.StreamHeartbeat)
 	}}
@@ -233,7 +240,7 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, req invoke.Requ
 		writeCached(w, r, res.ID, resp.Cached)
 		return
 	}
-	if req.Function != "" && res.Error != nil && res.Error.Code == "alias_not_found" {
+	if (req.Function != "" || originOf(r).named) && res.Error != nil && res.Error.Code == "alias_not_found" {
 		res.Error = &endpoint.Error{Code: "route_not_found", Message: "no such route"}
 	}
 	if len(resp.Allowed) > 0 {
@@ -251,7 +258,7 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, req invoke.Requ
 		return
 	}
 	if res.HTTP != nil {
-		writeRaw(w, st, res.HTTP)
+		writeRaw(w, st, res.HTTP, originOf(r).own)
 		return
 	}
 	value := res.Payload
@@ -270,29 +277,34 @@ func rawHeader(r *http.Request) map[string][]string {
 	return h
 }
 
-// blockedHeaders are never taken from a function: connection management, and
-// cookies, which would be set on the origin shared with the platform API.
+// blockedHeaders are never taken from a function: connection management, and cookies,
+// which would be set on the origin shared with the platform API. A function on a host of
+// its own may set those.
 var blockedHeaders = map[string]bool{
 	"Connection": true, "Content-Length": true, "Keep-Alive": true, "Proxy-Authenticate": true,
 	"Proxy-Connection": true, "Set-Cookie": true, "Strict-Transport-Security": true, "Te": true,
 	"Trailer": true, "Transfer-Encoding": true, "Upgrade": true,
 }
 
-// writeRaw sends a response the function chose. Functions share an origin with
-// the platform, so documents are sandboxed away from it and never sniffed.
-func writeRaw(w http.ResponseWriter, status int, res *endpoint.HTTPResponse) {
+// writeRaw sends a response the function chose. Documents are never sniffed. Where
+// functions share an origin with the platform, they are also sandboxed away from it.
+func writeRaw(w http.ResponseWriter, status int, res *endpoint.HTTPResponse, own bool) {
 	if status < 200 || status > 599 {
 		writeError(w, http.StatusBadGateway, "bad_response", "function returned an invalid status")
 		return
 	}
-	setHeader(w.Header(), res.Header)
+	setHeader(w.Header(), res.Header, own)
 	w.WriteHeader(status)
 	_, _ = w.Write(res.Body)
 }
 
-func setHeader(out http.Header, chosen map[string][]string) {
+func setHeader(out http.Header, chosen map[string][]string, own bool) {
 	for k, values := range chosen {
 		k = http.CanonicalHeaderKey(k)
+		if own && k == "Set-Cookie" {
+			out[k] = append(out[k], ownCookies(values)...)
+			continue
+		}
 		if blockedHeaders[k] || strings.HasPrefix(k, "X-Cactus-") {
 			continue
 		}
@@ -300,7 +312,9 @@ func setHeader(out http.Header, chosen map[string][]string) {
 			out.Add(k, v)
 		}
 	}
-	out.Add("Content-Security-Policy", "sandbox allow-scripts allow-forms")
+	if !own {
+		out.Add("Content-Security-Policy", "sandbox allow-scripts allow-forms")
+	}
 	out.Set("X-Content-Type-Options", "nosniff")
 }
 

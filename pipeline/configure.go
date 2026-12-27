@@ -1,9 +1,6 @@
 package pipeline
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -13,6 +10,7 @@ import (
 
 	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/build/lookup"
+	"github.com/cactus-platform/cactus/build/trigger"
 	"github.com/cactus-platform/cactus/source/projectconfig"
 )
 
@@ -64,6 +62,21 @@ func (c *settings) function(s *lookup.Spec) {
 	list := func(v []string) bool { return v != nil }
 	type config = projectconfig.FunctionConfig
 
+	if !s.Graph() { // Cactus itself runs a workflow without code: it has no instance
+		c.instance(s, text)
+	}
+	inherited := s.Cache == ""
+	if s.Workflow == nil {
+		pick(c, s, "cache", &s.Cache, text(s.Cache), func(f config) (string, bool) { return f.Cache, text(f.Cache) })
+		pick(c, s, "vary", &s.Vary, list(s.Vary), func(f config) ([]string, bool) { return f.Vary, list(f.Vary) })
+	}
+	pick(c, s, "visibility", &s.Visibility, list(s.Visibility), func(f config) ([]string, bool) { return f.Visibility, list(f.Visibility) })
+	pick(c, s, "scopes", &s.Scopes, list(s.Scopes), func(f config) ([]string, bool) { return f.Scopes, list(f.Scopes) })
+	c.finish(s, inherited)
+}
+
+func (c *settings) instance(s *lookup.Spec, text func(string) bool) {
+	type config = projectconfig.FunctionConfig
 	pick(c, s, "network", &s.Network, text(s.Network), func(f config) (string, bool) { return f.Network, text(f.Network) })
 	pick(c, s, "isolation", &s.Isolation, text(s.Isolation), func(f config) (string, bool) { return f.Isolation, text(f.Isolation) })
 	pick(c, s, "optimize", &s.Optimize, text(s.Optimize), func(f config) (string, bool) { return f.Optimize, text(f.Optimize) })
@@ -80,12 +93,10 @@ func (c *settings) function(s *lookup.Spec) {
 		}
 		return *f.Warm, true
 	})
-	inherited := s.Cache == ""
-	pick(c, s, "cache", &s.Cache, text(s.Cache), func(f config) (string, bool) { return f.Cache, text(f.Cache) })
-	pick(c, s, "vary", &s.Vary, list(s.Vary), func(f config) ([]string, bool) { return f.Vary, list(f.Vary) })
-	pick(c, s, "visibility", &s.Visibility, list(s.Visibility), func(f config) ([]string, bool) { return f.Visibility, list(f.Visibility) })
-	pick(c, s, "scopes", &s.Scopes, list(s.Scopes), func(f config) ([]string, bool) { return f.Scopes, list(f.Scopes) })
+}
 
+// finish checks what the code and cactus.yaml say together.
+func (c *settings) finish(s *lookup.Spec, inherited bool) {
 	if err := c.attributes(s); err != nil {
 		c.report(lookup.SeverityError, "CFG133", "%s: %v", s.Name, err)
 	}
@@ -99,6 +110,9 @@ func (c *settings) function(s *lookup.Spec) {
 	}
 	if err := socket(s); err != nil {
 		c.report(lookup.SeverityError, "CFG144", "%s: %v", s.Name, err)
+	}
+	if s.Visibility == nil && !trigger.Requested(*s) {
+		s.Visibility = []string{"private"} // nothing says that anyone should call it
 	}
 	if err := c.visibility(s); err != nil {
 		c.report(lookup.SeverityError, "CFG134", "visibility of %s: %v", s.Name, err)
@@ -274,37 +288,4 @@ func join(actions []access.Action) string {
 		out = append(out, fmt.Sprintf("and %d more", n))
 	}
 	return strings.Join(out, ", ")
-}
-
-// versionHash identifies a function version. A release reuses the version with
-// the same hash, settings included, and cactus.yaml may lie outside the source
-// root, so its settings have to be part of it. The image is reused either way.
-func versionHash(content string, c projectconfig.FunctionConfig, s lookup.Spec) string {
-	// These depend on more than the two files: names are resolved to ids.
-	resolved := struct {
-		Visibility, Scopes []string
-		Attributes         map[string]any
-		Overridden         *lookup.Spec `json:",omitempty"`
-	}{Visibility: s.Visibility, Scopes: s.Scopes, Attributes: s.Attributes}
-	if c.Precedence != "" {
-		resolved.Overridden = &lookup.Spec{Network: s.Network, Isolation: s.Isolation, Optimize: s.Optimize, Warm: s.Warm, Resources: s.Resources, Cache: s.Cache, Vary: s.Vary}
-	}
-	plain := reflect.ValueOf(resolved).IsZero()
-	if reflect.ValueOf(c).IsZero() && plain {
-		return content
-	}
-	h := sha256.New()
-	h.Write([]byte(content))
-	add := func(v any) {
-		b, err := json.Marshal(v)
-		if err != nil { // plain strings and numbers
-			panic(err)
-		}
-		h.Write(b)
-	}
-	add(c)
-	if !plain {
-		add(resolved)
-	}
-	return hex.EncodeToString(h.Sum(nil))
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"testing/fstest"
+
+	"github.com/cactus-platform/cactus/build/lookup"
 )
 
 func analyze(t *testing.T, files map[string]string) (names []string, codes []string) {
@@ -58,6 +60,48 @@ func Helper() {}
 	}
 }
 
+func TestControllersAndTriggers(t *testing.T) {
+	res, err := Analyzer{}.Analyze(context.Background(), fstest.MapFS{
+		"a/admin.go": {Data: []byte(`package a
+
+import "context"
+
+//cactus:function
+func (a *Admin) List(context.Context) ([]string, error) { return nil, nil }
+
+type (
+	// Not a controller.
+	Other struct{}
+
+	//cactus:controller visibility=private scopes=a
+	Admin struct{}
+)
+
+//cactus:controller
+type Empty struct{}
+
+//cactus:function
+//cactus:http GET
+//cactus:http post /{id}
+func Both(context.Context) (int, error) { return 0, nil }
+`)},
+		"b/admin.go": {Data: []byte("package b\n\n// Admin has the same name in another package, and is no controller.\ntype Admin struct{}\n")},
+	}, ".")
+	if err != nil || len(res.Diagnostics) != 1 || res.Diagnostics[0].Code != "GO013" || res.Diagnostics[0].Severity != lookup.SeverityWarning {
+		t.Fatalf("%v %v", err, res.Diagnostics)
+	}
+	found := map[string]lookup.Spec{}
+	for _, f := range res.Functions() {
+		found[f.Name] = f
+	}
+	if l := found["Admin.List"]; l.Prefix != "admin" || l.Visibility[0] != "private" || l.File != "a/admin.go" || len(found) != 2 {
+		t.Errorf("%+v", found)
+	}
+	if e := found["Both"].Entries; len(e) != 2 || e[0].Params["path"] != "/" || e[1].Params["method"] != "POST" || e[1].Params["path"] != "/{id}" {
+		t.Errorf("%+v", e)
+	}
+}
+
 func TestDiagnostics(t *testing.T) {
 	const head = "package a\n\nimport \"context\"\n\n//cactus:function"
 	const ok = "\nfunc F(context.Context) (int, error) { return 0, nil }\n"
@@ -78,6 +122,17 @@ func TestDiagnostics(t *testing.T) {
 		{"GO009", map[string]string{"a/a.go": head + " method=FETCH" + ok}},
 		{"GO010", map[string]string{"a/a.go": head + "\n//cactus:attribute tool" + ok}},
 		{"GO010", map[string]string{"a/a.go": head + "\n//cactus:attribute a.x=1\n//cactus:attribute a.x=2" + ok}},
+		{"GO009", map[string]string{"a/a.go": head + " prefix=a" + ok}},
+		{"GO009", map[string]string{"a/a.go": head + " retries=-1" + ok}},
+		{"GO009", map[string]string{"a/a.go": head + " on_error=topic:a" + ok}},
+		{"GO009", map[string]string{"a/a.go": head + "\n//cactus:cron 0 3 * *" + ok}},
+		{"GO009", map[string]string{"a/a.go": head + "\n//cactus:crom @daily" + ok}},
+		{"GO009", map[string]string{"a/a.go": head + " path=/a\n//cactus:http GET /b" + ok}},
+		{"GO009", map[string]string{"a/a.go": head + ok + "\n//cactus:controller method=GET\ntype T struct{}\n\n//cactus:function\nfunc (T) G(context.Context) (int, error) { return 0, nil }\n"}},
+		{"GO005", map[string]string{"a/a.go": head + ok + "\n//cactus:controller\ntype t struct{}\n"}},
+		{"GO012", map[string]string{"a/a.go": "package a\n\n//cactus:cron @daily\nfunc F() {}\n"}},
+		{"GO012", map[string]string{"a/a.go": "package a\n\n//cactus:function\n\nfunc F() {}\n"}},
+		{"GO012", map[string]string{"a/a.go": "package a\n\n//cactus:controller\nvar x = 1\n"}},
 	}
 	for _, tc := range tests {
 		_, codes := analyze(t, tc.files)

@@ -21,6 +21,11 @@ A WebSocket function gets "entry": "websocket", and a payload with "type" (conne
 message, disconnect), "connection", "text" or "data" (base64), "session", "query" and
 "headers". Its output has "session" when the function changed it, "data" instead of a
 payload for bytes, and "close": {"code", "reason"} to end the connection.
+A Run gets "entry": "cron", "queue", "webhook", "function" or "step", its input as the payload, no "http", and
+"run": {"id", "attempt", "queue", "scheduled_at"}. Neither auth nor middlewares are about it.
+A workflow gets "workflow": {"steps": [...]}, what became of its steps so far. Its output has
+"suspended": true and "steps", the new ones, when it needs the result of a step. "final": true
+says that trying again would change nothing. See cactuskit.step.
 A stateful one gets a single event, of type connect, and more lines during its call:
   in : {"id": "...", "message": {"text": "..."} or {"data": "..."}}, any number
        {"id": "...", "close": {"code": 1000, "reason": ""}} once the client left
@@ -49,7 +54,7 @@ RSS_UNIT = 1 if sys.platform == "darwin" else 1024  # what ru_maxrss counts in
 DEBUG = os.environ.get("CACTUS_DEBUG") == "1"
 # Tells cactuskit what this shim runs: it refuses to load a function whose
 # middlewares would be skipped.
-os.environ["CACTUS_SHIM_FEATURES"] = "middlewares,websocket"
+os.environ["CACTUS_SHIM_FEATURES"] = "middlewares,websocket,class-auth,runs,workflow"
 
 
 def load(target):
@@ -86,6 +91,12 @@ def is_async(fn):
     return inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(getattr(fn, "__call__", None))
 
 
+def auth_of(declaration, controller):
+    """The check of a function, or else that of its class."""
+    own = declaration["auth"]
+    return own if own is not None else getattr(controller, "_cactus_auth", None)
+
+
 class Chain:
     """
     What runs around a cactuize function: auth, then middlewares.
@@ -103,7 +114,7 @@ class Chain:
         declaration = fn._cactus_runtime
         call = declaration["call"]
         self.call = call.__get__(controller) if controller is not None else call
-        self.auth = declaration["auth"]
+        self.auth = auth_of(declaration, controller)
         declared = tuple(getattr(controller, "_cactus_middlewares", ())) + tuple(declaration["middlewares"])
         self.steps = [self.resolve(module, m) for m in declared]
         self.asynchronous = self.check()
@@ -387,7 +398,30 @@ class Reply:
             self.part(data)
 
 
+RUNS = ("cron", "queue", "webhook", "function", "step")
+
+
+def work(fn, chain, ev, reply):
+    """Calls the function of a Run: nobody sent a request, so nothing checks one."""
+    arguments = json_arguments(ev.get("payload"), None)
+    if ev["entry"] == "webhook":  # a function declares only what it wants to know about one
+        accepted = inspect.signature(fn).parameters.values()
+        if not any(p.kind is p.VAR_KEYWORD for p in accepted):
+            names = {p.name for p in accepted}
+            arguments = {k: v for k, v in arguments.items() if k in names}
+    if chain is None:
+        result = fn(**arguments)
+    else:
+        chain.kit.set_request(None)
+        result = chain.call(**arguments)
+    if inspect.isawaitable(result):
+        result = wait(result)
+    return result if whole(result) else reply.stream(result)
+
+
 def invoke(fn, chain, ev, reply):
+    if ev.get("entry") in RUNS:
+        return work(fn, chain, ev, reply)
     raw = (ev.get("http") or {}).get("raw")
     if chain is None:
         if raw:
@@ -563,7 +597,7 @@ class Sockets:
         declaration = fn._cactus_runtime
         call = declaration["call"]
         self.call = call.__get__(controller) if controller is not None else call
-        self.auth, self.stateful = declaration["auth"], declaration["socket"] == "stateful"
+        self.auth, self.stateful = auth_of(declaration, controller), declaration["socket"] == "stateful"
         self.kit, self.inbox, self.out = kit, inbox, out
 
     def invoke(self, ev):
@@ -635,6 +669,13 @@ def hand_over(identity):
         platform._pass = identity
 
 
+def tell_run(run):
+    """Gives cactuskit the Run of the call, None when there is none."""
+    runs = sys.modules.get("cactuskit.runs")
+    if runs is not None:
+        runs._run = run
+
+
 def encode_raw(response):
     """The wire form of a cactuskit.Response."""
     status, headers, body = response.encode()
@@ -644,6 +685,14 @@ def encode_raw(response):
 
 def answer(fn, chain, ev, out):
     """The fields of the reply to a request."""
+    if ev.get("workflow") is not None:
+        # The function only loaded because cactuskit knows workflows.
+        replay = sys.modules["cactuskit.step"]._replay
+        return replay(ev["workflow"].get("steps") or [], lambda: fields_of(fn, chain, ev, out))
+    return fields_of(fn, chain, ev, out)
+
+
+def fields_of(fn, chain, ev, out):
     reply = Reply(out, ev)
     result = invoke(fn, chain, ev, reply)
     if reply.streamed:
@@ -683,11 +732,13 @@ def main():
         if "message" in ev or "close" in ev:
             continue  # for a connection whose call is over
         hand_over(ev.get("identity"))
+        tell_run(ev.get("run"))
         start, cpu = time.perf_counter(), time.process_time()
         try:
             fields = sockets.invoke(ev) if sockets is not None else answer(fn, chain, ev, out)
             res = fields
-            res["id"], res["error"] = ev.get("id"), None
+            res["id"] = ev.get("id")
+            res.setdefault("error", None)
         except Exception as e:  # sanitized unless debug is on
             err = {"code": "handler_error", "message": "function raised an exception"}
             if DEBUG or ev.get("debug"):
@@ -698,6 +749,7 @@ def main():
         res["handler_ms"] = round((time.perf_counter() - start) * 1000, 3)
         res["usage"] = {"cpu_ms": round((time.process_time() - cpu) * 1000, 3), "memory": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * RSS_UNIT}
         hand_over(None)
+        tell_run(None)
         # Marks the end of this invocation's log lines, so the platform can
         # attribute every line before the result is read (stdout and stderr are
         # separate pipes and arrive in no fixed order).

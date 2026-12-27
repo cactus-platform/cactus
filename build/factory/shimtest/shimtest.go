@@ -1,5 +1,5 @@
 // Package shimtest is the test suite every language's shim passes. It speaks the
-// wire protocol of the cactuskit contract with ten functions, which each
+// wire protocol of the cactuskit contract with twelve functions, which each
 // language writes in its own way:
 //
 //	greet    returns {"hello": name}
@@ -18,6 +18,10 @@
 //	hold     a stateful WebSocket. Refuses the same way. Sends "<n>: <text>" for the
 //	         n-th message, and bytes as they are; "stop" closes with 4001 "enough",
 //	         "return" just returns; prints "the end" when nothing is left to receive
+//	job      returns [name, the id of its Run, the attempt, the queue, the year it was due in],
+//	         with "", 0, "" and 0 for what it has not
+//	flow     a workflow: calls "charge" with {"id": name} and 3 retries, waits 1 hour, returns
+//	         the "id" of what charge returned
 package shimtest
 
 import (
@@ -241,6 +245,50 @@ func Run(t *testing.T, command Command) {
 		}
 		if res := s.read(); res["status"] != float64(500) || res["error"] == nil || strings.Contains(text(res), "secret detail") {
 			t.Errorf("the last line tells that the stream is not complete: %s", text(res))
+		}
+		s.end()
+	})
+	t.Run("runs", func(t *testing.T) {
+		s := start(t, command(t, "job"))
+		want(t, s.send(`{"id":"1","entry":"queue","payload":{"name":"ada"},"run":{"id":"r1","attempt":2,"queue":"mail"}}`), "1", 200, `["ada","r1",2,"mail",0]`)
+		want(t, s.send(`{"id":"2","entry":"cron","payload":{},"run":{"id":"r2","attempt":1,"scheduled_at":"2026-06-01T03:00:00Z"}}`), "2", 200, `["","r2",1,"",2026]`)
+		want(t, s.send(`{"id":"3","entry":"step","payload":{"name":"bob"},"run":{"id":"r3","attempt":1}}`), "3", 200, `["bob","r3",1,"",0]`)
+		// Nobody has to declare everything that a webhook tells.
+		want(t, s.send(`{"id":"5","entry":"webhook","payload":{"payload":{"ref":"main"},"event":"push","delivery":"d1"},"run":{"id":"r5","attempt":1}}`), "5", 200, `["","r5",1,"",0]`)
+		// The next call has no Run.
+		want(t, s.send(`{"id":"4","payload":{"name":"ada"}}`), "4", 200, `["ada","",0,"",0]`)
+		s.end()
+	})
+	t.Run("workflow", func(t *testing.T) {
+		s := start(t, command(t, "flow"))
+		round := func(id, steps string) map[string]any {
+			return s.send(`{"id":"` + id + `","entry":"queue","payload":{"name":"ada"},"run":{"id":"r1","attempt":1},"workflow":{"steps":[` + steps + `]}}`)
+		}
+		stopped := func(res map[string]any, id, steps string) {
+			t.Helper()
+			want(t, res, id, 200, "null")
+			if res["suspended"] != true || text(res["steps"]) != steps {
+				t.Errorf("got %s, want the steps %s", text(res), steps)
+			}
+		}
+		const charged = `{"name":"charge","kind":"call","target":"charge","state":"succeeded","result":{"id":"p1"}}`
+		stopped(round("1", ""), "1", `[{"input":{"id":"ada"},"kind":"call","name":"charge","retries":3,"target":"charge"}]`)
+		stopped(round("2", strings.Replace(charged, "succeeded", "running", 1)), "2", `[]`)
+		stopped(round("3", charged), "3", `[{"kind":"sleep","name":"sleep","target":"","timeout":3600}]`)
+		last := round("4", charged+`,{"name":"sleep","kind":"sleep","state":"succeeded"}`)
+		want(t, last, "4", 200, `"p1"`)
+		if last["suspended"] != nil {
+			t.Errorf("it is over: %s", text(last))
+		}
+		for id, steps := range map[string]string{
+			"handler_error":   `{"name":"charge","kind":"call","target":"charge","state":"failed","error":{"code":"handler_error","message":"no"}}`,
+			"replay_mismatch": `{"name":"charge","kind":"wait","target":"charge","state":"succeeded"}`,
+		} {
+			res := round(id, steps)
+			failure, _ := res["error"].(map[string]any)
+			if res["status"] != 500.0 || res["final"] != true || failure["code"] != id {
+				t.Errorf("%s: %s", id, text(res))
+			}
 		}
 		s.end()
 	})

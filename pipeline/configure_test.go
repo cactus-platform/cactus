@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -129,11 +130,17 @@ func TestPrecedence(t *testing.T) {
 		if got := show(out.Functions[1]); got != c.plain {
 			t.Errorf("%s: plain\n got %s\nwant %s", c.name, got, c.plain)
 		}
+		// However the settings came about, the same ones are the same version.
 		hash := out.Functions[0].ContentHash
-		if other, dup := hashes[hash]; dup && c.name != "the file fills in" {
-			t.Errorf("%s and %s would share a version", c.name, other)
+		if other, seen := hashes[c.coded]; seen && other != hash {
+			t.Errorf("%s: a new version with the settings of an earlier one", c.name)
 		}
-		hashes[hash] = c.name
+		for settings, other := range hashes {
+			if other == hash && settings != c.coded {
+				t.Errorf("%s would share a version with other settings: %s", c.name, settings)
+			}
+		}
+		hashes[c.coded] = hash
 	}
 
 	out, _ := run(root + cases[3].yaml)
@@ -250,6 +257,32 @@ func TestSocketDeclarations(t *testing.T) {
 		all := strings.Join(out.Diagnostics, "\n")
 		if want == "" && strings.Contains(all, "error") || !strings.Contains(all, want) {
 			t.Errorf("%s: no %q in %q", options, want, all)
+		}
+	}
+}
+
+func TestMethodMoreVisibleThanItsClass(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	out, err := newPipeline(&fakeBuilder{}).Process(context.Background(), crn.New(crn.ServiceProject, "", crn.NewUUID(), crn.TypeProject), "shop", zipOf(t, map[string]string{"app.py": `
+@cactuize(visibility="private")
+class Admin:
+    @cactuize()
+    def closed(self): ...
+
+    @cactuize(visibility="public")
+    def open(self): ...
+`}))
+	if err != nil {
+		t.Fatal(err, out.Diagnostics)
+	}
+	if len(out.Diagnostics) != 1 || !strings.Contains(out.Diagnostics[0], "warning [CFG138] Admin.open is public, and its class is private") {
+		t.Errorf("%v", out.Diagnostics)
+	}
+	for _, f := range out.Functions {
+		if f.Spec.Name == "Admin.closed" && !slices.Equal(f.Spec.Visibility, []string{"private"}) {
+			t.Errorf("a method must not be opened by saying nothing: %v", f.Spec.Visibility)
 		}
 	}
 }

@@ -13,6 +13,9 @@ Most links between tables are kept by the code, not by foreign keys: the only co
 The tables are internal and can change with any version. Use the [HTTP API](../reference/http-api.md) from other programs.
 {% endhint %}
 
+The [scheduler](../runs.md#the-scheduler) has tables of its own in the schema `scheduler`: `schedules`, `runs`, `attempts`, `steps` and `events`. Runs hold inputs and
+results for 30 days.
+
 ## Projects
 
 ```mermaid
@@ -63,6 +66,16 @@ erDiagram
 | `repository_id` | text, UQ | the project |
 | `provider`, `owner`, `name` | text, UQ together | |
 | `created_at`, `updated_at` | time | |
+
+**`domains`**: the [domains](../build/addresses.md) that projects say are theirs.
+
+| Column | Type | About |
+|---|---|---|
+| `project_id`, `host` | uuid, text, PK together | one verified row per host |
+| `environment` | text | where it leads |
+| `token` | text | what the TXT record has to say |
+| `verified_at` | time | empty until then: the domain leads nowhere |
+| `created_by`, `created_at` | text, time | |
 
 ## Catalog
 
@@ -129,9 +142,18 @@ All of them also have `tenant_id` and `region`.
 | `status` | text | `building`, `ready` or `failed` |
 | `reason`, `diagnostics`, `output` | text | why it failed, and the last 64 KiB of the build |
 | `release` | text | the CRN of a release |
+| `changed`, `unchanged` | text | names of its functions, compared with what the alias served before |
 | `settings`, `stages`, `main` | text | from its `cactus.yaml` |
 | `made_by` | text | who began it |
 | `started_at`, `finished_at` | time | |
+
+**`source_files`**: the files of uploads, so that the next one only sends what changed. A file goes after 30 days without an upload that has it.
+
+| Column | Type | About |
+|---|---|---|
+| `project_id`, `hash` | text, PK together | SHA-256 of the content. Projects do not share files |
+| `data` | bytea | |
+| `used_at` | time | the last upload that had it |
 
 **`function_builds`**: images that exist, so that none is built twice.
 

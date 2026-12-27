@@ -43,7 +43,9 @@ type deploymentView struct {
 	From        *uuid.UUID         `json:"from,omitempty"`
 	Status      deployments.Status `json:"status"`
 	Reason      string             `json:"reason,omitempty"`
-	Release     string             `json:"release,omitempty"` // the same one is the same code
+	Release     string             `json:"release,omitempty"`   // the same one is the same code
+	Changed     []string           `json:"changed,omitempty"`   // functions that differ from what was served before
+	Unchanged   []string           `json:"unchanged,omitempty"` // those that go on as they were
 	By          string             `json:"by,omitempty"`
 	StartedAt   time.Time          `json:"started_at"`
 	FinishedAt  *time.Time         `json:"finished_at,omitempty"`
@@ -52,7 +54,7 @@ type deploymentView struct {
 func viewDeployment(d *deployments.Deployment) deploymentView {
 	v := deploymentView{
 		ID: d.ID, Number: d.Number, Environment: d.Alias, Kind: d.Kind, Source: d.Source, Ref: d.Ref, Commit: d.Commit, Dirty: d.Dirty,
-		From: d.From, Status: d.State(time.Now()), Reason: d.Reason, Release: d.Release, By: d.By, StartedAt: d.StartedAt, FinishedAt: d.FinishedAt,
+		From: d.From, Status: d.State(time.Now()), Reason: d.Reason, Release: d.Release, Changed: d.Changed, Unchanged: d.Unchanged, By: d.By, StartedAt: d.StartedAt, FinishedAt: d.FinishedAt,
 	}
 	if v.Status == deployments.Interrupted {
 		v.Reason = "It never ended: the API may have restarted"

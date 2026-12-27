@@ -1,0 +1,6 @@
+triggers:
+  - http: POST /
+steps:
+  first: { call: send }
+  approval: { after: first, wait_for: { event: approval, timeout: 1h } }
+  second: { after: approval, call: send, input: "${steps.approval}" }

@@ -5,7 +5,8 @@
 // standard output pointing at standard error: whatever the function, a dependency
 // or a child process prints is a log line and can never corrupt a reply.
 //
-// Around the function run, in this order: its auth check, then its middlewares.
+// Around the function run, in this order: its auth check, then its middlewares. Neither runs
+// for a Run, which nobody sent a request for.
 import { Buffer, isUtf8 } from "node:buffer";
 import { writeSync } from "node:fs";
 import { resolve } from "node:path";
@@ -19,10 +20,11 @@ const LOGS = 2;
 const DEBUG = process.env.CACTUS_DEBUG === "1";
 const MAX_RESPONSE = 6 << 20; // of a response that is not streamed, when the platform does not say
 const NO_BODY = new Set(["GET", "HEAD"]);
+const RUNS = new Set(["cron", "queue", "webhook", "function", "step"]);
 
 // Tells cactuskit what this shim runs: it refuses to load a function whose checks
 // would be skipped.
-process.env.CACTUS_SHIM_FEATURES = "middlewares,auth,websocket";
+process.env.CACTUS_SHIM_FEATURES = "middlewares,auth,websocket,runs,workflow";
 
 function write(fd, text) {
   const data = Buffer.from(text);
@@ -41,7 +43,9 @@ const log = (error) => write(LOGS, `${inspect(error)}\n`);
 async function load(target) {
   const at = target.lastIndexOf(":");
   const module = await import(pathToFileURL(resolve(target.slice(0, at))).href);
-  const declared = module[target.slice(at + 1)]?.[Symbol.for("cactus.declaration")];
+  // group.function, or only function
+  const found = target.slice(at + 1).split(".").reduce((from, name) => from?.[name], module);
+  const declared = found?.[Symbol.for("cactus.declaration")];
   if (typeof declared?.handler !== "function") throw new Error(`${target} is not declared with cactuize`);
   return declared;
 }
@@ -77,6 +81,10 @@ function toResponse(value) {
   return value instanceof Response ? value : Response.json(value ?? null);
 }
 
+function aboutRun({ id = "", attempt = 1, queue, scheduled_at } = {}) {
+  return Object.freeze({ id, attempt, ...(queue ? { queue } : {}), ...(scheduled_at ? { scheduledAt: new Date(scheduled_at) } : {}) });
+}
+
 // Call is one invocation of the function.
 class Call {
   constructor(declared, event) {
@@ -89,6 +97,7 @@ class Call {
       id: event.id,
       params: Object.freeze({ ...event.params }),
       state: {},
+      run: RUNS.has(event.entry) ? aboutRun(event.run) : undefined,
       get request() {
         return (request ??= buildRequest(event)); // most functions never look at it
       },
@@ -99,6 +108,10 @@ class Call {
   }
 
   async run() {
+    if (RUNS.has(this.event.entry)) {
+      if (this.declared.raw) throw new TypeError("a function with raw: true needs a request, which a Run does not have");
+      return this.handle(null);
+    }
     const { auth, middlewares = [], raw } = this.declared;
     if (!auth && middlewares.length === 0 && !raw) return this.handle(null);
     const request = (this.original = this.context.request);
@@ -364,6 +377,15 @@ async function serveSocket({ handler, auth, stateful }, event, context) {
   };
 }
 
+// advance runs a workflow from the top, and returns the fields of the reply: the steps that
+// it asks for, or how it ended. See the steps of cactuskit.
+async function advance(declared, event, call) {
+  const outcome = await declared.replay(event.workflow.steps ?? [], () => call.run());
+  if (outcome.suspended) return { status: 200, payload: null, suspended: true, steps: outcome.steps };
+  if (outcome.final) return { status: 500, payload: null, final: true, error: outcome.error };
+  return encode(outcome.result, false, event);
+}
+
 let crashed = null; // set during a call: ends it when the function's background work fails
 
 function crash(error) {
@@ -386,11 +408,13 @@ async function answer(declared, event) {
       };
     });
     const call = new Call(declared, event);
+    if (declared.workflow && !event.workflow) throw new Error("a workflow runs as a Run, with its steps so far");
     const work = declared.websocket
       ? serveSocket(declared, event, call.context)
+      : declared.workflow ? advance(declared, event, call)
       : call.run().then((result) => encode(result, declared.raw === true, event));
     const fields = await Promise.race([work, failure]);
-    reply = `${JSON.stringify({ id: event.id, ...fields, error: null, handler_ms: elapsed(start), usage: usage(cpu) })}\n`;
+    reply = `${JSON.stringify({ id: event.id, error: null, ...fields, handler_ms: elapsed(start), usage: usage(cpu) })}\n`;
   } catch (e) {
     let error = { code: "handler_error", message: "function raised an exception" };
     if (DEBUG || event.debug) error = { ...error, message: String(e?.message ?? e), stack: inspect(e) };

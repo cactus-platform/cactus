@@ -52,6 +52,8 @@ function endpoints (`/run/...`) and the webhook on one port, so exposing it expo
 | Ingress (TLS with your controller) | `ingress.enabled=true`, `ingress.className`, `ingress.host`, `ingress.tls.*` |
 | Cloud load balancer, no ingress controller | `service.type=LoadBalancer` (`service.annotations`) |
 | Just try it | `kubectl -n cactus port-forward svc/cactus-api 8080:80` |
+| Functions at `<project>--<environment>.fn.example.com` | `functionsDomain`, `ingress.functionsTlsSecretName` |
+| Domains of projects (`cactus domain add`) | `ingress.domains`, a list of `host` and `secretName` |
 
 `CMAESTRO_PUBLIC_URL` defaults to `https://<ingress.host>`; set `publicUrl` otherwise. GitHub can
 only call the webhook if the API is reachable from the internet; locally that takes a tunnel.
@@ -83,15 +85,22 @@ nothing about a call is kept before an admin turns on the telemetry settings: se
 [docs/observability.md](https://github.com/cactus-platform/cactus/blob/main/docs/observability.md). `telemetry.usage_every` needs the cluster's
 metrics-server.
 
+## Schedules and queues
+
+`scheduler.enabled=true` installs the scheduler, which starts functions with `cron` and `queue` triggers. Without it a
+deploy refuses them. Build its image from the
+[cmaestro-scheduler](https://github.com/cactus-platform/cmaestro-scheduler) repository, and name it in `scheduler.image`. It uses the
+Postgres of the API, in a schema of its own, and only the API can reach it.
+
 ## Credentials
 
-Generated at first install (`<release>-credentials`: admin token, pass key, passwords of Postgres, the store and ClickHouse, S3 keys) and
+Generated at first install (`<release>-credentials`: admin token, pass key, passwords of Postgres, the store and ClickHouse, the scheduler's token, S3 keys) and
 reused on upgrade. The Secret is **kept on `helm uninstall`**, because the volumes that
 outlive the release hold data protected by those passwords: delete it, the PVCs and the
 namespaces together for a clean start. `helm template` and GitOps tools that cannot `lookup`
 the cluster would generate new values on every render: for those, create the Secret yourself and
 set `credentials.existingSecret` (keys `admin-token`, `pass-key` (32 characters or more), `postgres-password`, `store-password`,
-`s3-access-key`, `s3-secret-key`, and `clickhouse-password` with `clickhouse.enabled`).
+`s3-access-key`, `s3-secret-key`, `clickhouse-password` with `clickhouse.enabled`, and `scheduler-token` with `scheduler.enabled`).
 
 ## OpenBao
 

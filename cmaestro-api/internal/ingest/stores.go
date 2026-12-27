@@ -15,7 +15,9 @@ import (
 	"github.com/cactus-platform/cmaestro-core/models"
 	coreRepositories "github.com/cactus-platform/cmaestro-core/repositories"
 	"github.com/cactus-platform/cmaestro-core/storage/bucket"
+	"github.com/cactus-platform/cmaestro-core/storage/sql"
 	"github.com/google/uuid"
+	"gorm.io/gorm/clause"
 )
 
 // Blobs stores change snapshots in the artifact bucket.
@@ -78,6 +80,7 @@ func fromModel(m *models.Change, project crn.CRN) change.Change {
 // Builds remembers image digests with the core FunctionBuildRepository.
 type Builds struct {
 	Repo coreRepositories.FunctionBuildRepository
+	DB   *sql.Client
 }
 
 // Find implements imagebuild.Index.
@@ -94,7 +97,14 @@ func (b Builds) Find(ctx context.Context, repository, hash string) (string, erro
 
 // Save implements imagebuild.Index.
 func (b Builds) Save(ctx context.Context, repository, hash, digest string) error {
-	return b.Repo.SaveFunctionBuild(ctx, &models.FunctionBuild{Repository: repository, Hash: hash, Digest: digest})
+	build := &models.FunctionBuild{Repository: repository, Hash: hash, Digest: digest}
+	if b.DB == nil {
+		return b.Repo.SaveFunctionBuild(ctx, build)
+	}
+	// The repository keeps the first digest, and a rebuild must count from now on.
+	return b.DB.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "repository"}, {Name: "hash"}}, DoUpdates: clause.AssignmentColumns([]string{"digest"}),
+	}).Create(build).Error
 }
 
 // ProjectCRN derives the project CRN of a repository. Tenancy does not exist
