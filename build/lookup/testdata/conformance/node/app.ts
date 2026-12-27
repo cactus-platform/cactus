@@ -1,4 +1,4 @@
-import { cactuize, http } from "cactuskit";
+import { cactuize, cron, http, queue } from "cactuskit";
 
 import type { Order } from "./order.ts";
 
@@ -43,3 +43,20 @@ export const chat = cactuize({ websocket: true, path: "/{room}" }, ({ message })
 export const talk = cactuize({ websocket: true, stateful: true }, async (socket) => {
   for await (const message of socket) socket.send(message);
 });
+
+export const Admin = cactuize(
+  {
+    prefix: "manage", visibility: "private", network: "cactus", warm: 1, memory: "256Mi",
+    retries: 2, onError: queue("alerts"), attributes: { "owner.team": "core" },
+  },
+  {
+    /** Removes someone. */
+    remove: cactuize({ method: "DELETE", path: "/{id}", attributes: { kind: "admin" } }, ({ id }: { id: string }) => id),
+    clean: cactuize(
+      { triggers: [cron("0 3 * * *", "Europe/Paris"), cron("@daily"), queue("clean")], warm: 0, memory: "64Mi", retries: 0, onSuccess: ["create"], onError: [] },
+      () => undefined,
+    ),
+  },
+);
+
+export const buy = cactuize({ workflow: true }, async ({ id }: { id: string }) => id);

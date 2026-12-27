@@ -1,4 +1,4 @@
-from cactuskit import ApiMethod, ApiProtocol, Resources, Socket, SocketEvent, cactuize, http, websocket
+from cactuskit import ApiMethod, ApiProtocol, Resources, Socket, SocketEvent, cactuize, cron, http, queue, websocket
 
 
 @cactuize()
@@ -41,3 +41,21 @@ def chat(event: SocketEvent):
 async def talk(socket: Socket):
     async for message in socket:
         socket.send(message)
+
+
+@cactuize(prefix="manage", visibility="private", network="cactus", warm=1, resources=Resources(memory="256Mi"),
+          retries=2, on_error=[queue("alerts")], attributes={"owner.team": "core"})
+class Admin:
+    @cactuize(triggers=[http("DELETE", "/{id}")], attributes={"kind": "admin"})
+    def remove(self, id: str):
+        """Removes someone."""
+        return id
+
+    @cactuize(triggers=[cron("0 3 * * *", "Europe/Paris"), cron("@daily"), queue("clean")], warm=0,
+              resources=Resources(memory="64Mi"), retries=0, on_success=[create], on_error=[])
+    def clean(self): ...
+
+
+@cactuize(workflow=True)
+def buy(id: str):
+    return id

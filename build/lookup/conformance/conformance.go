@@ -32,6 +32,14 @@ type function struct {
 	Visibility   []string       `json:"visibility"`
 	Scopes       []string       `json:"scopes"`
 	Attributes   map[string]any `json:"attributes"`
+
+	Controller string           `json:"controller"`
+	Prefix     string           `json:"prefix"`
+	Retries    *int             `json:"retries"`
+	OnSuccess  []lookup.Binding `json:"on_success"`
+	OnError    []lookup.Binding `json:"on_error"`
+	Inherited  []string         `json:"inherited"`
+	Workflow   *lookup.Workflow `json:"workflow"`
 }
 
 // Run analyzes the program at testdata/conformance/<language>. It is called from
@@ -58,9 +66,11 @@ func Run(t *testing.T, a lookup.Analyzer) {
 			t.Fatal(err)
 		}
 		got = append(got, function{
-			Name: strings.ToLower(s.Name), Args: s.Args, Entries: s.Entries, Resources: s.Resources,
+			Name: strings.ToLower(s.Name), Args: append([]lookup.Param{}, s.Args...), Entries: s.Entries, Resources: s.Resources,
 			Network: s.Network, Warm: s.Warm, WarmDeclared: s.WarmDeclared, Stateful: s.Stateful, Cache: s.Cache, Vary: s.Vary, Description: s.Description,
 			Visibility: s.Visibility, Scopes: s.Scopes, Attributes: attributes,
+			Controller: strings.ToLower(s.Controller), Prefix: s.Prefix, Retries: s.Retries, OnSuccess: lower(s.OnSuccess), OnError: lower(s.OnError),
+			Inherited: s.Inherited, Workflow: s.Workflow,
 		})
 	}
 	// Languages find functions in the order of their files and declarations.
@@ -68,6 +78,18 @@ func Run(t *testing.T, a lookup.Analyzer) {
 	slices.SortFunc(got, byName)
 	slices.SortFunc(want, byName)
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got  %+v\nwant %+v", got, want)
+		a, _ := json.MarshalIndent(got, "", " ")
+		b, _ := json.MarshalIndent(want, "", " ")
+		t.Fatalf("got  %s\nwant %s", a, b)
 	}
+}
+
+// lower gives the names of functions the case of those in expected.json.
+func lower(to []lookup.Binding) []lookup.Binding {
+	for _, b := range to {
+		if b.Kind == "function" {
+			b.Params["name"] = strings.ToLower(b.Params["name"])
+		}
+	}
+	return to
 }
