@@ -133,15 +133,14 @@ func projectCRN(id crn.UUID) crn.CRN {
 	return crn.CRN{Service: crn.ServiceProject, Type: crn.TypeProject, ID: id}
 }
 
-func (i *Invoker) find(ctx context.Context, id access.Resource) (catalog.Alias, *endpoint.Target, error) {
+// target returns the function that an identity names.
+func (i *Invoker) target(ctx context.Context, id access.Resource) (catalog.Alias, *endpoint.Target, error) {
 	alias, table, err := i.serves(ctx, id.Project, id.Environment)
 	if err != nil {
 		return alias, nil, err
 	}
-	for _, t := range table.Targets() {
-		if t.Spec.Name == id.Function {
-			return alias, &t, nil
-		}
+	if t := table.Target(id.Function); t != nil {
+		return alias, t, nil
 	}
 	return alias, nil, ErrNoFunction
 }
@@ -181,7 +180,7 @@ func (i *Invoker) Functions(ctx context.Context, project, alias string, s access
 
 // MayCall tells whether s may call a function, without calling it.
 func (i *Invoker) MayCall(ctx context.Context, target access.Resource, s access.Subject) (access.Decision, error) {
-	alias, t, err := i.find(ctx, target)
+	alias, t, err := i.target(ctx, target)
 	if err != nil {
 		return access.Decision{}, err
 	}
@@ -199,7 +198,7 @@ func (i *Invoker) mayCall(ctx context.Context, alias catalog.Alias, t endpoint.T
 // Identity returns what a function may do now, from the release that its
 // environment serves and the limit of its project.
 func (i *Invoker) Identity(ctx context.Context, id access.Resource) (*access.Function, error) {
-	alias, spec, err := i.find(ctx, id)
+	alias, spec, err := i.target(ctx, id)
 	if err != nil {
 		return nil, err
 	}

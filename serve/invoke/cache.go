@@ -63,6 +63,9 @@ type call struct {
 
 // shared reports whether the reply may go to other callers as well.
 func (c *call) shared() bool {
+	if c.ev.HTTP == nil {
+		return false
+	}
 	m := c.ev.HTTP.Method
 	return c.target.Spec.Cache != "" && (m == http.MethodGet || m == http.MethodHead)
 }
@@ -181,7 +184,7 @@ func (i *Invoker) throughCache(ctx context.Context, c *call, ttl time.Duration, 
 	}
 	switch {
 	case waiting && f.fit == personal:
-		res, err := i.run(ctx, c)
+		res, err := i.execute(ctx, c)
 		return Response{Result: res}, err
 	case f.err != nil || f.fit != storable:
 		return Response{Result: f.res}, f.err
@@ -203,7 +206,7 @@ func (i *Invoker) fly(ctx context.Context, c *call, key string, f *flight, ttl t
 		delete(i.flights, key)
 		i.mu.Unlock()
 	}()
-	f.res, f.err = i.run(ctx, c)
+	f.res, f.err = i.execute(ctx, c)
 	if f.fit = fitnessOf(f.res); f.err == nil && f.fit == storable {
 		f.reply = newReply(f.res)
 	}
