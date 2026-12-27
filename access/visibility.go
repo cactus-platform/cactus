@@ -3,6 +3,7 @@ package access
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -83,4 +84,15 @@ func (v Visibility) Resolve(id func(name string) (string, error)) (Visibility, e
 	}
 	v.Callers = callers
 	return v, nil
+}
+
+// Wider reports whether v lets someone in that other keeps out.
+func (v Visibility) Wider(other Visibility) bool {
+	switch {
+	case other.Public:
+		return false
+	case v.Public, v.Project && !other.Project:
+		return true
+	}
+	return slices.ContainsFunc(v.Callers, func(p Pattern) bool { return !slices.Contains(other.Callers, p) })
 }

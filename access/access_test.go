@@ -310,3 +310,19 @@ func TestInvoke(t *testing.T) {
 		t.Error("a visibility nobody loaded must be private")
 	}
 }
+
+func TestWider(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"public", "private", true}, {"public", "project", true}, {"project", "private", true}, {"shop/*", "private", true}, {"shop/*", "project", true},
+		{"private", "public", false}, {"private", "private", false}, {"project", "project", false}, {"shop/*", "shop/*", false}, {"public", "public", false},
+	} {
+		a, _ := ParseVisibility([]string{tc.a})
+		b, _ := ParseVisibility([]string{tc.b})
+		if a.Wider(b) != tc.want {
+			t.Errorf("%s wider than %s: %v", tc.a, tc.b, !tc.want)
+		}
+	}
+}
