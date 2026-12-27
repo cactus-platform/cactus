@@ -82,6 +82,10 @@ type Controller struct {
 type Result struct {
 	Controllers []Controller `json:"controllers"`
 	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
+	// Modules are the source files by path. Whatever else the project has is data,
+	// which any function may read. Always are modules that the runtime loads itself.
+	Modules map[string]Module `json:"modules,omitempty"`
+	Always  []string          `json:"always,omitempty"`
 }
 
 // Functions flattens the tree.

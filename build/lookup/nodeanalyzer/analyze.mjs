@@ -460,6 +460,58 @@ function dependencies() {
     : "the dependencies need a package-lock.json: run npm install and deploy it as well");
 }
 
+const needed = {}; // module -> what it needs, see lookup.Module
+for (const file of input.files) {
+  if (file in input.sources) needed[file] = { needs: [] };
+  else if (/\.[mc]?[jt]s$/.test(file) && !/\.d\.[mc]?ts$/.test(file)) needed[file] = { needs: [], unknown: "it is not a module that Cactus reads" };
+}
+
+const LOADERS = new Set(["require", "Worker", "fork", "eval", "registerHooks"]);
+
+// needs finds the project files that a module loads: what it imports, and any text
+// that is the path of one, such as that of a worker.
+function needs(file, program) {
+  const found = new Set();
+  let unknown = "";
+  const doubt = (node, what) => (unknown ||= `line ${node.loc.start.line} ${what}`);
+  const at = (path) => {
+    const target = posix.normalize(posix.join(/^\.\.?\//.test(path) ? posix.dirname(file) : "", path));
+    // require finds a file without its extension.
+    const names = [target, ...[".js", ".json", ".mjs", ".cjs", "/index.js"].map((x) => target + x)];
+    return names.filter((x) => files.has(x));
+  };
+  const add = (path) => {
+    for (const x of at(path)) if (x in needed && x !== file) found.add(x);
+  };
+  const specifier = (node, from) => {
+    if (from.startsWith("#") || (manifest?.name && (from === manifest.name || from.startsWith(manifest.name + "/")))) doubt(node, `imports ${from}, which package.json maps`);
+    else if (/^\.\.?\//.test(from)) add(from);
+  };
+  walk(program.body, (node) => {
+    if (node.source && (node.importKind === "type" || node.exportKind === "type")) return false; // gone when it runs
+    if (node.source && node.source.type === "StringLiteral") specifier(node, node.source.value);
+    const text = node.type === "StringLiteral" || node.type === "TemplateLiteral" ? literal(node) : undefined;
+    if (text !== undefined && /^[^\s:?#]+$/.test(text)) add(text);
+    const dynamic = node.type === "ImportExpression" || (node.type === "CallExpression" && node.callee.type === "Import");
+    if (dynamic) {
+      const from = literal(node.source ?? node.arguments[0]);
+      if (from === undefined) doubt(node, "imports a module that is not written out");
+      else specifier(node, from);
+    } else if (node.type === "CallExpression" || node.type === "NewExpression") {
+      const name = reference(node.callee);
+      if (LOADERS.has(name) && (name === "eval" || !fixed(node.arguments[0]))) doubt(node, `uses ${name} with something that is not written out`);
+    }
+    return true;
+  });
+  return { needs: [...found].sort(), ...(unknown ? { unknown } : {}) };
+}
+
+// fixed tells whether a path is written out: "./a.js", or new URL("./a.js", import.meta.url).
+function fixed(node) {
+  node = unwrap(node);
+  return literal(node) !== undefined || (node?.type === "NewExpression" && reference(node.callee) === "URL" && literal(node.arguments[0]) !== undefined);
+}
+
 if (input.package !== null) dependencies();
 const entryPoints = [];
 for (const file of Object.keys(input.sources).sort()) {
@@ -469,11 +521,24 @@ for (const file of Object.keys(input.sources).sort()) {
   if (program && analyze(file, program)) entryPoints.push(file);
 }
 const visited = new Set();
+const loaded = [];
 while (entryPoints.length) {
   const file = entryPoints.pop();
   if (visited.has(file)) continue;
   visited.add(file);
   const program = load(file);
-  if (program) entryPoints.push(...runnable(file, program));
+  if (!program) continue;
+  entryPoints.push(...runnable(file, program));
+  needed[file] = needs(file, program);
+  // Loaded in another way than with import: followed too, but not checked.
+  loaded.push(...needed[file].needs);
 }
-process.stdout.write(JSON.stringify({ controllers, diagnostics }));
+while (loaded.length) {
+  const file = loaded.pop();
+  if (visited.has(file) || !(file in input.sources)) continue;
+  visited.add(file);
+  const program = load(file);
+  needed[file] = program ? needs(file, program) : { needs: [], unknown: "it cannot be parsed" };
+  loaded.push(...needed[file].needs);
+}
+process.stdout.write(JSON.stringify({ controllers, diagnostics, modules: needed }));

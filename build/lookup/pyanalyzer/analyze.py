@@ -403,7 +403,7 @@ def build_controller(node, call, name, rel, diags, functions):
     return {"name": node.name, "defaults": defaults, "children": children}
 
 
-def analyze_file(path, rel, controllers, diags, classes):
+def analyze_file(path, rel, controllers, diags, classes, known, modules):
     try:
         tree = ast.parse(open(path, encoding="utf-8").read(), filename=rel)
     except SyntaxError as e:
@@ -420,6 +420,7 @@ def analyze_file(path, rel, controllers, diags, classes):
             call, _ = decoration(node, "cactuize")
             if call is not None:
                 controllers.append({"name": "", "children": [build_spec(node, call, rel, diags, functions)]})
+    modules[rel] = needs_of(tree, rel, known)
     out_of_reach(tree, rel, diags)
     remember_classes(tree, rel, classes)
 
@@ -502,17 +503,82 @@ def inherited_methods(classes, diags):
                 todo.append((parent, theirs))
 
 
+# Names that load code which is not written as an import.
+DYNAMIC = {"importlib", "pkgutil", "runpy", "imp", "zipimport"}
+DYNAMIC_CALLS = {"__import__", "exec", "eval", "execfile"}
+
+
+def resolve(name, known):
+    """The files that importing a dotted name runs: its packages, then itself."""
+    out, at = [], ""
+    for part in name.split("."):
+        at = f"{at}/{part}" if at else part
+        found = [f for f in (f"{at}/__init__.py", f"{at}.py") if f in known]
+        out += found
+    return out
+
+
+def needs_of(tree, rel, known):
+    """The project files that a module imports, and why that may not be all of them."""
+    package = rel.split("/")[:-1]
+    needs = set(resolve(".".join(package), known)) if package else set()
+    unknown = ""
+    docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
+
+    def below(name):  # import * takes what __all__ names, which can be any module of the package
+        prefix = name.replace(".", "/") + "/" if name else ""
+        return [f for f in known if f.startswith(prefix)] if f"{prefix}__init__.py" in known else []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                needs.update(resolve(a.name, known))
+                if a.name.split(".")[0] in DYNAMIC:
+                    unknown = unknown or f"line {node.lineno} uses {a.name}"
+        elif isinstance(node, ast.ImportFrom):
+            base = package[:len(package) - node.level + 1] if node.level else []
+            origin = ".".join(base + ([node.module] if node.module else []))
+            if not node.level and origin.split(".")[0] in DYNAMIC:
+                unknown = unknown or f"line {node.lineno} uses {origin}"
+            if origin:
+                needs.update(resolve(origin, known))
+            for a in node.names:
+                needs.update(below(origin) if a.name == "*" else resolve(f"{origin}.{a.name}".strip("."), known))
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in DYNAMIC_CALLS:
+            unknown = unknown or f"line {node.lineno} uses {node.func.id}"
+        elif isinstance(node, ast.Attribute) and node.attr in ("path", "meta_path", "path_hooks", "modules") \
+                and isinstance(node.value, ast.Name) and node.value.id == "sys":
+            unknown = unknown or f"line {node.lineno} uses sys.{node.attr}"
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
+            text = node.value
+            if text.endswith(".py"):
+                unknown = unknown or f"line {node.lineno} names a Python file"
+            module = text.split(":")[0]
+            if ("." in module or ":" in text) and all(p.isidentifier() for p in module.split(".")):
+                needs.update(resolve(module, known))  # "app.models" or "app:main", for a framework to load
+    needs.discard(rel)
+    return {"needs": sorted(needs), "unknown": unknown}
+
+
+# Python runs these by itself when they are at the root.
+STARTUP = ("sitecustomize.py", "usercustomize.py")
+
+
 def main():
     root = sys.argv[1]
-    controllers, diags, classes = [], [], {}
+    controllers, diags, classes, modules, found = [], [], {}, {}, []
     for dirpath, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in (".git", "__pycache__", "venv", ".venv", "node_modules"))
         for f in sorted(files):
             if f.endswith(".py"):
                 p = os.path.join(dirpath, f)
-                analyze_file(p, os.path.relpath(p, root), controllers, diags, classes)
+                found.append((p, os.path.relpath(p, root)))
+    known = {rel for _, rel in found}
+    for p, rel in found:
+        analyze_file(p, rel, controllers, diags, classes, known, modules)
     inherited_methods(classes, diags)
-    json.dump({"controllers": controllers, "diagnostics": diags}, sys.stdout)
+    json.dump({"controllers": controllers, "diagnostics": diags, "modules": modules,
+               "always": [f for f in STARTUP if f in known]}, sys.stdout)
 
 
 main()

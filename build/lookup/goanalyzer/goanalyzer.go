@@ -57,6 +57,7 @@ func (Analyzer) Analyze(ctx context.Context, fsys fs.FS, root string) (lookup.Re
 		root = "."
 	}
 	var res lookup.Result
+	var sources []string
 	seen := map[string]string{}
 	err := fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -72,6 +73,9 @@ func (Analyzer) Analyze(ctx context.Context, fsys fs.FS, root string) (lookup.Re
 			return nil
 		}
 		name := d.Name()
+		if path.Ext(name) == ".go" {
+			sources = append(sources, strings.TrimPrefix(strings.TrimPrefix(p, root), "/"))
+		}
 		if path.Ext(name) != ".go" || strings.HasSuffix(name, "_test.go") ||
 			strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".") {
 			return nil
@@ -84,6 +88,9 @@ func (Analyzer) Analyze(ctx context.Context, fsys fs.FS, root string) (lookup.Re
 			func() map[string]*ast.StructType { return structs(fsys, path.Dir(p)) }, seen, &res)
 		return nil
 	})
+	if err == nil {
+		res.Modules = modules(fsys, root, sources)
+	}
 	return res, err
 }
 
