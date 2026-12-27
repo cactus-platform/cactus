@@ -17,6 +17,7 @@ import (
 
 	"github.com/cactus-platform/cactus/access"
 	"github.com/cactus-platform/cactus/build/lookup"
+	"github.com/cactus-platform/cactus/build/trigger"
 	"github.com/cactus-platform/cactus/serve/endpoint"
 	"github.com/cactus-platform/cactus/serve/invoke"
 	"github.com/cactus-platform/cmaestro-core/models"
@@ -120,6 +121,10 @@ type settings struct {
 	MiddlewareGroups [][]string       `json:"middleware_groups,omitempty"`
 	Cache            string           `json:"cache,omitempty"`
 	Vary             []string         `json:"vary,omitempty"`
+	// Retries is there for a function that starts without a request.
+	Retries   *int             `json:"retries,omitempty"`
+	OnSuccess []lookup.Binding `json:"on_success,omitempty"`
+	OnError   []lookup.Binding `json:"on_error,omitempty"`
 }
 
 func toView(p *models.Repository, environment string, f invoke.Served) view {
@@ -141,6 +146,13 @@ func settingsOf(f invoke.Served) *settings {
 		Network: s.Network, Warm: s.Warm, Resources: s.Resources, File: s.File, Line: s.Line,
 		Isolation: s.Isolation, Stateful: s.Stateful, Return: s.Return, Entries: append([]lookup.Binding{}, s.Entries...),
 		Auth: s.Auth, Middlewares: append([]string{}, s.Middlewares...), MiddlewareGroups: s.MiddlewareGroups, Cache: s.Cache, Vary: s.Vary,
+		OnSuccess: s.OnSuccess, OnError: s.OnError,
+	}
+	for _, e := range s.Entries {
+		if e.Kind == trigger.Cron || e.Kind == trigger.Queue {
+			n := trigger.Retries(s, e.Kind)
+			out.Retries = &n
+		}
 	}
 	if len(out.Visibility) == 0 {
 		out.Visibility = []string{"public"}

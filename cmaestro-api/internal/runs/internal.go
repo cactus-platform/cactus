@@ -11,7 +11,7 @@ import (
 )
 
 // Register mounts what the scheduler asks, under /internal/v1. Nobody else has its
-// token, and the ingress does not lead there.
+// token: these routes share the address of the API, so it is all that protects them.
 func (s *Service) Register(r chi.Router) {
 	if s == nil || !s.Scheduler.Installed() {
 		return
