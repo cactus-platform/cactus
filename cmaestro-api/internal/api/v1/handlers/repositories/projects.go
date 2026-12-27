@@ -7,6 +7,7 @@ import (
 	"cmaestro-api/internal/deployments"
 	"cmaestro-api/internal/ingest"
 	"cmaestro-api/internal/people"
+	"cmaestro-api/internal/sources"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,7 @@ type Projects struct {
 	History forgetter
 	// Deployments are the records, and Switch changes what environments serve.
 	Deployments deployments.Store
+	Sources     sources.Store // files of earlier uploads
 	Switch      switcher
 }
 
@@ -78,6 +80,7 @@ func newProjects(app *bootstrap.App) *Projects {
 		Instances:    app.Services.Invoker,
 		People:       app.Services.People,
 		Settings:     app.Services.Settings,
+		Sources:      app.Services.Sources,
 	}
 	if app.Services.Ingestor != nil {
 		p.Deployments, p.Switch = app.Services.Ingestor.Records, app.Services.Ingestor
@@ -269,6 +272,11 @@ func (h *Projects) Delete(w http.ResponseWriter, r *http.Request) {
 	if h.Deployments != nil {
 		if err := h.Deployments.Forget(r.Context(), id.String()); err != nil {
 			log.Printf("projects: %s: forgetting its deployments: %v", id, err)
+		}
+	}
+	if h.Sources != nil {
+		if err := h.Sources.Forget(r.Context(), id.String()); err != nil {
+			log.Printf("projects: %s: forgetting its files: %v", id, err)
 		}
 	}
 	if h.People.Store != nil {

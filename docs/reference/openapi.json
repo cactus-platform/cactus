@@ -1087,6 +1087,9 @@
                       "platform.cactus.repository.id": {
                         "type": "string"
                       },
+                      "platform.cactus.repository.manifest": {
+                        "type": "string"
+                      },
                       "platform.cactus.repository.source": {
                         "type": "string",
                         "format": "binary"
@@ -1464,6 +1467,54 @@
           },
           "409": {
             "description": "Not possible now, or like this: the code and the message say why"
+          }
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/missing-files": {
+      "post": {
+        "operationId": "FindMissingFiles",
+        "summary": "Ask which files an upload has to contain, because the project never had them",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "environment": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "files"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The paths of the missing files"
+          },
+          "400": {
+            "description": "Invalid manifest"
+          },
+          "404": {
+            "description": "Repository not found"
           }
         }
       }

@@ -12,6 +12,7 @@ import (
 	"cmaestro-api/internal/replies"
 	"cmaestro-api/internal/sessions"
 	"cmaestro-api/internal/settings"
+	"cmaestro-api/internal/sources"
 	"cmaestro-api/internal/stack"
 	"cmaestro-api/internal/xray"
 	"context"
@@ -55,6 +56,8 @@ import (
 const defaultRegistryEndpoint = "localhost:5001"
 
 type Services struct {
+	// Sources are the files of earlier uploads.
+	Sources    sources.Store
 	Repository coreServices.RepositoryService
 	Ingest     coreServices.IngestService
 	// Ingestor builds uploaded revisions in the background.
@@ -244,6 +247,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 			watch.close()
 		},
 		Guard:      guard,
+		Sources:    sources.SQL{DB: conns.SQL},
 		People:     who,
 		Settings:   numbers,
 		History:    watch.history,

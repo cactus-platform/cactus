@@ -50,6 +50,7 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 								Properties: map[string]docs.Schema{
 									"platform.cactus.repository.source":      {Type: "string", Format: "binary"},
 									"platform.cactus.repository.id":          {Type: "string"},
+									"platform.cactus.repository.manifest":    {Type: "string"},
 									"platform.cactus.deployment.environment": {Type: "string"},
 									"platform.cactus.deployment.commit":      {Type: "string"},
 									"platform.cactus.deployment.ref":         {Type: "string"},
@@ -111,10 +112,17 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 	})
 
 	registerDeploymentDocs(basePath)
+	docs.Register("POST", basePath+"/{id}/missing-files", docs.RouteMeta{
+		ID: "FindMissingFiles", Summary: "Ask which files an upload has to contain, because the project never had them",
+		RequestBody: &docs.RequestBody{Required: true, Content: map[string]docs.Content{"application/json": {Schema: docs.Schema{
+			Type: "object", Required: []string{"files"}, Properties: map[string]docs.Schema{"environment": {Type: "string"}, "files": {Type: "object"}}}}}},
+		Responses: map[string]docs.Response{"200": {Description: "The paths of the missing files"}, "400": {Description: "Invalid manifest"}, "404": {Description: "Repository not found"}},
+	})
 
 	r.With(g.RequireScope(access.ProjectList)).Get("/", h.List)
 	r.With(g.RequireProject(access.ProjectGet, idParam)).Get("/{id}", h.Get)
 	r.With(g.RequireScope(access.ProjectDeploy, access.ProjectCreate)).Post("/", byContentType(p.CreateEmpty, h.Create)) // the handlers check the project
+	r.With(g.RequireScope(access.ProjectDeploy)).Post("/{id}/missing-files", p.MissingFiles)                             // so does this one
 	r.With(g.RequireProject(access.ProjectUpdate, idParam)).Patch("/{id}", p.Rename)
 	r.With(g.RequireProject(access.ProjectDelete, idParam)).Delete("/{id}", p.Delete)
 	p.environmentRoutes(r, g)

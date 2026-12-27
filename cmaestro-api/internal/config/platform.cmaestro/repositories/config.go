@@ -24,6 +24,10 @@ type Config struct {
 	DirtyFieldName       string `json:"dirtyFieldName"`
 	RebuildFieldName     string `json:"rebuildFieldName"`
 
+	// Multipart field with every file of the project and its hash. The archive then only
+	// has those that the platform misses.
+	ManifestFieldName string `json:"manifestFieldName"`
+
 	MaxUploadSize int64 `json:"maxUploadSize"`
 
 	Errors *Errors
@@ -49,6 +53,7 @@ func Load() *Config {
 		RefFieldName:            "platform.cactus.deployment.ref",
 		DirtyFieldName:          "platform.cactus.deployment.dirty",
 		RebuildFieldName:        "platform.cactus.deployment.rebuild",
+		ManifestFieldName:       "platform.cactus.repository.manifest",
 		MaxUploadSize:           10 << 20,
 
 		Errors: &Errors{
