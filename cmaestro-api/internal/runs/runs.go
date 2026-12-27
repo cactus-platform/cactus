@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,6 +85,10 @@ type Order struct {
 	// By is the function that asks, zero for a person. Chain comes from its pass.
 	By    access.Resource
 	Chain pass.Chain
+	// Kind is what asks, when the queue or the function does not say it.
+	Kind string
+	// Once, when set, names the order: another one of the same name changes nothing.
+	Once string
 }
 
 // MaxDelay is how long a Run may wait before it begins.
@@ -129,14 +134,17 @@ func (s *Service) Create(ctx context.Context, o Order) (uuid.UUID, error) {
 	if err != nil {
 		return uuid.Nil, err
 	}
+	if o.Once != "" { // the scheduler keeps the first Run of an id
+		id = uuid.NewSHA1(project, []byte(strings.Join([]string{o.Environment.Name, t.Spec.Name, o.Once}, "\x00")))
+	}
 	now := s.now()
-	kind := endpoint.EntryFunction
+	kind := cmp.Or(o.Kind, endpoint.EntryFunction)
 	if o.Queue != "" {
 		kind = endpoint.EntryQueue
 	}
 	r := New{
 		ID: id, Project: project, Environment: o.Environment.Name, Queue: o.Queue, Input: o.Input, Policy: policyOf(t.Spec, kind),
-		Creator: o.By.String(), Root: id, Since: now.Add(o.Delay), DueAt: now.Add(o.Delay), MaxTotal: set.Int(settings.RunsMaxTotal),
+		Creator: o.By.String(), Root: id, Kind: o.Kind, Since: now.Add(o.Delay), DueAt: now.Add(o.Delay), MaxTotal: set.Int(settings.RunsMaxTotal),
 	}
 	if o.Queue == "" {
 		r.Function = t.Spec.Name
@@ -316,12 +324,12 @@ func plan(w lookup.Workflow) *lookup.Workflow {
 	return &w
 }
 
-// Start begins the workflow that a request asked for, and answers with the id of its Run.
+// Start begins the Run that a request asked for, and answers with the id of its Run.
 func (s *Service) Start(ctx context.Context, w invoke.Start) invoke.Response {
 	no := func(status int, code, message string) invoke.Response {
 		return invoke.Response{Result: endpoint.Result{Status: status, Error: &endpoint.Error{Code: code, Message: message}}}
 	}
-	o := Order{Environment: Environment{Project: uuid.UUID(w.Project.ID), Name: w.Environment}, Function: w.Function, Input: w.Input, Chain: w.Caller.Chain}
+	o := Order{Environment: Environment{Project: uuid.UUID(w.Project.ID), Name: w.Environment}, Function: w.Function, Input: w.Input, Chain: w.Caller.Chain, Kind: w.Kind, Once: w.Delivery}
 	if f := w.Caller.Subject.Function; f != nil {
 		o.By = f.ID
 	}
@@ -334,7 +342,7 @@ func (s *Service) Start(ctx context.Context, w invoke.Start) invoke.Response {
 		if !errors.Is(err, ErrUnavailable) || s.Scheduler.Installed() {
 			log.Printf("runs: starting %s of %s/%s: %v", w.Function, o.Environment.Project, w.Environment, err)
 		}
-		return no(http.StatusServiceUnavailable, "scheduler_unavailable", "no scheduler answers, so the workflow did not start")
+		return no(http.StatusServiceUnavailable, "scheduler_unavailable", "no scheduler answers, so nothing started")
 	}
 	body, err := json.Marshal(map[string]any{"run": id})
 	if err != nil {

@@ -1,4 +1,4 @@
-from cactuskit import ApiMethod, ApiProtocol, Resources, Socket, SocketEvent, cactuize, cron, http, queue, websocket
+from cactuskit import ApiMethod, ApiProtocol, Resources, Socket, SocketEvent, cactuize, cron, http, queue, webhook, websocket
 
 
 @cactuize()
@@ -51,7 +51,7 @@ class Admin:
         """Removes someone."""
         return id
 
-    @cactuize(triggers=[cron("0 3 * * *", "Europe/Paris"), cron("@daily"), queue("clean")], warm=0,
+    @cactuize(triggers=[cron("0 3 * * *", "Europe/Paris"), cron("@daily"), queue("clean"), webhook("github", secret="CLEAN_SECRET")], warm=0,
               resources=Resources(memory="64Mi"), retries=0, on_success=[create], on_error=[])
     def clean(self): ...
 

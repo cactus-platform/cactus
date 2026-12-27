@@ -217,6 +217,14 @@
         "params": {
           "name": "clean"
         }
+      },
+      {
+        "kind": "webhook",
+        "params": {
+          "provider": "github",
+          "secret": "CLEAN_SECRET",
+          "path": "/"
+        }
       }
     ],
     "resources": {

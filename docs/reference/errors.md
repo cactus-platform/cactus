@@ -88,9 +88,10 @@ They are in the API's log and, for Git, in the commit status.
 | `TRG104` | *warning:* `retries`, `on_success` or `on_error` on a function that only requests start |
 | `TRG105` | a schedule or its time zone cannot be read, or never comes |
 | `TRG106` | `auth`, middlewares, a required argument or the raw request, on a function that starts without one |
-| `TRG107` | `cron`, `queue` or a workflow on a Cactus without a scheduler |
+| `TRG107` | `cron`, `queue`, `webhook` or a workflow on a Cactus without a scheduler |
 | `TRG108` | two functions take the same queue |
 | `TRG109` | a destination that does not exist, or needs a request |
+| `TRG110` | a webhook names a variable that no environment of `cactus.yaml` has |
 | `WFL101` | a file in `workflows/` cannot be read, has an unknown field, or the name of another function |
 | `WFL102` | a step lacks something, or says too much |
 | `WFL103` | steps that wait for each other, or for one that does not exist |

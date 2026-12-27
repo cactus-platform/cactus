@@ -17,7 +17,7 @@
 * [Call functions](build/calling-functions.md)
 * [Cache replies](cache.md)
 * [Event streams and WebSockets](realtime.md)
-* [Schedules and queues](runs.md)
+* [Schedules, queues and webhooks](runs.md)
 * [Workflows](workflows.md)
 
 ## Deploy

@@ -206,14 +206,17 @@ function triggers(node, option, called, fail) {
   const out = [];
   for (const item of node.elements) {
     const kind = called(item);
-    const args = ["http", "cron", "queue"].includes(kind) ? unwrap(item).arguments.map(literal) : [];
-    if (args.length < 1 || args.length > (kind === "queue" ? 1 : 2) || args.some((x) => typeof x !== "string")) return wrong(item ?? node);
-    const [first, second] = args;
+    const [least, most] = { http: [1, 2], cron: [1, 2], queue: [1, 1], webhook: [2, 3] }[kind] ?? [1, 0];
+    const args = most ? unwrap(item).arguments.map(literal) : [];
+    if (args.length < least || args.length > most || args.some((x) => typeof x !== "string")) return wrong(item ?? node);
+    const [first, second, third] = args;
     if (kind === "http") {
       if (!METHODS.has(first.toUpperCase())) return wrong(item);
       out.push({ kind, params: { method: first.toUpperCase(), path: second ?? "/" } });
     } else if (kind === "cron") {
       out.push({ kind, params: { schedule: first, ...(second ? { timezone: second } : {}) } });
+    } else if (kind === "webhook") {
+      out.push({ kind, params: { provider: first, secret: second, path: third ?? "/" } });
     } else {
       out.push({ kind, params: { name: first } });
     }

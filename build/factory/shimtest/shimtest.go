@@ -253,6 +253,8 @@ func Run(t *testing.T, command Command) {
 		want(t, s.send(`{"id":"1","entry":"queue","payload":{"name":"ada"},"run":{"id":"r1","attempt":2,"queue":"mail"}}`), "1", 200, `["ada","r1",2,"mail",0]`)
 		want(t, s.send(`{"id":"2","entry":"cron","payload":{},"run":{"id":"r2","attempt":1,"scheduled_at":"2026-06-01T03:00:00Z"}}`), "2", 200, `["","r2",1,"",2026]`)
 		want(t, s.send(`{"id":"3","entry":"step","payload":{"name":"bob"},"run":{"id":"r3","attempt":1}}`), "3", 200, `["bob","r3",1,"",0]`)
+		// Nobody has to declare everything that a webhook tells.
+		want(t, s.send(`{"id":"5","entry":"webhook","payload":{"payload":{"ref":"main"},"event":"push","delivery":"d1"},"run":{"id":"r5","attempt":1}}`), "5", 200, `["","r5",1,"",0]`)
 		// The next call has no Run.
 		want(t, s.send(`{"id":"4","payload":{"name":"ada"}}`), "4", 200, `["ada","",0,"",0]`)
 		s.end()

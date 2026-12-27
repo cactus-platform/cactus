@@ -151,7 +151,7 @@ func settingsOf(f invoke.Served) *settings {
 		OnSuccess: s.OnSuccess, OnError: s.OnError, Workflow: s.Workflow,
 	}
 	for _, e := range s.Entries {
-		if !s.Graph() && (e.Kind == trigger.Cron || e.Kind == trigger.Queue) {
+		if !s.Graph() && (e.Kind == trigger.Cron || e.Kind == trigger.Queue || e.Kind == trigger.Webhook) {
 			n := trigger.Retries(s, e.Kind)
 			out.Retries = &n
 		}

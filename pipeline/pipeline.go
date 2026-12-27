@@ -157,7 +157,13 @@ func (p Pipeline) Process(ctx context.Context, project crn.CRN, projectName stri
 			broken = broken || d.Severity == lookup.SeverityError
 		}
 	}
-	for _, d := range trigger.CheckProject(functions, trigger.Platform{Language: string(rt.Language), Scheduler: p.Scheduler}) {
+	variables := map[string]bool{}
+	for _, vars := range cfg.Env {
+		for name := range vars {
+			variables[name] = true
+		}
+	}
+	for _, d := range trigger.CheckProject(functions, trigger.Platform{Language: string(rt.Language), Scheduler: p.Scheduler, Variables: variables}) {
 		out.Diagnostics = append(out.Diagnostics, d.File+": "+d.String())
 		broken = broken || d.Severity == lookup.SeverityError
 	}

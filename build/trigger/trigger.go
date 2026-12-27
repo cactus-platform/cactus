@@ -18,6 +18,7 @@ const (
 	WebSocket = "websocket"
 	Cron      = "cron"
 	Queue     = "queue"
+	Webhook   = "webhook"
 )
 
 // Delivery is how an occurrence of a trigger reaches its function.
@@ -52,10 +53,10 @@ var Kinds = []Kind{
 	{Name: WebSocket, Delivery: Direct, Supported: true, Params: []Param{{Name: "path"}}},
 	{Name: Cron, Delivery: Queued, Supported: true, Params: []Param{{Name: "schedule", Required: true}, {Name: "timezone"}}},
 	{Name: Queue, Delivery: Queued, Supported: true, Params: []Param{{Name: "name", Required: true}}},
+	{Name: Webhook, Delivery: Queued, Supported: true, Params: []Param{{Name: "provider", Required: true}, {Name: "secret", Required: true}, {Name: "path"}}},
 	{Name: "graphql", Delivery: Direct, Params: []Param{{Name: "query"}, {Name: "mutation"}}},
 	{Name: "cli", Delivery: Direct, Params: []Param{{Name: "command", Required: true}}},
 	{Name: "grpc", Delivery: Direct, Params: []Param{{Name: "method", Required: true}}},
-	{Name: "webhook", Delivery: Direct, Params: []Param{{Name: "target", Required: true}}},
 	{Name: "kafka", Delivery: Queued, Params: []Param{{Name: "topic", Required: true}}},
 }
 
@@ -79,6 +80,7 @@ const (
 	CodeScheduler   = "TRG107" // nothing would start it: there is no scheduler
 	CodeQueue       = "TRG108" // two functions of one queue
 	CodeDestination = "TRG109" // a destination that does not exist
+	CodeSecret      = "TRG110" // a webhook whose secret no environment has
 )
 
 // Check reports what is wrong with the triggers of a function. A function must

@@ -20,7 +20,7 @@ const LOGS = 2;
 const DEBUG = process.env.CACTUS_DEBUG === "1";
 const MAX_RESPONSE = 6 << 20; // of a response that is not streamed, when the platform does not say
 const NO_BODY = new Set(["GET", "HEAD"]);
-const RUNS = new Set(["cron", "queue", "function", "step"]);
+const RUNS = new Set(["cron", "queue", "webhook", "function", "step"]);
 
 // Tells cactuskit what this shim runs: it refuses to load a function whose checks
 // would be skipped.

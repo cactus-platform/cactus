@@ -1,4 +1,4 @@
-import { cactuize, cron, http, queue } from "cactuskit";
+import { cactuize, cron, http, queue, webhook } from "cactuskit";
 
 import type { Order } from "./order.ts";
 
@@ -53,7 +53,7 @@ export const Admin = cactuize(
     /** Removes someone. */
     remove: cactuize({ method: "DELETE", path: "/{id}", attributes: { kind: "admin" } }, ({ id }: { id: string }) => id),
     clean: cactuize(
-      { triggers: [cron("0 3 * * *", "Europe/Paris"), cron("@daily"), queue("clean")], warm: 0, memory: "64Mi", retries: 0, onSuccess: ["create"], onError: [] },
+      { triggers: [cron("0 3 * * *", "Europe/Paris"), cron("@daily"), queue("clean"), webhook("github", "CLEAN_SECRET")], warm: 0, memory: "64Mi", retries: 0, onSuccess: ["create"], onError: [] },
       () => undefined,
     ),
   },

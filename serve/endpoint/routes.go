@@ -28,6 +28,8 @@ type Route struct {
 	mount    int // number of segments of the function's route prefix
 	Target   Target
 	Raw      bool // the function takes the raw request
+	// Webhook is set when the request starts a Run, once its signature is checked.
+	Webhook *lookup.Binding
 }
 
 // Table is what one release serves, and does not change: every function, whatever
@@ -59,9 +61,12 @@ func Compile(targets []Target) (*Table, error) {
 		names[t.Spec.Name] = i
 		for _, e := range t.Spec.Entries {
 			method := strings.ToUpper(e.Params["method"])
+			var hook *lookup.Binding
 			switch {
 			case e.Kind == EntryWebSocket:
 				method = MethodWebSocket
+			case e.Kind == EntryWebhook:
+				method, hook = "POST", &e
 			case e.Kind != EntryHTTP:
 				continue
 			case method == "":
@@ -85,7 +90,7 @@ func Compile(targets []Target) (*Table, error) {
 			shapes[key] = t.Spec.Name
 			routes = append(routes, Route{
 				Method: method, Pattern: pattern, segments: segments, Target: t,
-				Raw: e.Params[ParamRequest] == RequestRaw, mount: len(split(prefix)),
+				Raw: e.Params[ParamRequest] == RequestRaw, mount: len(split(prefix)), Webhook: hook,
 			})
 		}
 	}

@@ -6,6 +6,9 @@ import (
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/runs"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -36,7 +39,7 @@ import (
 
 const app = `
 import os, pathlib, time
-from cactuskit import StepError, cactuize, cactus, chain, cron, current_run, http, queue, step
+from cactuskit import StepError, cactuize, cactus, chain, cron, current_run, http, queue, step, webhook
 
 def note(line):
     with open(os.environ["NOTES"], "a") as f:
@@ -60,6 +63,10 @@ def done(id: str, by: str):
 @cactuize(triggers=[queue("alerts")])
 def alert(error, input, function):
     note(f"alert {function} {input['id']} {error['code']}")
+
+@cactuize(triggers=[webhook("github", secret="GITHUB_SECRET")])
+def pushed(payload, event):
+    note(f"pushed {event} {payload['ref']}")
 
 @cactuize(triggers=[queue("slow")], retries=0)
 def slow():
@@ -221,6 +228,14 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
+type variables map[string]string
+
+func (v variables) Names(context.Context, crn.CRN, string) ([]string, error)     { return nil, nil }
+func (v variables) Fingerprint(context.Context, crn.CRN, string) (string, error) { return "", nil }
+func (v variables) Resolve(context.Context, crn.CRN, string) (invoke.Vars, error) {
+	return invoke.Vars{Env: v}, nil
+}
+
 // Two real schedulers, a real database and real functions. It needs CACTUS_TEST_SCHEDULER,
 // a built scheduler, CACTUS_TEST_POSTGRES and CACTUSKIT_PYTHON, and takes over a minute,
 // because a schedule cannot be faster.
@@ -249,7 +264,7 @@ func TestEndToEnd(t *testing.T) {
 	defer srv.Close()
 	pool := &sandbox.Pool{Provider: sandbox.ProcessProvider{}}
 	defer pool.Close()
-	inv := &invoke.Invoker{Aliases: w, Versions: w, Releases: w, Runner: pool, Passes: pass.Keys{Current: []byte(strings.Repeat("k", 40))}}
+	inv := &invoke.Invoker{Aliases: w, Versions: w, Releases: w, Runner: pool, Env: variables{"GITHUB_SECRET": "s3cret"}, Passes: pass.Keys{Current: []byte(strings.Repeat("k", 40))}}
 	inv.Launch = func(t endpoint.Target, _ []string) (string, sandbox.LaunchSpec) {
 		return t.Version.String(), sandbox.LaunchSpec{Name: t.Spec.Name, Dir: dir, Cmd: []string{"python3", "shim.py"}, Env: append(os.Environ(),
 			"CACTUS_TARGET=app:"+t.Spec.Name, "PYTHONPATH="+kit, "PYTHONDONTWRITEBYTECODE=1", "NOTES="+w.notes, "CACTUS_API="+srv.URL)}
@@ -310,6 +325,25 @@ func TestEndToEnd(t *testing.T) {
 	for _, id := range []string{good, refused} {
 		w.until(20*time.Second, "the wait", func() bool { s := state(id).Steps; return len(s) == 2 && s[1].State == "running" })
 	}
+	// A webhook is sent twice, and once by someone without the secret.
+	for i, secret := range []string{"s3cret", "s3cret", "guess"} {
+		body := `{"ref":"main"}`
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(body))
+		req, _ := http.NewRequest("POST", srv.URL+"/run/"+w.project.String()+"/prod/pushed", strings.NewReader(body))
+		req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		req.Header.Set("X-GitHub-Event", "push")
+		req.Header.Set("X-GitHub-Delivery", "d1")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if want := []int{202, 202, 401}[i]; res.StatusCode != want {
+			t.Errorf("webhook %d: %d", i, res.StatusCode)
+		}
+	}
+	w.until(20*time.Second, "the webhook", func() bool { return slices.Contains(w.lines("pushed"), "pushed push main") })
 	id := order("a")
 	w.until(20*time.Second, "on_success", func() bool { return slices.Contains(w.lines("done"), "done a send") })
 	bad := order("bad")
@@ -380,5 +414,8 @@ func TestEndToEnd(t *testing.T) {
 	_ = third.Process.Signal(syscall.SIGTERM)
 	if err := third.Wait(); err != nil {
 		t.Errorf("stopping: %v", err)
+	}
+	if n := len(w.lines("pushed")); n != 1 {
+		t.Errorf("the webhook ran %d times", n)
 	}
 }

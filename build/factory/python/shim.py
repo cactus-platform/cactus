@@ -21,7 +21,7 @@ A WebSocket function gets "entry": "websocket", and a payload with "type" (conne
 message, disconnect), "connection", "text" or "data" (base64), "session", "query" and
 "headers". Its output has "session" when the function changed it, "data" instead of a
 payload for bytes, and "close": {"code", "reason"} to end the connection.
-A Run gets "entry": "cron", "queue", "function" or "step", its input as the payload, no "http", and
+A Run gets "entry": "cron", "queue", "webhook", "function" or "step", its input as the payload, no "http", and
 "run": {"id", "attempt", "queue", "scheduled_at"}. Neither auth nor middlewares are about it.
 A workflow gets "workflow": {"steps": [...]}, what became of its steps so far. Its output has
 "suspended": true and "steps", the new ones, when it needs the result of a step. "final": true
@@ -398,12 +398,17 @@ class Reply:
             self.part(data)
 
 
-RUNS = ("cron", "queue", "function", "step")
+RUNS = ("cron", "queue", "webhook", "function", "step")
 
 
 def work(fn, chain, ev, reply):
     """Calls the function of a Run: nobody sent a request, so nothing checks one."""
     arguments = json_arguments(ev.get("payload"), None)
+    if ev["entry"] == "webhook":  # a function declares only what it wants to know about one
+        accepted = inspect.signature(fn).parameters.values()
+        if not any(p.kind is p.VAR_KEYWORD for p in accepted):
+            names = {p.name for p in accepted}
+            arguments = {k: v for k, v in arguments.items() if k in names}
     if chain is None:
         result = fn(**arguments)
     else:

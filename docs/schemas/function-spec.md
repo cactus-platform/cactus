@@ -29,7 +29,7 @@ instead of the code.
 | `file`, `line` | where it is declared |
 | `description` | from its documentation |
 | `args` | name, type and whether it is required |
-| `entries` | the triggers: `http`, `websocket`, `cron` or `queue`, with their `params` |
+| `entries` | the triggers: `http`, `websocket`, `cron`, `queue` or `webhook`, with their `params` |
 | `retries`, `on_success`, `on_error` | [Runs](../runs.md) |
 | `workflow` | a [workflow](../workflows.md): its `steps` and `output`, or `code`. One with steps has no image |
 | `resources` | `cpu`, `memory`, `timeout`, `max_concurrency` |

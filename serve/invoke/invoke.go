@@ -90,8 +90,8 @@ type Invoker struct {
 	Versions Versions
 	// Releases is for the steps of workflows, which stay on the release they began with.
 	Releases Releases
-	// Start begins the Run of a workflow that a request asked for, and answers with its
-	// id. Without it workflows cannot be started by requests.
+	// Start begins the Run of a workflow or a webhook that a request asked for, and answers with its
+	// id. Without it requests can start neither.
 	Start  func(ctx context.Context, s Start) Response
 	Runner Runner
 	// Launch tells the runner how to start a version: a pool key and a spec.
@@ -141,6 +141,8 @@ type Invoker struct {
 	limits  map[string]chan struct{}
 	streams map[string]int // open ones, by pool key
 	sockets map[string]int // connections of stateful functions, by pool key
+	// hookSecrets are what webhooks are signed with, by "<project>/<alias>".
+	hookSecrets map[string]hookSecret
 	// flights are the calls with a cached function that run now, by cache key.
 	flights map[string]*flight
 }
@@ -209,6 +211,9 @@ func (i *Invoker) serve(ctx context.Context, req Request, o *telemetry.Observati
 		refused.Refused = true
 		return *refused, nil
 	}
+	if f.route != nil && f.route.Webhook != nil {
+		return i.deliver(ctx, req, f, *f.route.Webhook), nil
+	}
 	if f.target.Spec.Workflow != nil && req.Work == nil {
 		return i.start(ctx, req, f), nil
 	}
@@ -273,6 +278,9 @@ func (i *Invoker) find(ctx context.Context, req *Request, o *telemetry.Observati
 	}
 	o.Enter(telemetry.StageAccess)
 	target := m.Route.Target
+	if m.Route.Webhook != nil {
+		return found{release: release.ID, target: target, alias: alias.Kind, trigger: endpoint.EntryWebhook, route: m.Route}, nil
+	}
 	d, err := i.decide(ctx, *req, alias, target)
 	if o != nil {
 		o.Decision = d.Reason

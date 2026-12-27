@@ -60,6 +60,7 @@ type Admin struct{}
 //cactus:cron 0 3 * * * Europe/Paris
 //cactus:cron @daily
 //cactus:queue clean
+//cactus:webhook github CLEAN_SECRET
 func (*Admin) Clean(context.Context) (any, error) { return nil, nil }
 
 //cactus:function workflow=true

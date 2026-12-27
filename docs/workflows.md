@@ -63,7 +63,7 @@ on_error:
 | Field | Meaning |
 |---|---|
 | `name` | the name of the file without its ending, unless this says otherwise |
-| `triggers` | `http: METHOD /path`, `queue: name`, `cron: "0 3 * * *"` or `cron: { schedule, timezone }` |
+| `triggers` | `http: METHOD /path`, `queue: name`, `cron: "0 3 * * *"` `cron: { schedule, timezone }` or `webhook: { provider, secret, path }`, whose [fields](runs.md#webhooks) are the input |
 | `steps` | by name, in any order |
 | `output` | the result of the workflow, `null` without it |
 | `description`, `visibility`, `on_success`, `on_error`, `id`, `renamed_from` | as for a function; `on_success` and `on_error` are lists of `queue: name` and `function: name` |

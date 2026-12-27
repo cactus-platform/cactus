@@ -234,6 +234,19 @@ func TestWorkflow(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 
+	hook := invoke.Start{Project: crn.CRN{ID: crn.UUID(project)}, Environment: "prod", Function: "send", Input: json.RawMessage(`{}`), Kind: "webhook", Delivery: "github / d1"}
+	var ids []any
+	for _, delivery := range []string{"github / d1", "github / d1", "github / d2"} {
+		hook.Delivery = delivery
+		if r := s.Start(context.Background(), hook); r.Result.Status != 202 || body["kind"] != "webhook" || body["root"] != body["id"] {
+			t.Errorf("%+v %v", r, body)
+		}
+		ids = append(ids, body["id"])
+	}
+	if ids[0] != ids[1] || ids[1] == ids[2] {
+		t.Errorf("a delivery is one run: %v", ids)
+	}
+
 	id := uuid.New()
 	if err := s.Send(context.Background(), project, id, "approval", nil); err != nil || path != "/v1/projects/"+project.String()+"/runs/"+id.String()+"/events" || body["name"] != "approval" {
 		t.Error(err, path, body)

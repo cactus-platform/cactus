@@ -1,11 +1,11 @@
 ---
-description: Schedules, queues, retries, and what happens to a result that nobody waits for.
+description: Schedules, queues, webhooks, retries, and what happens to a result that nobody waits for.
 ---
 
-# Schedules and queues
+# Schedules, queues and webhooks
 
-A request has someone who waits for the answer. A **Run** has nobody: a schedule, a queue or another Run started
-it, and Cactus keeps it until it succeeds or finally fails.
+A request has someone who waits for the answer. A **Run** has nobody: a schedule, a queue, a webhook or another Run
+started it, and Cactus keeps it until it succeeds or finally fails.
 
 ```python
 from cactuskit import cactuize, cactus, cron, http, queue
@@ -79,6 +79,53 @@ of `staging` cannot reach a queue of `prod`. `cactus.enqueue` returns the id of 
 
 The input is a JSON object, and its fields are the arguments. An input and a result have 1 MiB at most.
 
+## Webhooks
+
+Another service, such as GitHub or Stripe, calls a function when something happens, and signs what it sends:
+
+{% tabs %}
+{% tab title="Python" %}
+```python
+@cactuize(triggers=[webhook("github", secret="GITHUB_SECRET")])
+def on_push(payload: dict, event: str): ...
+```
+{% endtab %}
+{% tab title="Node.js" %}
+```ts
+export const onPush = cactuize({ triggers: [webhook("github", "GITHUB_SECRET")] },
+  ({ payload, event }: Webhook) => console.log(event, payload));
+```
+{% endtab %}
+{% tab title="Go" %}
+```go
+//cactus:function
+//cactus:webhook github GITHUB_SECRET
+func OnPush(ctx context.Context, in Push) (any, error) { return nil, nil }
+```
+{% endtab %}
+{% endtabs %}
+
+1. Put the secret that both sides share in a variable of the environment, and declare it in `cactus.yaml`: see
+   [Environments and secrets](build/environments-and-secrets.md). The code only has its name.
+2. Give the service the [address](build/calling-functions.md) of the function, such as
+   `https://cactus.example.com/a/shop/prod/on_push`. `cactus function show on_push` shows the route.
+
+| `provider` | Signature | `event` | `delivery` |
+| --- | --- | --- | --- |
+| `github` | `X-Hub-Signature-256`; choose the content type `application/json` | `push`, `ping`, … | `X-GitHub-Delivery` |
+| `stripe` | `Stripe-Signature` | `invoice.paid`, … | the id of the event |
+| `standard` | [Standard Webhooks](https://www.standardwebhooks.com), also with the headers of Svix | `type` in the body, if there is one | `webhook-id` |
+
+- Cactus checks the signature before anything runs, and answers a wrong one with a 401. The secret must not be empty.
+- The answer is a 202 with `{"run": "..."}`. The function then runs like one behind a queue, and is tried again 3 times by
+  default.
+- The function gets `payload` (the body), `event` and `delivery`. In Python it declares those that it wants.
+- A service that sends the same delivery again gets the same Run, for as long as Cactus keeps it.
+- Signatures of `stripe` and `standard` are refused after 5 minutes. GitHub signs neither the time nor the id: use HTTPS, so
+  that nobody can record what it sends.
+- The function stays private for everyone else. A path may come last: `webhook("stripe", "STRIPE_SECRET", "/stripe")`.
+- A new secret is known after `env.refresh`, a [setting](settings.md).
+
 ## What happens to a Run
 
 ```mermaid
@@ -92,7 +139,7 @@ stateDiagram-v2
   running --> canceled
 ```
 
-- **`retries`**: how often to try again after an error or a timeout, 3 by default for a queue and 0 for a schedule. The
+- **`retries`**: how often to try again after an error or a timeout, 3 by default for a queue or a webhook and 0 for a schedule. The
   waits grow from 10 seconds to an hour.
 - **Busy**: a 429 or a 503 is no error. The Run waits for a second, then longer, for a day at most.
 - **`on_success`**: queues and functions that get the result: its fields, or `{"result": ...}` when it is no object.

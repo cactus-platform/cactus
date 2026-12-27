@@ -100,6 +100,7 @@ type New struct {
 	ID          uuid.UUID       `json:"id"`
 	Project     uuid.UUID       `json:"project"`
 	Environment string          `json:"environment"`
+	Kind        string          `json:"kind,omitempty"` // webhook, or what the others say
 	Function    string          `json:"function,omitempty"`
 	Queue       string          `json:"queue,omitempty"`
 	Input       json.RawMessage `json:"input,omitempty"`

@@ -11,7 +11,7 @@ import sys
 BINDINGS = {"http", "websocket", "graphql", "cli", "kafka", "cron", "grpc", "webhook", "queue", "response", "function"}
 POS = {
     "http": ["method", "path"], "websocket": ["path"], "graphql": ["query", "mutation"], "cli": ["command"],
-    "kafka": ["topic"], "cron": ["schedule", "timezone"], "grpc": ["method"], "webhook": ["target"],
+    "kafka": ["topic"], "cron": ["schedule", "timezone"], "grpc": ["method"], "webhook": ["provider", "secret", "path"],
     "queue": ["name"], "function": ["name"], "response": [],
 }
 
@@ -49,6 +49,8 @@ def ev(node):
                 params[k] = v if has_ref(v) else str(v)
             if fn == "http" and isinstance(params.get("method"), str):
                 params["method"] = params["method"].upper()
+            if fn == "webhook":
+                params.setdefault("path", "/")
             return {"$binding": fn, "params": params}
         if fn == "parallel":
             return {"$parallel": args}

@@ -19,6 +19,7 @@
 //	//cactus:http POST /{id}
 //	//cactus:cron 0 3 * * * Europe/Paris
 //	//cactus:queue mail
+//	//cactus:webhook github GITHUB_SECRET
 //
 // The methods of a type with a //cactus:controller comment are functions too, with the
 // options of the type as defaults:
@@ -62,9 +63,10 @@ const ControllerDirective = "//cactus:controller"
 
 // The directives of triggers, one for each.
 const (
-	httpDirective  = "//cactus:http"
-	cronDirective  = "//cactus:cron"
-	queueDirective = "//cactus:queue"
+	httpDirective    = "//cactus:http"
+	cronDirective    = "//cactus:cron"
+	queueDirective   = "//cactus:queue"
+	webhookDirective = "//cactus:webhook"
 )
 
 // Analyzer implements lookup.Analyzer for Go.
@@ -514,7 +516,7 @@ func types(fields *ast.FieldList) []ast.Expr {
 // buildSpec reads the comment of a function.
 func buildSpec(doc *ast.CommentGroup, raw bool) (lookup.Spec, error) {
 	var spec lookup.Spec
-	if err := known(doc, Directive, AttributeDirective, httpDirective, cronDirective, queueDirective); err != nil {
+	if err := known(doc, Directive, AttributeDirective, httpDirective, cronDirective, queueDirective, webhookDirective); err != nil {
 		return spec, err
 	}
 	method, route := "", ""
@@ -745,6 +747,11 @@ func triggers(doc *ast.CommentGroup) ([]lookup.Binding, error) {
 				return nil, fmt.Errorf("a queue has one name: %s mail", queueDirective)
 			}
 			out = append(out, lookup.Binding{Kind: "queue", Params: map[string]string{"name": given[0]}})
+		case webhookDirective:
+			if len(given) < 2 || len(given) > 3 {
+				return nil, fmt.Errorf("a webhook is who sends it, the variable with the secret and maybe a path: %s github GITHUB_SECRET /", webhookDirective)
+			}
+			out = append(out, lookup.Binding{Kind: "webhook", Params: map[string]string{"provider": given[0], "secret": given[1], "path": append(given, "/")[2]}})
 		}
 	}
 	return out, nil

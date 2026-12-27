@@ -16,10 +16,16 @@ import (
 // Function is the kind of a destination that is a function. It starts nothing itself.
 const Function = "function"
 
-// DefaultRetries is how often a Run from a queue is tried again when the function does
+// DefaultRetries is how often a Run from a queue or a webhook is tried again when the function does
 // not say. A schedule has its next time instead, and a function that is a destination may
 // not be made for it.
 const DefaultRetries = 3
+
+// Providers are how the senders of webhooks sign them (serve/webhook checks it).
+var Providers = []string{"github", "standard", "stripe"}
+
+// WebhookFields are what a function gets from a webhook.
+var WebhookFields = []string{"payload", "event", "delivery"}
 
 // MaxRetries is the largest number of retries. The waits grow to an hour each.
 const MaxRetries = 100
@@ -90,6 +96,14 @@ func checkRuns(s lookup.Spec) []lookup.Diagnostic {
 			}
 		}
 	}
+	for _, b := range s.Entries {
+		if p := b.Params["provider"]; b.Kind == Webhook && p != "" && !slices.Contains(Providers, p) {
+			report(lookup.SeverityError, CodeParams, "webhook: Cactus does not know how %q signs, only %s", p, strings.Join(Providers, ", "))
+		}
+		if b.Kind == Webhook && strings.ContainsAny(b.Params["path"], "{}") {
+			report(lookup.SeverityError, CodeParams, "webhook: the path has no parameters, which the function would not get")
+		}
+	}
 	if s.Retries != nil && *s.Retries > MaxRetries {
 		report(lookup.SeverityError, CodeParams, "retries: %d is more than %d", *s.Retries, MaxRetries)
 	}
@@ -122,11 +136,13 @@ func checkRuns(s lookup.Spec) []lookup.Diagnostic {
 			break
 		}
 	}
-	if slices.Contains(kinds, Cron) {
-		for _, a := range s.Args {
-			if a.Required {
-				report(lookup.SeverityError, CodeRequestOnly, "a schedule has no value for the argument %q: give it a default", a.Name)
-			}
+	for _, a := range s.Args {
+		switch {
+		case !a.Required:
+		case slices.Contains(kinds, Cron):
+			report(lookup.SeverityError, CodeRequestOnly, "a schedule has no value for the argument %q: give it a default", a.Name)
+		case slices.Contains(kinds, Webhook) && !slices.Contains(WebhookFields, a.Name):
+			report(lookup.SeverityError, CodeRequestOnly, "a webhook has no value for the argument %q, only for %s: give it a default", a.Name, strings.Join(WebhookFields, ", "))
 		}
 	}
 	return out
@@ -136,6 +152,8 @@ func checkRuns(s lookup.Spec) []lookup.Diagnostic {
 type Platform struct {
 	Language  string
 	Scheduler bool
+	// Variables are those that some environment of the project has. Nil when nobody knows.
+	Variables map[string]bool
 }
 
 // languages are those whose shims know Runs.
@@ -160,12 +178,15 @@ func CheckProject(specs []lookup.Spec, on Platform) []lookup.Diagnostic {
 		if IsQueued(s) {
 			switch {
 			case !s.Graph() && !slices.Contains(languages, on.Language):
-				report(CodeUnsupported, "cron and queue are not supported in %s yet", on.Language)
+				report(CodeUnsupported, "cron, queue and webhook are not supported in %s yet", on.Language)
 			case !on.Scheduler:
 				report(CodeScheduler, "this Cactus has no scheduler, so nothing would start it; an admin can install one")
 			}
 		}
 		for _, b := range s.Entries {
+			if secret := b.Params["secret"]; b.Kind == Webhook && secret != "" && on.Variables != nil && !on.Variables[secret] {
+				report(CodeSecret, "webhook: no environment has the variable %q. Name the variable with the secret here, and declare it under env in cactus.yaml", secret)
+			}
 			name := b.Params["name"]
 			if b.Kind != Queue || name == "" {
 				continue
@@ -225,7 +246,7 @@ func Retries(s lookup.Spec, kind string) int {
 		return 0 // its steps are tried again, not the whole
 	case s.Retries != nil:
 		return *s.Retries
-	case kind == Queue, s.Workflow != nil: // which goes on after its last step
+	case kind == Queue, kind == Webhook, s.Workflow != nil: // which goes on after its last step
 		return DefaultRetries
 	}
 	return 0

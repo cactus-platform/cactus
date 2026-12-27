@@ -33,13 +33,16 @@ type Work struct {
 	Steps []endpoint.PastStep
 }
 
-// Start is a workflow that a request asks for.
+// Start is a Run that a request asks for: of a workflow, or for a webhook.
 type Start struct {
 	Project     crn.CRN
 	Environment string
 	Function    string
 	Input       json.RawMessage
 	Caller      Caller
+	Kind        string // EntryWebhook, or empty
+	// Delivery names what was sent. The same one starts a single Run.
+	Delivery string
 }
 
 // start begins a workflow. Its input is what a function would get: the fields of the

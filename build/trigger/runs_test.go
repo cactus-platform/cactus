@@ -26,6 +26,7 @@ func codes(diags []lookup.Diagnostic) string {
 func TestCheckRuns(t *testing.T) {
 	daily, one := []lookup.Binding{bind("cron", "schedule", "@daily")}, 1
 	mixed := []lookup.Binding{bind("http", "method", "GET", "path", "/"), bind("queue", "name", "mail")}
+	hook := []lookup.Binding{bind("webhook", "provider", "github", "secret", "S", "path", "/")}
 	for name, c := range map[string]struct {
 		spec lookup.Spec
 		want string
@@ -44,6 +45,11 @@ func TestCheckRuns(t *testing.T) {
 		"auth for its requests":   {lookup.Spec{Entries: mixed, Auth: "check"}, "wTRG106"},
 		"middlewares":             {lookup.Spec{Entries: mixed, Middlewares: []string{"log"}}, "eTRG106"},
 		"raw":                     {lookup.Spec{Entries: []lookup.Binding{bind("http", "request", "raw"), bind("queue", "name", "a")}}, "eTRG106"},
+		"webhook":                 {lookup.Spec{Entries: hook, Args: []lookup.Param{{Name: "payload", Required: true}, {Name: "x"}}}, ""},
+		"webhook, more arguments": {lookup.Spec{Entries: hook, Args: []lookup.Param{{Name: "ref", Required: true}}}, "eTRG106"},
+		"webhook without secret":  {lookup.Spec{Entries: []lookup.Binding{bind("webhook", "provider", "github")}}, "eTRG103"},
+		"unknown provider":        {lookup.Spec{Entries: []lookup.Binding{bind("webhook", "provider", "gitlab", "secret", "S")}}, "eTRG103"},
+		"webhook with a {path}":   {lookup.Spec{Entries: []lookup.Binding{bind("webhook", "provider", "github", "secret", "S", "path", "/{id}")}}, "eTRG103"},
 		"on_error for requests":   {lookup.Spec{Entries: mixed[:1], Retries: &one}, "wTRG104"},
 		"on_error from the class": {lookup.Spec{Entries: mixed[:1], Retries: &one, Inherited: []string{"retries"}}, ""},
 	} {
@@ -67,6 +73,7 @@ func TestCheckProject(t *testing.T) {
 		"no scheduler":      {[]lookup.Spec{send, chat}, Platform{Language: "python"}, "eTRG107"},
 		"other language":    {[]lookup.Spec{send}, Platform{Language: "cobol", Scheduler: true}, "eTRG102"},
 		"two for one queue": {[]lookup.Spec{send, {Name: "b", Entries: send.Entries}}, on, "eTRG108"},
+		"no such secret":    {[]lookup.Spec{{Name: "h", Entries: []lookup.Binding{bind("webhook", "provider", "github", "secret", "S")}}}, Platform{Language: "go", Scheduler: true, Variables: map[string]bool{"T": true}}, "eTRG110"},
 		"no such queue":     {[]lookup.Spec{to(bind("queue", "name", "mail"))}, on, "eTRG109"},
 		"no such function":  {[]lookup.Spec{to(bind("function", "name", "mail"))}, on, "eTRG109"},
 		"a websocket":       {[]lookup.Spec{chat, to(bind("function", "name", "chat"))}, on, "eTRG109"},
