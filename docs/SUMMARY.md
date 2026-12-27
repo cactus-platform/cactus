@@ -89,3 +89,4 @@
   * [Stages are environments in an order, and promotion reuses the release](adr/0019-stages-promote-one-release.md)
   * [Triggers start a function, destinations receive its result](adr/0020-triggers-start-destinations-receive.md)
   * [One decorator for functions and classes](adr/0021-one-decorator-for-functions-and-classes.md)
+  * [A function changes with the files it uses](adr/0022-a-function-changes-with-the-files-it-uses.md)

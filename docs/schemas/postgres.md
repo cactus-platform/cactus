@@ -129,6 +129,7 @@ All of them also have `tenant_id` and `region`.
 | `status` | text | `building`, `ready` or `failed` |
 | `reason`, `diagnostics`, `output` | text | why it failed, and the last 64 KiB of the build |
 | `release` | text | the CRN of a release |
+| `changed`, `unchanged` | text | names of its functions, compared with what the alias served before |
 | `settings`, `stages`, `main` | text | from its `cactus.yaml` |
 | `made_by` | text | who began it |
 | `started_at`, `finished_at` | time | |

@@ -66,6 +66,8 @@ They are in the API's log and, for Git, in the commit status.
 | `TRG101`, `TRG102` | a trigger that does not exist, or that Cactus does not support yet |
 | `TRG103` | a trigger lacks a parameter, or has an unknown one |
 | `TRG104` | `on_error`: it is not supported yet |
+| `SRC101` | *warning:* the imports of a file cannot be followed, so its functions are rebuilt with every change |
+| `SRC102`, `SRC103` | `source.include` has a path that is not in the project; a *warning* that nothing matches it |
 | `PY004` | an option that does not exist, was removed, or belongs on a method and not on its class |
 | `PY007` | both `triggers` and `entries`, its former name |
 | `PY008` | something decorated that Cactus cannot deploy from where it is; a *warning* inside of a function, and for a method that a class inherits |

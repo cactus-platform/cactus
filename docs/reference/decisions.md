@@ -29,3 +29,4 @@ Each page records one decision, with its reasons and what was given up.
 | 0019 | [Stages are environments in an order, and promotion reuses the release](../adr/0019-stages-promote-one-release.md) |
 | 0020 | [Triggers start a function, destinations receive its result](../adr/0020-triggers-start-destinations-receive.md) |
 | 0021 | [One decorator for functions and classes](../adr/0021-one-decorator-for-functions-and-classes.md) |
+| 0022 | [A function changes with the files it uses](../adr/0022-a-function-changes-with-the-files-it-uses.md) |

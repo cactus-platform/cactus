@@ -54,9 +54,24 @@ dependencies until the image is built. It is also why options must be written as
 
 ## Why a second deploy is quick
 
-Everything that goes into an image is rendered to files and hashed. The hash is the image's tag, `h-<hash>`. If the same hash was
-built before for that function, the build is skipped. The version also depends on the settings of the function, so changing only
-`warm` gives a new version of the same image.
+Every function has a **signature**: a hash of its files, its dependencies, its runtime, its shim and its settings. A function whose
+signature exists already keeps its version, so nothing is built and its warm instances stay. The files, dependencies, runtime and
+shim alone name the image, `h-<hash>`, so changing only `warm` gives a new version of the same image.
+
+The files of a function are found by following its imports, without running anything:
+
+| | In the signature, and in the image |
+|---|---|
+| Source files | those that the function imports, directly or not. For Go, whole packages |
+| `cactus.yaml` | no: the settings of the function count instead |
+| Everything else, such as `prices.json` or `requirements.txt` | always, since any function may read it |
+
+An image has the files of its signature and no others. If Cactus missed one, the function fails to start instead of running old code.
+
+Some code cannot be followed: `importlib` or `sys.path` in Python, `import(name)` in Node.js. Its functions then get the whole project,
+and the deploy says so with `SRC101`. Name files that no import shows in [`source.include`](../build/cactus-yaml.md).
+
+`cactus deploy --rebuild` builds every function again, to get a newer base image or newer versions of loosely pinned dependencies.
 
 ## What an image contains
 

@@ -46,6 +46,7 @@ settings:
 | `version` | `1` | version of the format; only `1` exists |
 | `runtime` | detected | such as `python3.12` or `node24` |
 | `source.root` | `.` | where the code is, below the project |
+| `source.include` | none | source files that every function gets besides those it imports, such as `plugins/*.py` or `plugins`. [Why](../architecture/life-of-a-deploy.md#why-a-second-deploy-is-quick) |
 | `environments.<name>` | | see [environments](#environments) |
 | `stages` | none | see [stages](#stages) |
 | `previews` | off | see [previews](#previews) |
@@ -135,7 +136,6 @@ These pass validation and change nothing today:
 | Field | Note |
 |---|---|
 | `project` | the name comes from `--name` or `cactus project edit` |
-| `source.include` | |
 | `routing` | functions are always served by path |
 | `environments.*`: `domain`, `debug`, `entries`, `optimize`, `routing` | |
 | `previews.entries` | |
