@@ -10,6 +10,8 @@ new deploy does not make it begin again. Between two **steps** nothing runs: a w
 There are two ways to write one: as a graph, in a [file](#a-graph-in-a-file) or as a [chain](#a-chain-in-code), or as a
 [function](#a-function-with-steps) when the next step depends on real logic. Like [schedules and queues](runs.md), both need the [scheduler](runs.md#the-scheduler).
 
+The demo [`shop-workflows`](https://github.com/cactus-platform/cactus/tree/main/sandbox/demo/shop-workflows) has the same order in all three forms.
+
 ## A chain, in code
 
 When each function only needs the result of the one before:

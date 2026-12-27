@@ -25,7 +25,7 @@ def send(to: str, order: str = "", remind: str = ""): ...
 def alert(function: str, input: dict, error: dict): ...
 ```
 
-This needs a [scheduler](#the-scheduler). Without one a deploy with these triggers fails.
+The [demos](https://github.com/cactus-platform/cactus/tree/main/sandbox/demo) `jobs`, `jobs-go` and `webhooks` have more to try. This needs a [scheduler](#the-scheduler). Without one a deploy with these triggers fails.
 
 {% tabs %}
 {% tab title="Node.js" %}

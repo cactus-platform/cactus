@@ -149,6 +149,43 @@ type world struct {
 	live                  crn.UUID
 }
 
+func newWorld(t *testing.T, scheduler string) *world {
+	return &world{T: t, scheduler: scheduler, project: uuid.New(), releases: map[crn.UUID][]endpoint.Target{}}
+}
+
+// open serves the API of a project named shop. port is that of its scheduler.
+func (w *world) open(token string, port int, launch func(endpoint.Target) sandbox.LaunchSpec) (*httptest.Server, *runs.Service) {
+	w.Helper()
+	r := chi.NewRouter()
+	srv := httptest.NewServer(r)
+	w.Cleanup(srv.Close)
+	pool := &sandbox.Pool{Provider: sandbox.ProcessProvider{}}
+	w.Cleanup(pool.Close)
+	inv := &invoke.Invoker{Aliases: w, Versions: w, Releases: w, Runner: pool, Env: variables{"GITHUB_SECRET": "s3cret"}, Passes: pass.Keys{Current: []byte(strings.Repeat("k", 40))}}
+	inv.Launch = func(t endpoint.Target, _ []string) (string, sandbox.LaunchSpec) {
+		spec := launch(t)
+		spec.Env = append(spec.Env, "CACTUS_API="+srv.URL)
+		return t.Version.String(), spec
+	}
+	svc := &runs.Service{Scheduler: runs.Scheduler{URL: fmt.Sprintf("http://127.0.0.1:%d", port), Token: token}, Invoker: inv,
+		Environments: func(context.Context) ([]runs.Environment, error) {
+			return []runs.Environment{{Project: w.project, Name: "prod"}}, nil
+		}}
+	inv.Start = svc.Start
+	guard := auth.Guard{Auth: &auth.Authenticator{Admin: "admin-admin-admin-admin-admin", Passes: inv.Passes, Functions: inv}}
+	places := &addresses.Service{Table: &addresses.Memory{}, Projects: func(context.Context) ([]addresses.Project, error) {
+		return []addresses.Project{{ID: w.project, Name: "shop"}}, nil
+	}}
+	if _, err := places.Add(context.Background(), w.project, "api.shop.example", "prod", "", true); err != nil {
+		w.Fatal(err)
+	}
+	front := &gateway.Handler{Addresses: places, Invoker: inv, Guard: guard, Runs: svc, ProjectID: func(context.Context, string) (string, error) { return w.project.String(), nil }}
+	r.Use(front.Hosts)
+	svc.Register(r)
+	front.Register(r)
+	return srv, svc
+}
+
 func (w *world) Lookup(context.Context, crn.CRN, string) (catalog.Alias, catalog.Release, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -247,7 +284,8 @@ func TestEndToEnd(t *testing.T) {
 	}
 	const token = "a-token-for-the-test-only-0123"
 	dir := t.TempDir()
-	w := &world{T: t, notes: filepath.Join(dir, "notes"), scheduler: scheduler, project: uuid.New(), releases: map[crn.UUID][]endpoint.Target{}}
+	w := newWorld(t, scheduler)
+	w.notes = filepath.Join(dir, "notes")
 	shim, err := os.ReadFile("../../../build/factory/python/shim.py")
 	if err != nil {
 		t.Fatal(err)
@@ -260,32 +298,10 @@ func TestEndToEnd(t *testing.T) {
 	w.serve(func(string) bool { return true })
 
 	ports := []int{freePort(t), freePort(t)}
-	r := chi.NewRouter()
-	srv := httptest.NewServer(r)
-	defer srv.Close()
-	pool := &sandbox.Pool{Provider: sandbox.ProcessProvider{}}
-	defer pool.Close()
-	inv := &invoke.Invoker{Aliases: w, Versions: w, Releases: w, Runner: pool, Env: variables{"GITHUB_SECRET": "s3cret"}, Passes: pass.Keys{Current: []byte(strings.Repeat("k", 40))}}
-	inv.Launch = func(t endpoint.Target, _ []string) (string, sandbox.LaunchSpec) {
-		return t.Version.String(), sandbox.LaunchSpec{Name: t.Spec.Name, Dir: dir, Cmd: []string{"python3", "shim.py"}, Env: append(os.Environ(),
-			"CACTUS_TARGET=app:"+t.Spec.Name, "PYTHONPATH="+kit, "PYTHONDONTWRITEBYTECODE=1", "NOTES="+w.notes, "CACTUS_API="+srv.URL)}
-	}
-	svc := &runs.Service{Scheduler: runs.Scheduler{URL: fmt.Sprintf("http://127.0.0.1:%d", ports[0]), Token: token}, Invoker: inv,
-		Environments: func(context.Context) ([]runs.Environment, error) {
-			return []runs.Environment{{Project: w.project, Name: "prod"}}, nil
-		}}
-	inv.Start = svc.Start
-	guard := auth.Guard{Auth: &auth.Authenticator{Admin: "admin-admin-admin-admin-admin", Passes: inv.Passes, Functions: inv}}
-	places := &addresses.Service{Table: &addresses.Memory{}, Projects: func(context.Context) ([]addresses.Project, error) {
-		return []addresses.Project{{ID: w.project, Name: "shop"}}, nil
-	}}
-	if _, err := places.Add(context.Background(), w.project, "api.shop.example", "prod", "", true); err != nil {
-		t.Fatal(err)
-	}
-	front := &gateway.Handler{Addresses: places, Invoker: inv, Guard: guard, Runs: svc, ProjectID: func(context.Context, string) (string, error) { return w.project.String(), nil }}
-	r.Use(front.Hosts)
-	svc.Register(r)
-	front.Register(r)
+	srv, svc := w.open(token, ports[0], func(t endpoint.Target) sandbox.LaunchSpec {
+		return sandbox.LaunchSpec{Name: t.Spec.Name, Dir: dir, Cmd: []string{"python3", "shim.py"}, Env: append(os.Environ(),
+			"CACTUS_TARGET=app:"+t.Spec.Name, "PYTHONPATH="+kit, "PYTHONDONTWRITEBYTECODE=1", "NOTES="+w.notes)}
+	})
 
 	first := w.start(srv.URL, token, sqlPort, ports[0])
 	second := w.start(srv.URL, token, sqlPort, ports[1])
