@@ -87,3 +87,4 @@
   * [The pass carries the trace](adr/0017-the-pass-carries-the-trace.md)
   * [Every attempt to deploy is recorded, and a rollback moves the alias](adr/0018-every-attempt-to-deploy-is-recorded.md)
   * [Stages are environments in an order, and promotion reuses the release](adr/0019-stages-promote-one-release.md)
+  * [Triggers start a function, destinations receive its result](adr/0020-triggers-start-destinations-receive.md)

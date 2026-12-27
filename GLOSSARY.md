@@ -13,6 +13,14 @@ What makes a piece of code a Function: a decorator in Python, a `cactuize` call 
 in Go.
 _Avoid_: annotation, registration
 
+**Trigger**:
+What starts a Function or a Workflow: a request, a Schedule, a message in a Queue.
+_Avoid_: entry, event source
+
+**Destination**:
+Where the result of a queued call goes: `on_success` and `on_error`.
+_Avoid_: exit, then, hook
+
 **Handler**:
 The user's code inside a Declaration.
 _Avoid_: callback
