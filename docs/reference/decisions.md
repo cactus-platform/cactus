@@ -30,3 +30,6 @@ Each page records one decision, with its reasons and what was given up.
 | 0020 | [Triggers start a function, destinations receive its result](../adr/0020-triggers-start-destinations-receive.md) |
 | 0021 | [One decorator for functions and classes](../adr/0021-one-decorator-for-functions-and-classes.md) |
 | 0022 | [A function changes with the files it uses](../adr/0022-a-function-changes-with-the-files-it-uses.md) |
+| 0023 | [The scheduler decides when, the API decides whether and how](../adr/0023-the-scheduler-decides-when.md) |
+| 0024 | [Runs are delivered at least once](../adr/0024-runs-are-delivered-at-least-once.md) |
+| 0025 | [Functions share no memory](../adr/0025-functions-share-no-memory.md) |

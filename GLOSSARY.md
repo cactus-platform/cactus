@@ -21,6 +21,22 @@ _Avoid_: entry, event source
 Where the result of a queued call goes: `on_success` and `on_error`.
 _Avoid_: exit, then, hook
 
+**Run**:
+One piece of work that a Schedule, a Queue or another Run started, with its input, attempts and result.
+_Avoid_: job, task, execution
+
+**Schedule**:
+A Trigger that starts a Function at set times.
+_Avoid_: timer, cron job
+
+**Queue**:
+A name in an environment that work is sent to, and that one Function takes it from.
+_Avoid_: topic, channel, stream
+
+**Scheduler**:
+The program that keeps Runs and decides when each begins.
+_Avoid_: worker, dispatcher
+
 **Controller**:
 A class that groups Functions, and sets their prefix and defaults.
 _Avoid_: service, module, namespace

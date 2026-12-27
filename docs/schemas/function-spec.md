@@ -29,7 +29,8 @@ instead of the code.
 | `file`, `line` | where it is declared |
 | `description` | from its documentation |
 | `args` | name, type and whether it is required |
-| `entries` | the triggers: `http` or `websocket`, with their `params` |
+| `entries` | the triggers: `http`, `websocket`, `cron` or `queue`, with their `params` |
+| `retries`, `on_success`, `on_error` | [Runs](../runs.md) |
 | `resources` | `cpu`, `memory`, `timeout`, `max_concurrency` |
 | `warm` | instances kept alive |
 | `network` | `isolated`, `cactus` or `full` |
@@ -40,8 +41,7 @@ instead of the code.
 | `auth`, `middlewares`, `middleware_groups` | names of functions that run around the handler |
 | `id`, `renamed_from` | keep the identity through a rename |
 
-`isolation` and `optimize` are reserved: they are recorded and have no effect yet. `on_error` fails the deploy,
-because nothing would run.
+`isolation` and `optimize` are reserved: they are recorded and have no effect yet. `inherited` names options that come from the class.
 
 A method has the options of its class in it already.
 

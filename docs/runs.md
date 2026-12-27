@@ -1,0 +1,112 @@
+---
+description: Schedules, queues, retries, and what happens to a result that nobody waits for.
+---
+
+# Schedules and queues
+
+A request has someone who waits for the answer. A **Run** has nobody: a schedule, a queue or another Run started
+it, and Cactus keeps it until it succeeds or finally fails.
+
+```python
+from cactuskit import cactuize, cactus, cron, http, queue
+
+@cactuize(triggers=[cron("0 3 * * *", "Europe/Paris")])
+def clean(): ...
+
+@cactuize(triggers=[http("POST", "/")], network="cactus")
+def order(id: str, email: str):
+    cactus.enqueue("mail", {"to": email, "order": id})             # now
+    cactus.enqueue("mail", {"to": email, "remind": id}, delay=86400) # tomorrow
+
+@cactuize(triggers=[queue("mail")], retries=5, on_error=[queue("alerts")])
+def send(to: str, order: str = "", remind: str = ""): ...
+
+@cactuize(triggers=[queue("alerts")])
+def alert(function: str, input: dict, error: dict): ...
+```
+
+This needs a [scheduler](#the-scheduler). Without one a deploy with these triggers fails. Python has them now;
+Node.js and Go do not yet.
+
+## Schedules
+
+`cron` takes five fields (minute, hour, day, month, weekday) or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. Times
+are in UTC unless a time zone is named.
+
+- The function has no required arguments.
+- When a Run is not over at the next time, that time is left out.
+- After a downtime it runs once, for the last time it missed.
+- When clocks change, an hour that comes twice counts once, unless the schedule is for every hour. A time that is
+  skipped is left out.
+
+## Queues
+
+A queue exists because a function has it as a trigger, one function per queue. It belongs to an environment: a function
+of `staging` cannot reach a queue of `prod`. `cactus.enqueue` returns the id of the Run, and needs `network="cactus"`.
+
+The input is a JSON object, and its fields are the arguments. An input and a result have 1 MiB at most.
+
+## What happens to a Run
+
+```mermaid
+stateDiagram-v2
+  [*] --> waiting
+  waiting --> running
+  running --> succeeded
+  running --> waiting: an error with retries left, or busy
+  running --> failed
+  waiting --> canceled
+  running --> canceled
+```
+
+- **`retries`**: how often to try again after an error or a timeout, 3 by default for a queue and 0 for a schedule. The
+  waits grow from 10 seconds to an hour.
+- **Busy**: a 429 or a 503 is no error. The Run waits for a second, then longer, for a day at most.
+- **`on_success`**: queues and functions that get the result: its fields, or `{"result": ...}` when it is no object.
+- **`on_error`**: the same after the last attempt, with `function`, `run`, `input` and `error` (`code`, `message`).
+- A Run whose function is gone fails with `function_gone`.
+
+{% hint style="warning" %}
+A Run can happen twice, when something crashed in the middle. `current_run().id` is the same both times: record it if
+the work must not be done twice.
+{% endhint %}
+
+Every Run belongs to the environment, and uses the release that it serves at that moment. A rollback therefore also stops
+a schedule that the older release does not have. Tags and previews start nothing.
+
+## Who may do what
+
+- A function that no request can start is `private` unless it says otherwise.
+- `auth` is about requests, and does not run for a Run. Middlewares would be skipped, so a deploy refuses them.
+- A Run acts as its function, never as the user whose request led to it.
+- Inputs and results are shown to those who may read the logs of the function (`cactus.v1.log.read`). To start, cancel or
+  restart one takes `cactus.v1.function.invoke`.
+
+## Watching Runs
+
+```sh
+cactus runs --env prod --state failed
+cactus runs show <id>          # input, result and every attempt
+cactus runs restart <id>       # again, with the same input
+cactus runs cancel <id>
+cactus runs start clean        # now
+```
+
+They stay for 30 days.
+
+## Limits
+
+Runs that lead to one another could go on for ever. These [settings](settings.md) stop them, and the Run that reaches one
+fails without `on_error`:
+
+| Setting | Default | |
+| --- | --- | --- |
+| `runs.max_depth` | 10 | one after the other |
+| `runs.timeout` | 1h | in time; requested delays do not count |
+| `runs.max_total` | 1000 | with every branch |
+
+## The scheduler
+
+It is a [program of its own](https://github.com/cactus-platform/cmaestro-scheduler). `run.sh` starts it when its repository is next to this one.
+With Helm, build its image and set `scheduler.enabled=true`. Two replicas share the work. While it is down, requests work, schedules
+pause, and `enqueue` fails with a 503.

@@ -87,6 +87,18 @@ More fields are optional:
 | `GET /api/v1/functions` | List the functions that you may see or call | `project`, `environment`, `attribute`, `details` |  |
 | `GET /api/v1/functions/{project}/{environment}/{function}` | Get a function with its settings |  |  |
 
+### Runs
+
+| Route | About | Query | JSON body |
+|---|---|---|---|
+| `GET /api/v1/runs/{project}` | List the runs of a project, the newest first, without their data | `environment`, `function`, `state`, `before`, `limit` |  |
+| `POST /api/v1/runs/{project}` | Run a function now or later, without waiting for it |  | `delay`, `environment`, `function`, `input` |
+| `GET /api/v1/runs/{project}/{id}` | Get a run with its input, result and attempts |  |  |
+| `POST /api/v1/runs/{project}/{id}/cancel` | Cancel a run; one that is running is stopped |  |  |
+| `POST /api/v1/runs/{project}/{id}/restart` | Begin a run that is over again, with the same input |  |  |
+
+Functions put work in a queue with `POST /runs`: see [schedules and queues](../runs.md#queues).
+
 ### Variables and environments
 
 | Route | About | Query | JSON body |

@@ -15,6 +15,8 @@ flowchart LR
 
   api["Cactus API"]
 
+  sch["Scheduler, optional"] <-->|"triggers, Runs"| api
+  sch -->|"Runs"| pg
   api -->|"projects, releases, access"| pg[("Postgres")]
   api -->|"build status"| rd[("Redis")]
   api -->|"cache, sessions, settings"| st[("Store<br/>(Redis)")]
@@ -61,10 +63,11 @@ State is placed by what happens when it disappears:
   refused. Other calls go on.
 - **In the memory of the API:** idle instances, open WebSockets, and the last lines of logs. This is why there is one replica.
 
-## Planned, not built
+## The scheduler
 
-The [scheduler](https://github.com/cactus-platform/cmaestro-scheduler) repository is the start of a separate process that would run functions
-from events. It does not do so yet, and nothing in Cactus uses it. The Kafka manifests in `cmaestro-setup` are not used either.
+An optional second program decides when [Runs](../runs.md) begin: schedules, queues and retries. It has a schema of its own in the
+same Postgres, reads the triggers from the API every 15 seconds, and has the API execute each Run. It never starts an instance and
+never reads a secret. The Kafka manifests in `cmaestro-setup` are not used.
 
 ## Decisions
 

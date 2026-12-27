@@ -13,6 +13,9 @@ Most links between tables are kept by the code, not by foreign keys: the only co
 The tables are internal and can change with any version. Use the [HTTP API](../reference/http-api.md) from other programs.
 {% endhint %}
 
+The [scheduler](../runs.md#the-scheduler) has tables of its own in the schema `scheduler`: `schedules`, `runs` and `attempts`. Runs hold inputs and
+results for 30 days.
+
 ## Projects
 
 ```mermaid

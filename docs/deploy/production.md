@@ -59,6 +59,7 @@ name it in `credentials.existingSecret`:
 | `postgres-password`, `store-password` | |
 | `s3-access-key`, `s3-secret-key` | |
 | `clickhouse-password` | only with `clickhouse.enabled` |
+| `scheduler-token` | 24 or more; only with `scheduler.enabled` |
 
 To replace `pass-key` without refusing calls in progress, put the old one in `pass-key-previous` and restart the API.
 

@@ -33,6 +33,20 @@ An error of the platform looks like this. An answer that the function chose is s
 
 To see why, make a [debug call](../observability.md#debug-calls-and-x-rays).
 
+## Runs
+
+What `cactus.enqueue` can fail with, or a [Run](../runs.md) can end with.
+
+| Code | Meaning |
+|---|---|
+| `queue_not_found`, `function_not_found` | nothing in the environment takes it |
+| `input_too_large`, `result_too_large` | more than 1 MiB |
+| `runs_max_depth`, `runs_timeout`, `runs_max_total` | a limit of Runs that lead to one another |
+| `scheduler_unavailable` | there is no scheduler, or it does not answer. The Run was not created |
+| `function_gone` | the environment does not serve the function, or its schedule, any more |
+| `function_status` | the function answered with a status of 400 or more |
+| `result_unknown` | the function was tried several times, and each time its result was lost |
+
 ## Admin API
 
 ```json
@@ -65,7 +79,12 @@ They are in the API's log and, for Git, in the commit status.
 | `CFG144` | a WebSocket is combined with something it does not support |
 | `TRG101`, `TRG102` | a trigger that does not exist, or that Cactus does not support yet |
 | `TRG103` | a trigger lacks a parameter, or has an unknown one |
-| `TRG104` | `on_error`: it is not supported yet |
+| `TRG104` | *warning:* `retries`, `on_success` or `on_error` on a function that only requests start |
+| `TRG105` | a schedule or its time zone cannot be read, or never comes |
+| `TRG106` | `auth`, middlewares, a required argument or the raw request, on a function that starts without one |
+| `TRG107` | `cron` or `queue` on a Cactus without a scheduler |
+| `TRG108` | two functions take the same queue |
+| `TRG109` | a destination that does not exist, or needs a request |
 | `SRC101` | *warning:* the imports of a file cannot be followed, so its functions are rebuilt with every change |
 | `SRC102`, `SRC103` | `source.include` has a path that is not in the project; a *warning* that nothing matches it |
 | `PY004` | an option that does not exist, was removed, or belongs on a method and not on its class |

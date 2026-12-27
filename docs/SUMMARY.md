@@ -17,6 +17,7 @@
 * [Call functions](build/calling-functions.md)
 * [Cache replies](cache.md)
 * [Event streams and WebSockets](realtime.md)
+* [Schedules and queues](runs.md)
 
 ## Deploy
 
@@ -90,3 +91,6 @@
   * [Triggers start a function, destinations receive its result](adr/0020-triggers-start-destinations-receive.md)
   * [One decorator for functions and classes](adr/0021-one-decorator-for-functions-and-classes.md)
   * [A function changes with the files it uses](adr/0022-a-function-changes-with-the-files-it-uses.md)
+  * [The scheduler decides when, the API decides whether and how](adr/0023-the-scheduler-decides-when.md)
+  * [Runs are delivered at least once](adr/0024-runs-are-delivered-at-least-once.md)
+  * [Functions share no memory](adr/0025-functions-share-no-memory.md)
