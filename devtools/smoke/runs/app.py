@@ -3,7 +3,7 @@ from cactuskit import cactuize, cactus, cron, http, queue
 
 @cactuize(triggers=[http("POST", "/")], network="cactus")
 def order(id):
-    return cactus.request("POST", "/runs", json={"queue": "orders", "input": {"id": id}})
+    return {"run": cactus.enqueue("orders", {"id": id})}
 
 
 @cactuize(triggers=[queue("orders")], on_error=[queue("alerts")])
