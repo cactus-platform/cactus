@@ -67,4 +67,5 @@ The options `--api` and `--token` win over the variables, and the variables over
 cactus completion zsh --help     # or bash, fish, powershell
 ```
 
-Next: [your first function](first-function.md). All commands are in the [CLI reference](../reference/cli.md).
+Next: [your first function](first-function.md). All commands are in the [CLI reference](../reference/cli.md), and [Saguaro](https://docs.cactus.bluepelicansoft.com/saguaro) tells how to keep
+several versions, use it in CI, and call the API from Go.

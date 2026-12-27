@@ -5,7 +5,7 @@ description: Every command of cactus, by what you want to do.
 # CLI
 
 `cactus <command> --help` has every option. This page is for the latest version: `cactus version` shows yours, and `cactus update` gets it.
-To install it, see [Install the CLI](../get-started/install-cli.md). For all of it on one screen, see [Terminal interface](terminal-interface.md).
+To install it, see [Install the CLI](../get-started/install-cli.md). [Saguaro](https://docs.cactus.bluepelicansoft.com/saguaro) has guides, and every command with its options. For all of it on one screen, see [Terminal interface](terminal-interface.md).
 
 ## Options of every command
 

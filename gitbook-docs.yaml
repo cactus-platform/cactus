@@ -21,5 +21,11 @@ site:
       path: demos
       content:
         directory: ./sandbox/demo
+    - type: space
+      key: space-saguaro
+      title: Saguaro
+      path: saguaro
+      content:
+        directory: null # its pages are in the saguaro repository
 openapi:
   cactus-api: ./docs/reference/openapi.json

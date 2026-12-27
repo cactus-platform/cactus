@@ -8,7 +8,7 @@ description: The repositories around Cactus, and what is ready.
 |---|---|---|
 | [cactus](https://github.com/cactus-platform/cactus) | the platform: API, builds, serving, chart, this documentation | in use |
 | [cmaestro-core](https://github.com/cactus-platform/cmaestro-core) | database models, and the clients of Postgres, Redis and S3 | in use, by the API |
-| [saguaro](https://github.com/cactus-platform/saguaro) | the Go SDK of the API and the CLI | in use; a terminal and a web interface are planned |
+| [saguaro](https://github.com/cactus-platform/saguaro) | the Go SDK of the API, the CLI and its terminal interface: [their guides](https://docs.cactus.bluepelicansoft.com/saguaro) | in use; a web interface is planned |
 | [cactuskit](https://github.com/qerdinger/cactuskit) | libraries for Python, Node.js and Go, their guides, and the contract they share | in use |
 | [mcpizer](https://github.com/cactus-platform/mcpizer) | offers functions, and Cactus itself, to assistants through MCP | in use, installed as an ordinary project |
 | [cmaestro-scheduler](https://github.com/cactus-platform/cmaestro-scheduler) | decides when schedules, queues and retries run | optional, started next to the API |
