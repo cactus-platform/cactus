@@ -174,6 +174,10 @@ spec:
             - name: CMAESTRO_PUBLIC_URL
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.functionsDomain }}
+            - name: CMAESTRO_FUNCTIONS_DOMAIN
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.api.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -241,6 +245,18 @@ spec:
       {{- with .Values.ingress.tls.secretName }}
       secretName: {{ . }}
       {{- end }}
+    {{- with .Values.functionsDomain }}
+    - hosts: [{{ printf "*.%s" . | quote }}]
+      {{- with $.Values.ingress.functionsTlsSecretName }}
+      secretName: {{ . }}
+      {{- end }}
+    {{- end }}
+    {{- range .Values.ingress.domains }}
+    - hosts: [{{ .host | quote }}]
+      {{- with .secretName }}
+      secretName: {{ . }}
+      {{- end }}
+    {{- end }}
   {{- end }}
   rules:
     - {{- with .Values.ingress.host }}
@@ -255,4 +271,28 @@ spec:
                 name: {{ $fn }}-api
                 port:
                   name: http
+    {{- with .Values.functionsDomain }}
+    - host: {{ printf "*.%s" . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fn }}-api
+                port:
+                  name: http
+    {{- end }}
+    {{- range .Values.ingress.domains }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fn }}-api
+                port:
+                  name: http
+    {{- end }}
 {{- end }}

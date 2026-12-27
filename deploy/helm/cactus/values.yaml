@@ -11,6 +11,10 @@ fullnameOverride: ""
 # https://<ingress.host> when an ingress host is set.
 publicUrl: ""
 
+# A domain whose every name (*.fn.example.com) the DNS sends to the ingress. Functions then answer at
+# <project>--<environment>.fn.example.com. Use one without anything else on it. Empty: only paths.
+functionsDomain: ""
+
 # Credentials are generated on first install and kept across upgrades. To bring your own,
 # create a Secret with the keys admin-token, pass-key, postgres-password, store-password,
 # clickhouse-password (when clickhouse.enabled), scheduler-token (when scheduler.enabled), s3-access-key and s3-secret-key, and name it here.
@@ -67,6 +71,11 @@ ingress:
   tls:
     enabled: false
     secretName: ""
+  # The certificate for *.<functionsDomain>. Without a name the controller's default one is used.
+  functionsTlsSecretName: ""
+  # Domains of projects (cactus domain add), which the ingress has to let through as well:
+  # - { host: api.example.com, secretName: api-example-com-tls }
+  domains: []
 
 postgres:
   enabled: true

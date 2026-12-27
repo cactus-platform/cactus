@@ -2,6 +2,8 @@ package projectconfig
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -36,6 +38,18 @@ func (c *Config) Validate(file string) []Diagnostic {
 	var ds []Diagnostic
 	errf := func(code, f string, a ...any) {
 		ds = append(ds, Diagnostic{Severity: "error", Code: code, Message: fmt.Sprintf(f, a...), File: file})
+	}
+	unused := func(field, instead string) {
+		ds = append(ds, Diagnostic{Severity: "warning", Code: "CFG114", Message: field + ": this has no effect, " + instead, File: file})
+	}
+	const domains = "domains are given to an environment with cactus domain add"
+	if c.Routing.Mode != RoutePath || c.Routing.BaseDomain != "" {
+		unused("routing", "an admin sets a domain for all environments, and "+domains)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Environments)) {
+		if e := c.Environments[name]; e.Domain != "" || e.Routing != nil {
+			unused("domain or routing of environments."+name, domains)
+		}
 	}
 	if c.Version != 1 {
 		errf("CFG101", "unsupported version %d (want 1)", c.Version)

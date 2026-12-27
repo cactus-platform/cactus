@@ -1302,6 +1302,165 @@
         }
       }
     },
+    "/api/v1/repositories/{id}/domains": {
+      "get": {
+        "operationId": "ListDomains",
+        "summary": "List the domains of a project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Domains"
+          },
+          "400": {
+            "description": "Not a domain"
+          },
+          "404": {
+            "description": "No such project or domain"
+          },
+          "409": {
+            "description": "Another project has the domain, or the DNS record is not there yet"
+          }
+        }
+      },
+      "post": {
+        "operationId": "AddDomain",
+        "summary": "Let a domain lead to an environment, once its DNS shows whose it is; only an administrator may trust it without",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "environment": {
+                    "type": "string"
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "trust": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "host",
+                  "environment"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The domain, and the DNS record it needs"
+          },
+          "400": {
+            "description": "Not a domain"
+          },
+          "404": {
+            "description": "No such project or domain"
+          },
+          "409": {
+            "description": "Another project has the domain, or the DNS record is not there yet"
+          }
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/domains/{host}": {
+      "delete": {
+        "operationId": "RemoveDomain",
+        "summary": "Take a domain from a project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed"
+          },
+          "400": {
+            "description": "Not a domain"
+          },
+          "404": {
+            "description": "No such project or domain"
+          },
+          "409": {
+            "description": "Another project has the domain, or the DNS record is not there yet"
+          }
+        }
+      }
+    },
+    "/api/v1/repositories/{id}/domains/{host}/verify": {
+      "post": {
+        "operationId": "VerifyDomain",
+        "summary": "Read the DNS record of a domain, and open the domain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The domain"
+          },
+          "400": {
+            "description": "Not a domain"
+          },
+          "404": {
+            "description": "No such project or domain"
+          },
+          "409": {
+            "description": "Another project has the domain, or the DNS record is not there yet"
+          }
+        }
+      }
+    },
     "/api/v1/repositories/{id}/environments": {
       "get": {
         "operationId": "ListEnvironments",

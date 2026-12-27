@@ -2,6 +2,7 @@ package runs_test
 
 import (
 	"bytes"
+	"cmaestro-api/internal/addresses"
 	"cmaestro-api/internal/api/gateway"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/runs"
@@ -274,9 +275,17 @@ func TestEndToEnd(t *testing.T) {
 			return []runs.Environment{{Project: w.project, Name: "prod"}}, nil
 		}}
 	inv.Start = svc.Start
-	svc.Register(r)
 	guard := auth.Guard{Auth: &auth.Authenticator{Admin: "admin-admin-admin-admin-admin", Passes: inv.Passes, Functions: inv}}
-	(&gateway.Handler{Invoker: inv, Guard: guard, Runs: svc, ProjectID: func(context.Context, string) (string, error) { return w.project.String(), nil }}).Register(r)
+	places := &addresses.Service{Table: &addresses.Memory{}, Projects: func(context.Context) ([]addresses.Project, error) {
+		return []addresses.Project{{ID: w.project, Name: "shop"}}, nil
+	}}
+	if _, err := places.Add(context.Background(), w.project, "api.shop.example", "prod", "", true); err != nil {
+		t.Fatal(err)
+	}
+	front := &gateway.Handler{Addresses: places, Invoker: inv, Guard: guard, Runs: svc, ProjectID: func(context.Context, string) (string, error) { return w.project.String(), nil }}
+	r.Use(front.Hosts)
+	svc.Register(r)
+	front.Register(r)
 
 	first := w.start(srv.URL, token, sqlPort, ports[0])
 	second := w.start(srv.URL, token, sqlPort, ports[1])
@@ -330,7 +339,10 @@ func TestEndToEnd(t *testing.T) {
 		body := `{"ref":"main"}`
 		mac := hmac.New(sha256.New, []byte(secret))
 		mac.Write([]byte(body))
-		req, _ := http.NewRequest("POST", srv.URL+"/run/"+w.project.String()+"/prod/pushed", strings.NewReader(body))
+		req, _ := http.NewRequest("POST", srv.URL+[]string{"/pushed", "/a/shop/prod/pushed", "/pushed"}[i], strings.NewReader(body))
+		if i != 1 { // on the domain of the project, and once at its path
+			req.Host = "api.shop.example"
+		}
 		req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 		req.Header.Set("X-GitHub-Event", "push")
 		req.Header.Set("X-GitHub-Delivery", "d1")

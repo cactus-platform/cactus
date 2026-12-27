@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"cmaestro-api/internal/addresses"
 	"cmaestro-api/internal/api/transport/http/response"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/bootstrap"
@@ -64,6 +65,7 @@ type Projects struct {
 	Sources     sources.Store // files of earlier uploads
 	Switch      switcher
 	Runs        forgetter // the scheduler
+	Addresses   *addresses.Service
 }
 
 type forgetter interface {
@@ -83,6 +85,7 @@ func newProjects(app *bootstrap.App) *Projects {
 		People:       app.Services.People,
 		Settings:     app.Services.Settings,
 		Sources:      app.Services.Sources,
+		Addresses:    app.Services.Addresses,
 	}
 	if app.Services.Ingestor != nil {
 		p.Deployments, p.Switch = app.Services.Ingestor.Records, app.Services.Ingestor
@@ -281,6 +284,11 @@ func (h *Projects) Delete(w http.ResponseWriter, r *http.Request) {
 			log.Printf("projects: %s: forgetting its files: %v", id, err)
 		}
 	}
+	if h.Addresses != nil {
+		if err := h.Addresses.Forget(r.Context(), id.String()); err != nil {
+			log.Printf("projects: %s: forgetting its domains: %v", id, err)
+		}
+	}
 	if h.Runs != nil {
 		if err := h.Runs.Forget(r.Context(), id.String()); err != nil {
 			log.Printf("projects: %s: forgetting its runs, which expire by themselves: %v", id, err)
@@ -307,6 +315,8 @@ type environmentView struct {
 	Stage int `json:"stage,omitempty"`
 	// Restricted environments serve real users.
 	Restricted bool `json:"restricted"`
+	// Addresses are where its functions answer, the nicest first.
+	Addresses []string `json:"addresses,omitempty"`
 }
 
 type functionView struct {
@@ -343,7 +353,7 @@ func (h *Projects) Environments(w http.ResponseWriter, r *http.Request) {
 		}
 		var view environmentView
 		if err == nil {
-			view, err = h.describe(r, repository.ID, alias, stages)
+			view, err = h.describe(r, repository, alias, stages)
 		}
 		if err != nil {
 			internal(w, "reading environment "+a.Name, err)
@@ -365,9 +375,12 @@ func (h *Projects) stages(ctx context.Context, project uuid.UUID) ([]string, err
 }
 
 // describe returns everything about what an alias serves.
-func (h *Projects) describe(r *http.Request, project uuid.UUID, alias catalog.Alias, stages []string) (environmentView, error) {
-	ctx := r.Context()
-	view := environmentView{Name: alias.Name, Kind: string(alias.Kind), UpdatedAt: alias.UpdatedAt}
+func (h *Projects) describe(r *http.Request, repository *models.Repository, alias catalog.Alias, stages []string) (environmentView, error) {
+	ctx, project := r.Context(), repository.ID
+	view := environmentView{
+		Name: alias.Name, Kind: string(alias.Kind), UpdatedAt: alias.UpdatedAt,
+		Addresses: h.Addresses.Of(ctx, addresses.Project{ID: project, Name: repository.Name}, alias.Name),
+	}
 	if !alias.ExpiresAt.IsZero() {
 		view.ExpiresAt = &alias.ExpiresAt
 	}
@@ -422,7 +435,7 @@ func (h *Projects) Environment(w http.ResponseWriter, r *http.Request) {
 		internal(w, "reading the stages", err)
 		return
 	}
-	view, err := h.describe(r, repository.ID, alias, stages)
+	view, err := h.describe(r, repository, alias, stages)
 	if err != nil {
 		internal(w, "reading environment "+alias.Name, err)
 		return

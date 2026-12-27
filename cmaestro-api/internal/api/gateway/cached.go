@@ -19,7 +19,8 @@ import (
 func writeCached(w http.ResponseWriter, r *http.Request, invocation string, c *invoke.Cached) {
 	reply, h := c.Reply, w.Header()
 	if reply.Header != nil {
-		setHeader(h, reply.Header)
+		setHeader(h, reply.Header, originOf(r).own)
+		h.Del("Set-Cookie") // the reply is for more than one caller
 	} else {
 		h.Set("Content-Type", "application/json")
 	}

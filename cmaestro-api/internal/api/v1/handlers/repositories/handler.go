@@ -112,6 +112,7 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 	})
 
 	registerDeploymentDocs(basePath)
+	registerDomainDocs(basePath)
 	docs.Register("POST", basePath+"/{id}/missing-files", docs.RouteMeta{
 		ID: "FindMissingFiles", Summary: "Ask which files an upload has to contain, because the project never had them",
 		RequestBody: &docs.RequestBody{Required: true, Content: map[string]docs.Content{"application/json": {Schema: docs.Schema{
@@ -126,6 +127,7 @@ func RegisterRoutes(r chi.Router, app *bootstrap.App, basePath string) {
 	r.With(g.RequireProject(access.ProjectUpdate, idParam)).Patch("/{id}", p.Rename)
 	r.With(g.RequireProject(access.ProjectDelete, idParam)).Delete("/{id}", p.Delete)
 	p.environmentRoutes(r, g)
+	p.domainRoutes(r, g)
 }
 
 var nameSchema = docs.Schema{Type: "object", Required: []string{"name"}, Properties: map[string]docs.Schema{"name": {Type: "string"}}}

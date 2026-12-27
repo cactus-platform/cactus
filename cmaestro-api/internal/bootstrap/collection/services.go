@@ -1,6 +1,7 @@
 package collection
 
 import (
+	"cmaestro-api/internal/addresses"
 	"cmaestro-api/internal/api/gateway"
 	"cmaestro-api/internal/auth"
 	"cmaestro-api/internal/config"
@@ -91,6 +92,8 @@ type Services struct {
 	Reports xray.Reports
 	// ProjectID finds a project by its name or id.
 	ProjectID func(ctx context.Context, name string) (string, error)
+	// Addresses knows the hosts of functions.
+	Addresses *addresses.Service
 
 	close func()
 }
@@ -183,6 +186,11 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Scheduler: scheduler.Installed(),
 	}
 
+	places, err := newAddresses(conns, repos.Repository)
+	if err != nil {
+		return nil, err
+	}
+
 	passes, err := passKeys()
 	if err != nil {
 		return nil, err
@@ -265,6 +273,7 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 		Stack:      newStack(conns, registry, watch.history, scheduler),
 		Reports:    watch.reports,
 		ProjectID:  projectID(repos.Repository),
+		Addresses:  places,
 		Catalog:    catalog.Catalog{Store: store},
 		Secrets:    secrets,
 		Repository: repositorySvc,
@@ -289,6 +298,34 @@ func NewServices(ctx context.Context, runtimeConfig *config.RuntimeConfig, conns
 			},
 		},
 		Ingestor: ingestor,
+	}, nil
+}
+
+// newAddresses reads where functions answer: CMAESTRO_FUNCTIONS_DOMAIN is a domain whose
+// every name leads here, and CMAESTRO_PUBLIC_URL the address of Cactus itself.
+func newAddresses(conns *Connections, projects interface {
+	List(ctx context.Context) ([]*models.Repository, error)
+}) (*addresses.Service, error) {
+	wildcard, err := addresses.ParseWildcard(os.Getenv("CMAESTRO_FUNCTIONS_DOMAIN"))
+	if err != nil {
+		return nil, fmt.Errorf("CMAESTRO_FUNCTIONS_DOMAIN: %w", err)
+	}
+	if wildcard.Domain != "" {
+		log.Printf("Addresses: functions answer at <project>--<environment>.%s", wildcard.Domain)
+	}
+	return &addresses.Service{
+		Table: addresses.SQL{DB: conns.SQL}, Wildcard: wildcard, Public: os.Getenv("CMAESTRO_PUBLIC_URL"),
+		Projects: func(ctx context.Context) ([]addresses.Project, error) {
+			list, err := projects.List(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]addresses.Project, len(list))
+			for i, p := range list {
+				out[i] = addresses.Project{ID: p.ID, Name: p.Name}
+			}
+			return out, nil
+		},
 	}, nil
 }
 
