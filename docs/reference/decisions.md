@@ -33,3 +33,4 @@ Each page records one decision, with its reasons and what was given up.
 | 0023 | [The scheduler decides when, the API decides whether and how](../adr/0023-the-scheduler-decides-when.md) |
 | 0024 | [Runs are delivered at least once](../adr/0024-runs-are-delivered-at-least-once.md) |
 | 0025 | [Functions share no memory](../adr/0025-functions-share-no-memory.md) |
+| 0026 | [A workflow is a graph or code](../adr/0026-two-ways-to-write-a-workflow.md) |

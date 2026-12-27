@@ -210,7 +210,7 @@ func TestWorkflow(t *testing.T) {
 	project := uuid.New()
 
 	out := s.Execute(context.Background(), Call{Project: project, Environment: "prod", Kind: "queue", Queue: "mail"})
-	if out.Outcome != Workflow || out.Release != release.String() || out.Workflow.Steps[0].WaitFor.Timeout != "72h0m0s" || out.Policy.Retries != 2 ||
+	if out.Outcome != Workflow || out.Release != release.String() || out.Workflow.Steps[0].WaitFor.Timeout != "72h0m0s" || out.Policy.Retries != 0 ||
 		out.Limits.Steps != 1000 || out.Limits.WorkflowTimeout != 30*24*time.Hour {
 		t.Errorf("%+v", out)
 	}

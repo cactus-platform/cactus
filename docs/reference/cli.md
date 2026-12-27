@@ -59,9 +59,10 @@ out, and its line `!.env` sends that file anyway.
 |---|---|
 | `cactus deployments [--env prod]` | who deployed what, and how it went |
 | `cactus deployments show 48` | one of them: why it failed, and the end of its output |
-| `cactus runs [--env prod] [--state failed]` | what [schedules and queues](../runs.md) started |
-| `cactus runs show <id>` | its input, result and attempts |
+| `cactus runs [--env prod] [--state failed]` | what schedules, queues and workflows [run](../runs.md) |
+| `cactus runs show <id>` | its input, result, steps and attempts |
 | `cactus runs start <function>`, `restart <id>`, `cancel <id>` | run a function without waiting, begin again, stop |
+| `cactus runs send <id> <event> [--data ...]` | end a wait of a [workflow](../workflows.md#events) |
 | `cactus rollback [48] [--env prod]` | [serve an earlier one again](../deploy/releases-and-aliases.md#go-back), without building |
 | `cactus promote staging` | [serve in the next stage](../deploy/releases-and-aliases.md#promote) what this one serves |
 | `cactus environment list`, `show`, `retire` | environments, tags and previews |

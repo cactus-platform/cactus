@@ -98,7 +98,8 @@ More fields are optional:
 | `POST /api/v1/runs/{project}/{id}/restart` | Begin a run that is over again, with the same input |  |  |
 | `POST /api/v1/runs/{project}/{id}/events/{event}` | Send an event to a workflow, which waits for it or will |  |  |
 
-Functions put work in a queue with `POST /runs`: see [schedules and queues](../runs.md#queues).
+Functions put work in a queue with `POST /runs`: see [schedules and queues](../runs.md#queues). They send events to a workflow with
+`POST /runs/{id}/events/{event}`.
 
 ### Variables and environments
 

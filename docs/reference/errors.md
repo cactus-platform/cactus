@@ -45,6 +45,10 @@ What `cactus.enqueue` can fail with, or a [Run](../runs.md) can end with.
 | `scheduler_unavailable` | there is no scheduler, or it does not answer. The Run was not created |
 | `function_gone` | the environment does not serve the function, or its schedule, any more |
 | `function_status` | the function answered with a status of 400 or more |
+| `wait_timeout` | the event that a step of a [workflow](../workflows.md) waited for did not come |
+| `expression_error` | an expression of a workflow failed, such as one that reads a field that is not there |
+| `workflow_timeout`, `workflow_max_steps` | a limit of workflows |
+| `run_not_found`, `run_finished`, `run_not_workflow`, `run_is_step`, `too_many_events` | an event, a cancel or a restart that does not fit the Run |
 | `result_unknown` | the function was tried several times, and each time its result was lost |
 
 ## Admin API
@@ -82,9 +86,15 @@ They are in the API's log and, for Git, in the commit status.
 | `TRG104` | *warning:* `retries`, `on_success` or `on_error` on a function that only requests start |
 | `TRG105` | a schedule or its time zone cannot be read, or never comes |
 | `TRG106` | `auth`, middlewares, a required argument or the raw request, on a function that starts without one |
-| `TRG107` | `cron` or `queue` on a Cactus without a scheduler |
+| `TRG107` | `cron`, `queue` or a workflow on a Cactus without a scheduler |
 | `TRG108` | two functions take the same queue |
 | `TRG109` | a destination that does not exist, or needs a request |
+| `WFL101` | a file in `workflows/` cannot be read, has an unknown field, or the name of another function |
+| `WFL102` | a step lacks something, or says too much |
+| `WFL103` | steps that wait for each other, or for one that does not exist |
+| `WFL104` | a step calls a function that does not exist, or that cannot be a step |
+| `WFL105` | an expression cannot be read, or uses the result of a step that may not be there yet |
+| `WFL106` | `auth`, middlewares, `cache` or a WebSocket on a workflow |
 | `SRC101` | *warning:* the imports of a file cannot be followed, so its functions are rebuilt with every change |
 | `SRC102`, `SRC103` | `source.include` has a path that is not in the project; a *warning* that nothing matches it |
 | `PY004` | an option that does not exist, was removed, or belongs on a method and not on its class |

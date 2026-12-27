@@ -215,6 +215,14 @@ run_ended tick succeeded || { tail -20 "$WORK/scheduler.log"; fail "the schedule
 for _ in $(seq 1 120); do run_ended alert succeeded && break; sleep 1; done # after 3 retries
 run_ended send failed && run_ended alert succeeded || { tail -20 "$WORK/scheduler.log"; fail "on_error did not start its function"; }
 echo "a queue, a schedule, retries and on_error work"
+FLOW="$(curl -sf -X POST -d '{"id":"w"}' "$API/run/$RUNS/prod/approve" | python3 -c 'import json,sys; print(json.load(sys.stdin)["run"])')" || fail "the workflow did not start"
+flow() { curl -sf -H "$AUTHH" "$API/api/v1/runs/$RUNS/$FLOW" | python3 -c 'import json,sys; r = json.load(sys.stdin)["data"]; print(r["state"], *[s["name"] + ":" + s["state"] for s in r.get("steps", [])])'; }
+for _ in $(seq 1 60); do [ "$(flow)" = "running first:succeeded approval:running" ] && break; sleep 1; done
+[ "$(flow)" = "running first:succeeded approval:running" ] || fail "the workflow does not wait: $(flow)"
+"$WORK/cactus" --api "$API" runs send "$FLOW" approval --data '{"id":"yes"}' --project "$RUNS" 2>/dev/null || fail "runs send"
+for _ in $(seq 1 60); do case "$(flow)" in succeeded*) break ;; esac; sleep 1; done
+[ "$(flow)" = "succeeded first:succeeded approval:succeeded second:succeeded" ] || fail "the workflow did not end: $(flow)"
+echo "a workflow waits for an event, and goes on"
 
 log "caching, event streams and WebSockets"
 RT="$("$WORK/cactus" --api "$API" project create "smoke-realtime-$$" 2>/dev/null)" || fail "project create"

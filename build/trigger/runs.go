@@ -221,6 +221,8 @@ func missing(d lookup.Binding, functions map[string]lookup.Spec, queues map[stri
 // Retries is how often a Run of a kind is tried again after an error of the function.
 func Retries(s lookup.Spec, kind string) int {
 	switch {
+	case s.Graph():
+		return 0 // its steps are tried again, not the whole
 	case s.Retries != nil:
 		return *s.Retries
 	case kind == Queue:

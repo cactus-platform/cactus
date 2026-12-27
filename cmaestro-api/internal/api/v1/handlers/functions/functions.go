@@ -125,6 +125,8 @@ type settings struct {
 	Retries   *int             `json:"retries,omitempty"`
 	OnSuccess []lookup.Binding `json:"on_success,omitempty"`
 	OnError   []lookup.Binding `json:"on_error,omitempty"`
+	// Workflow is there for a workflow. One without code has steps.
+	Workflow *lookup.Workflow `json:"workflow,omitempty"`
 }
 
 func toView(p *models.Repository, environment string, f invoke.Served) view {
@@ -146,10 +148,10 @@ func settingsOf(f invoke.Served) *settings {
 		Network: s.Network, Warm: s.Warm, Resources: s.Resources, File: s.File, Line: s.Line,
 		Isolation: s.Isolation, Stateful: s.Stateful, Return: s.Return, Entries: append([]lookup.Binding{}, s.Entries...),
 		Auth: s.Auth, Middlewares: append([]string{}, s.Middlewares...), MiddlewareGroups: s.MiddlewareGroups, Cache: s.Cache, Vary: s.Vary,
-		OnSuccess: s.OnSuccess, OnError: s.OnError,
+		OnSuccess: s.OnSuccess, OnError: s.OnError, Workflow: s.Workflow,
 	}
 	for _, e := range s.Entries {
-		if e.Kind == trigger.Cron || e.Kind == trigger.Queue {
+		if !s.Graph() && (e.Kind == trigger.Cron || e.Kind == trigger.Queue) {
 			n := trigger.Retries(s, e.Kind)
 			out.Retries = &n
 		}

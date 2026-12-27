@@ -18,6 +18,7 @@
 * [Cache replies](cache.md)
 * [Event streams and WebSockets](realtime.md)
 * [Schedules and queues](runs.md)
+* [Workflows](workflows.md)
 
 ## Deploy
 
@@ -94,3 +95,4 @@
   * [The scheduler decides when, the API decides whether and how](adr/0023-the-scheduler-decides-when.md)
   * [Runs are delivered at least once](adr/0024-runs-are-delivered-at-least-once.md)
   * [Functions share no memory](adr/0025-functions-share-no-memory.md)
+  * [A workflow is a graph or code](adr/0026-two-ways-to-write-a-workflow.md)

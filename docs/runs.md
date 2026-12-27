@@ -74,6 +74,8 @@ the work must not be done twice.
 Every Run belongs to the environment, and uses the release that it serves at that moment. A rollback therefore also stops
 a schedule that the older release does not have. Tags and previews start nothing.
 
+For several calls that belong together, see [workflows](workflows.md).
+
 ## Who may do what
 
 - A function that no request can start is `private` unless it says otherwise.

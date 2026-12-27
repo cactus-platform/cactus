@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -118,6 +119,27 @@ func TestOptionsOfCode(t *testing.T) {
 		t.Error(diags)
 	}
 	if diags := Check([]lookup.Spec{{Name: "w", Workflow: &lookup.Workflow{Code: true}}}); len(diags) != 0 {
+		t.Error(diags)
+	}
+}
+
+// The example of the guide, and what the smoke test deploys.
+func TestDocumented(t *testing.T) {
+	guide, err := os.ReadFile("../../docs/workflows.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, example, _ := strings.Cut(string(guide), "```yaml\n")
+	example, _, _ = strings.Cut(example, "```")
+	smoke, err := os.ReadFile("../../devtools/smoke/runs/workflows/approve.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs, diags, err := Find(fstest.MapFS{"workflows/process-order.yaml": {Data: []byte(example)}, "workflows/approve.yaml": {Data: smoke}}, ".")
+	if err != nil || len(specs) != 2 {
+		t.Fatal(diags, err)
+	}
+	if diags := Check(append(specs, lookup.Spec{Name: "charge"}, lookup.Spec{Name: "Orders.ship"}, lookup.Spec{Name: "refund"}, lookup.Spec{Name: "send"})); len(diags) != 0 {
 		t.Error(diags)
 	}
 }

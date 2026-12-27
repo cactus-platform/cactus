@@ -65,7 +65,7 @@ State is placed by what happens when it disappears:
 
 ## The scheduler
 
-An optional second program decides when [Runs](../runs.md) begin: schedules, queues and retries. It has a schema of its own in the
+An optional second program decides when [Runs](../runs.md) begin: schedules, queues, retries and the steps of [workflows](../workflows.md). It has a schema of its own in the
 same Postgres, reads the triggers from the API every 15 seconds, and has the API execute each Run. It never starts an instance and
 never reads a secret. The Kafka manifests in `cmaestro-setup` are not used.
 

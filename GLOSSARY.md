@@ -33,6 +33,18 @@ _Avoid_: timer, cron job
 A name in an environment that work is sent to, and that one Function takes it from.
 _Avoid_: topic, channel, stream
 
+**Workflow**:
+Several calls whose progress is saved. It is a graph, from a file or `chain()`, or a Function that decides while it runs.
+_Avoid_: pipeline, saga, orchestration
+
+**Step**:
+One call or wait of a Workflow. A call is a Run of its own.
+_Avoid_: task, node, activity
+
+**Event**:
+Data with a name that someone sends to the Run of a Workflow, for the Step that waits for it.
+_Avoid_: signal, message
+
 **Scheduler**:
 The program that keeps Runs and decides when each begins.
 _Avoid_: worker, dispatcher
