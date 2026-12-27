@@ -58,6 +58,8 @@ More fields are optional:
 | `platform.cactus.deployment.environment` | an environment that `cactus.yaml` declares, instead of the main one |
 | `platform.cactus.deployment.commit`, `.ref` | the full id of the commit, and its branch, to show in the history |
 | `platform.cactus.deployment.dirty` | `true` when there were changes that are not in the commit |
+| `platform.cactus.deployment.rebuild` | `true` to build every function again, also those that did not change |
+| `platform.cactus.repository.manifest` | `{"app.py": "<sha256>", ...}` with every file of the project. The ZIP then only needs the files that `missing-files` names. The answer 409 `files_missing` means to send all of them |
 
 ## Routes
 
@@ -70,6 +72,7 @@ More fields are optional:
 | `GET /api/v1/repositories/{id}` | Get a project and its build status |  |  |
 | `PATCH /api/v1/repositories/{id}` | Rename a project |  | `name` |
 | `DELETE /api/v1/repositories/{id}` | Delete a project and everything it owns | `force` |  |
+| `POST /api/v1/repositories/{id}/missing-files` | Ask which files an upload has to contain, because the project never had them |  | `environment`, `files` |
 | `GET /api/v1/repositories/{id}/environments` | List the environments of a project and their functions |  |  |
 | `GET /api/v1/repositories/{id}/environments/{environment}` | Get one environment, tag or preview and its functions |  |  |
 | `POST /api/v1/repositories/{id}/environments/{environment}/rollback` | Serve an earlier deployment of an environment again, without building |  | `deployment` |

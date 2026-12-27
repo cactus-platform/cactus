@@ -52,6 +52,12 @@ sequenceDiagram
 Analyzers parse the source: Python with its own `ast` module, Node.js with a JavaScript parser, Go with `go/parser`. A deploy therefore needs none of your
 dependencies until the image is built. It is also why options must be written as plain values.
 
+## What an upload sends
+
+`cactus deploy` first sends the path and the hash of every file. The API answers which ones the project never had, and only those are
+uploaded, together with the list. The API puts the whole archive together again, and everything after that is the same as for a full
+upload. Files are kept for 30 days after their last use, and never shared between projects. Clients that send a whole archive go on working.
+
 ## Why a second deploy is quick
 
 Every function has a **signature**: a hash of its files, its dependencies, its runtime, its shim and its settings. A function whose

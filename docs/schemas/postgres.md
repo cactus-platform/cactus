@@ -134,6 +134,14 @@ All of them also have `tenant_id` and `region`.
 | `made_by` | text | who began it |
 | `started_at`, `finished_at` | time | |
 
+**`source_files`**: the files of uploads, so that the next one only sends what changed. A file goes after 30 days without an upload that has it.
+
+| Column | Type | About |
+|---|---|---|
+| `project_id`, `hash` | text, PK together | SHA-256 of the content. Projects do not share files |
+| `data` | bytea | |
+| `used_at` | time | the last upload that had it |
+
 **`function_builds`**: images that exist, so that none is built twice.
 
 | Column | Type | About |
